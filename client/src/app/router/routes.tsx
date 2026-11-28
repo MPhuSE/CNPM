@@ -1,4 +1,5 @@
-import React from 'react';
+import { ProtectedRoute } from './ProtectedRoute';
+import { useAuth } from '../providers/AuthProvider';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { MainLayout } from '../layout/MainLayout';
 import { LoginPage } from '@/features/auth/pages/LoginPage';
@@ -14,8 +15,16 @@ import { OrganizationPage } from '@/features/organization/pages/OrganizationPage
 import { AuditLogsPage } from '@/features/audit/pages/AuditLogsPage';
 import { DashboardPage } from '@/features/dashboard/pages/DashboardPage';
 import { NotificationsPage } from '@/features/notifications/pages/NotificationsPage';
-import { RoleGuard } from '@/shared/guards/RoleGuard';
 import { ForbiddenPage } from '@/shared/pages/ForbiddenPage';
+
+function HomeRedirect() {
+  const { hasRole } = useAuth();
+
+  if (hasRole('ROLE_EMPLOYEE')) return <Navigate to="/my-requests" replace />;
+  if (hasRole('ROLE_APPROVER')) return <Navigate to="/inbox" replace />;
+  if (hasRole('ROLE_ADMIN')) return <Navigate to="/dashboard" replace />;
+  return <Navigate to="/notifications" replace />;
+}
 
 export const router = createBrowserRouter([
   {
@@ -30,80 +39,32 @@ export const router = createBrowserRouter([
     path: '/',
     element: <MainLayout />,
     children: [
+      { index: true, element: <HomeRedirect /> },
       {
-        index: true,
-        element: <Navigate to="/my-requests" replace />,
-      },
-      // Employee zone
-      {
-        path: 'my-requests',
-        element: <MyRequestsPage />,
-      },
-      {
-        path: 'my-requests/new',
-        element: <CreateRequestPage />,
+        element: <ProtectedRoute allowedRoles={['ROLE_EMPLOYEE']} />,
+        children: [
+          { path: 'my-requests', element: <MyRequestsPage /> },
+          { path: 'my-requests/new', element: <CreateRequestPage /> },
+          { path: 'my-requests/:id', element: <RequestDetailPage /> },
+        ],
       },
       {
-        path: 'my-requests/:id',
-        element: <RequestDetailPage />,
-      },
-      // Approver zone
-      {
-        path: 'inbox',
-        element: <TaskInboxPage />,
+        element: <ProtectedRoute allowedRoles={['ROLE_APPROVER']} />,
+        children: [
+          { path: 'inbox', element: <TaskInboxPage /> },
+          { path: 'inbox/:id', element: <TaskDetailPage /> },
+        ],
       },
       {
-        path: 'inbox/:id',
-        element: <TaskDetailPage />,
-      },
-      // Admin zone - Được bảo vệ nghiêm ngặt bằng RoleGuard (Admin only)
-      {
-        path: 'dashboard',
-        element: (
-          <RoleGuard allowedRoles={['ROLE_ADMIN']}>
-            <DashboardPage />
-          </RoleGuard>
-        ),
-      },
-      {
-        path: 'coordination',
-        element: (
-          <RoleGuard allowedRoles={['ROLE_ADMIN']}>
-            <CoordinationPage />
-          </RoleGuard>
-        ),
-      },
-      {
-        path: 'workflows',
-        element: (
-          <RoleGuard allowedRoles={['ROLE_ADMIN']}>
-            <WorkflowListPage />
-          </RoleGuard>
-        ),
-      },
-      {
-        path: 'workflows/:id',
-        element: (
-          <RoleGuard allowedRoles={['ROLE_ADMIN']}>
-            <WorkflowEditorPage />
-          </RoleGuard>
-        ),
-      },
-      {
-        path: 'organization',
-        element: (
-          <RoleGuard allowedRoles={['ROLE_ADMIN']}>
-            <OrganizationPage />
-          </RoleGuard>
-        ),
-      },
-      {
-        path: 'audit',
-        element: (
-          <RoleGuard allowedRoles={['ROLE_ADMIN']}>
-            <AuditLogsPage />
-          </RoleGuard>
-        ),
+        element: <ProtectedRoute allowedRoles={['ROLE_ADMIN']} />,
+        children: [
+          { path: 'dashboard', element: <DashboardPage /> },
+          { path: 'coordination', element: <CoordinationPage /> },
+          { path: 'workflows', element: <WorkflowListPage /> },
+          { path: 'workflows/:id', element: <WorkflowEditorPage /> },
+          { path: 'organization', element: <OrganizationPage /> },
+          { path: 'audit', element: <AuditLogsPage /> },
+        ],
       },
       // Common
       {

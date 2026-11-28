@@ -9,6 +9,7 @@ node_modules/
 dist/
 client/dist/
 client/node_modules/
+*.tsbuildinfo
 
 target/
 server/target/
