@@ -3,6 +3,7 @@ package com.flowops.requests.application;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.flowops.workflowconfig.infrastructure.persistence.SpringDataWorkflowDefinitionRepository;
 import com.flowops.workflowconfig.application.WorkflowValidator;
 import com.flowops.workflowconfig.application.WorkflowValidationException;
 import com.flowops.approvals.domain.AssignmentState;
@@ -43,7 +44,8 @@ import java.util.*;
 
 @Service
 public class RequestService {
-    public RequestService(SpringDataRequestRepository requestRepository, SpringDataRequestRevisionRepository revisionRepository, SpringDataRequestEditRepository editRepository, SpringDataWorkflowVersionRepository versionRepository, SpringDataTaskRepository taskRepository, SpringDataUserRepository userRepository, SpringDataIncidentRepository incidentRepository, SpringDataRequestEventRepository eventRepository, SpringDataAuditLogRepository auditLogRepository, SpringDataNotificationRepository notificationRepository, AssignmentResolver assignmentResolver, ObjectMapper objectMapper, WorkflowValidator workflowValidator) {
+    public RequestService(SpringDataRequestRepository requestRepository, SpringDataRequestRevisionRepository revisionRepository, SpringDataRequestEditRepository editRepository, SpringDataWorkflowVersionRepository versionRepository, SpringDataTaskRepository taskRepository, SpringDataUserRepository userRepository, SpringDataIncidentRepository incidentRepository, SpringDataRequestEventRepository eventRepository, SpringDataAuditLogRepository auditLogRepository, SpringDataNotificationRepository notificationRepository, AssignmentResolver assignmentResolver, ObjectMapper objectMapper, WorkflowValidator workflowValidator,
+                          SpringDataWorkflowDefinitionRepository definitionRepository) {
         this.requestRepository = requestRepository;
         this.revisionRepository = revisionRepository;
         this.editRepository = editRepository;
@@ -57,6 +59,7 @@ public class RequestService {
         this.assignmentResolver = assignmentResolver;
         this.objectMapper = objectMapper;
         this.workflowValidator = workflowValidator;
+        this.definitionRepository = definitionRepository;
     }
 
 
@@ -73,16 +76,23 @@ public class RequestService {
     private final AssignmentResolver assignmentResolver;
     private final ObjectMapper objectMapper;
     private final WorkflowValidator workflowValidator;
+    private final SpringDataWorkflowDefinitionRepository definitionRepository;
 
     @Transactional
     public RequestDetailDto createDraft(CreateDraftRequest req, Long requesterId) {
         UserJpaEntity requester = userRepository.findById(requesterId)
                 .orElseThrow(() -> new EntityNotFoundException("Người dùng", requesterId));
 
-        WorkflowVersionJpaEntity version = versionRepository.findById(Long.valueOf(req.getWorkflowVersionId()))
-                .orElseThrow(() -> new EntityNotFoundException("Phiên bản quy trình", req.getWorkflowVersionId()));
+        Long versionId = Long.valueOf(req.getWorkflowVersionId());
+        Long definitionId = versionRepository.findDefinitionId(versionId)
+                .orElseThrow(() -> new EntityNotFoundException("Phiên bản quy trình", versionId));
+        // Read the status after coordinating with publish/archive on the same workflow.
+        var definition = definitionRepository.lockForRequestCreation(definitionId)
+                .orElseThrow(() -> new EntityNotFoundException("Quy trình", definitionId));
+        WorkflowVersionJpaEntity version = versionRepository.findById(versionId)
+                .orElseThrow(() -> new EntityNotFoundException("Phiên bản quy trình", versionId));
 
-        if (version.getStatus() != VersionStatus.PUBLISHED || !Boolean.TRUE.equals(version.getWorkflowDefinition().getIsActive())) {
+        if (version.getStatus() != VersionStatus.PUBLISHED || !Boolean.TRUE.equals(definition.getIsActive())) {
             throw new BusinessRuleException("WORKFLOW_VERSION_CLOSED", "Chỉ có thể tạo hồ sơ từ phiên bản quy trình đã PUBLISHED");
         }
 
