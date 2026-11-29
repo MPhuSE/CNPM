@@ -34,7 +34,10 @@ import com.flowops.workflowruntime.domain.RoutingResult;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -42,7 +45,7 @@ import java.util.*;
 
 @Service
 public class TaskService {
-    public TaskService(SpringDataTaskRepository taskRepository, SpringDataRevisionApprovalRepository revisionApprovalRepository, SpringDataRequestRepository requestRepository, SpringDataRequestEditRepository editRepository, SpringDataUserRepository userRepository, SpringDataIncidentRepository incidentRepository, SpringDataRequestEventRepository eventRepository, SpringDataAuditLogRepository auditLogRepository, SpringDataNotificationRepository notificationRepository, WorkflowEngine workflowEngine, ObjectMapper objectMapper) {
+    public TaskService(SpringDataTaskRepository taskRepository, SpringDataRevisionApprovalRepository revisionApprovalRepository, SpringDataRequestRepository requestRepository, SpringDataRequestEditRepository editRepository, SpringDataUserRepository userRepository, SpringDataIncidentRepository incidentRepository, SpringDataRequestEventRepository eventRepository, SpringDataAuditLogRepository auditLogRepository, SpringDataNotificationRepository notificationRepository, WorkflowEngine workflowEngine, ObjectMapper objectMapper, PlatformTransactionManager transactionManager) {
         this.taskRepository = taskRepository;
         this.revisionApprovalRepository = revisionApprovalRepository;
         this.requestRepository = requestRepository;
@@ -54,6 +57,8 @@ public class TaskService {
         this.notificationRepository = notificationRepository;
         this.workflowEngine = workflowEngine;
         this.objectMapper = objectMapper;
+        this.decisionTransaction = new TransactionTemplate(transactionManager);
+        this.decisionTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
 
@@ -68,6 +73,7 @@ public class TaskService {
     private final SpringDataNotificationRepository notificationRepository;
     private final WorkflowEngine workflowEngine;
     private final ObjectMapper objectMapper;
+    private final TransactionTemplate decisionTransaction;
 
     @Transactional(readOnly = true)
     public PageResponse<TaskSummaryDto> getTasks(String scope, Long callerId, int page, int size) {
@@ -145,12 +151,14 @@ public class TaskService {
 
     @Transactional
     public TaskDetailDto claimTask(Long taskId, ClaimTaskRequest req, Long callerId) {
-        TaskJpaEntity task = taskRepository.findById(taskId)
+        TaskJpaEntity task = taskRepository.lockById(taskId)
                 .orElseThrow(() -> new EntityNotFoundException("Tác vụ", taskId));
 
         if (task.getStatus() != TaskStatus.PENDING) {
             throw new ConcurrencyConflictException("TASK_NOT_PENDING", "Tác vụ đã kết thúc hoặc không còn hiệu lực");
         }
+
+        requireNoRoutingIncident(task.getRequest().getId());
 
         if (task.getAssignmentState() != AssignmentState.GROUP_OPEN) {
             throw new ConcurrencyConflictException("TASK_ALREADY_CLAIMED", "Tác vụ đã được nhận bởi người khác");
@@ -182,9 +190,21 @@ public class TaskService {
         return getTaskDetail(taskId, callerId);
     }
 
-    @Transactional
     public void decideTask(Long taskId, DecisionTaskRequest req, Long callerId) {
-        TaskJpaEntity task = taskRepository.findById(taskId)
+        try {
+            decisionTransaction.executeWithoutResult(status -> applyDecision(taskId, req, callerId));
+        } catch (RoutingFailure failure) {
+            decisionTransaction.executeWithoutResult(status -> recordRoutingFailure(taskId, failure));
+            throw failure;
+        }
+    }
+
+    private void applyDecision(Long taskId, DecisionTaskRequest req, Long callerId) {
+        Long requestId = taskRepository.findRequestId(taskId)
+                .orElseThrow(() -> new EntityNotFoundException("Tác vụ", taskId));
+        RequestJpaEntity request = requestRepository.lockById(requestId)
+                .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
+        TaskJpaEntity task = taskRepository.lockById(taskId)
                 .orElseThrow(() -> new EntityNotFoundException("Tác vụ", taskId));
 
         if (task.getStatus() != TaskStatus.PENDING) {
@@ -196,7 +216,7 @@ public class TaskService {
             throw new ForbiddenActionException("ACCESS_DENIED", "Bạn không phải người được giao xử lý tác vụ này");
         }
 
-        RequestJpaEntity request = task.getRequest();
+        requireNoRoutingIncident(request.getId());
         UserJpaEntity caller = task.getAssignee();
         Instant now = Instant.now();
 
@@ -224,6 +244,10 @@ public class TaskService {
                 // Workflow engine evaluation
                 RoutingResult routing = workflowEngine.evaluateNext(task.getWorkflowStep(), request, task.getRevision());
 
+                if (routing.isRoutingError()) {
+                    throw new RoutingFailure(routing.getErrorMessage(), request.getId(), task.getRevision().getId(),
+                            request.getWorkflowVersion().getId(), task.getWorkflowStep().getId(), callerId);
+                }
                 if (routing.isEndApproved()) {
                     request.setStatus(RequestStatus.APPROVED);
                     request.setCompletedAt(now);
@@ -250,6 +274,8 @@ public class TaskService {
                     if (nextStep.getSlaHours() != null) {
                         nextTask.setDueAt(now.plus(nextStep.getSlaHours(), ChronoUnit.HOURS));
                     }
+                    // Release the unique pending-task slot before inserting the next task.
+                    taskRepository.flush();
                     taskRepository.save(nextTask);
 
                     if (routing.getAssignee() != null) {
@@ -304,6 +330,83 @@ public class TaskService {
         event.setEventType(req.getAction().name());
         event.setReason(req.getReason());
         eventRepository.save(event);
+    }
+
+    private boolean hasRoutingIncident(Long requestId) {
+        return incidentRepository.existsByRequestIdAndIncidentTypeAndStatus(requestId, "ROUTING_ERROR", "OPEN");
+    }
+
+    private void requireNoRoutingIncident(Long requestId) {
+        if (hasRoutingIncident(requestId)) {
+            throw new ConcurrencyConflictException("ROUTING_ERROR_OPEN", "Hồ sơ đang có sự cố điều phối");
+        }
+    }
+
+    private void recordRoutingFailure(Long taskId, RoutingFailure failure) {
+        RequestJpaEntity request = requestRepository.lockById(failure.requestId).orElse(null);
+        TaskJpaEntity task = taskRepository.lockById(taskId).orElse(null);
+        if (request == null || task == null || request.getStatus() != RequestStatus.PENDING
+                || task.getStatus() != TaskStatus.PENDING || !failure.requestId.equals(task.getRequest().getId())
+                || request.getCurrentRevision() == null || !failure.revisionId.equals(request.getCurrentRevision().getId())
+                || !failure.revisionId.equals(task.getRevision().getId())
+                || !failure.versionId.equals(request.getWorkflowVersion().getId())
+                || request.getCurrentStep() == null || !failure.stepId.equals(request.getCurrentStep().getId())
+                || !failure.stepId.equals(task.getWorkflowStep().getId())
+                || task.getAssignee() == null || !failure.callerId.equals(task.getAssignee().getId())
+                || hasRoutingIncident(request.getId())) return;
+
+        UUID eventKey = UUID.randomUUID();
+        WorkflowIncidentJpaEntity incident = new WorkflowIncidentJpaEntity();
+        incident.setRequest(request);
+        incident.setRevision(task.getRevision());
+        incident.setWorkflowVersion(request.getWorkflowVersion());
+        incident.setStep(task.getWorkflowStep());
+        incident.setTask(task);
+        incident.setIncidentType("ROUTING_ERROR");
+        incident.setOperationKey(eventKey);
+        incident.setErrorCode(failure.getCode());
+        incident.setDetails(objectMapper.createObjectNode().put("message", failure.getMessage()).toString());
+        incidentRepository.save(incident);
+
+        RequestEventJpaEntity event = new RequestEventJpaEntity();
+        event.setEventKey(eventKey);
+        event.setRequest(request);
+        event.setRevision(task.getRevision());
+        event.setTask(task);
+        event.setActor(task.getAssignee());
+        event.setEventType("ROUTING_ERROR");
+        event.setReason(failure.getMessage());
+        eventRepository.save(event);
+
+        AuditLogJpaEntity audit = new AuditLogJpaEntity();
+        audit.setEventKey(eventKey);
+        audit.setActor(task.getAssignee());
+        audit.setRequest(request);
+        audit.setRevisionId(task.getRevision().getId());
+        audit.setAction("ROUTING_ERROR");
+        audit.setEntityType("TASK");
+        audit.setEntityId(taskId.toString());
+        auditLogRepository.save(audit);
+
+        sendNotification(request.getRequester(), "ROUTING_ERROR", request, task,
+                "Hồ sơ gặp sự cố điều phối", "Hồ sơ đang chờ xử lý sự cố điều phối.");
+    }
+
+    private static class RoutingFailure extends BusinessRuleException {
+        private final Long requestId;
+        private final Long revisionId;
+        private final Long versionId;
+        private final Long stepId;
+        private final Long callerId;
+
+        RoutingFailure(String message, Long requestId, Long revisionId, Long versionId, Long stepId, Long callerId) {
+            super("ROUTING_ERROR", message);
+            this.requestId = requestId;
+            this.revisionId = revisionId;
+            this.versionId = versionId;
+            this.stepId = stepId;
+            this.callerId = callerId;
+        }
     }
 
     @Transactional

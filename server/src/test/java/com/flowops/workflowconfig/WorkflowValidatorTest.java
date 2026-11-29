@@ -63,6 +63,38 @@ class WorkflowValidatorTest {
         assertEquals("transitions", validator.validate(cycle, true).getFirst().path());
     }
 
+    @Test
+    void rejectsUnreachableStepsAndTargetsOutsideDraft() throws Exception {
+        var schema = mapper.readTree("{\"fields\":[]}");
+        var other = new Step("other", "Other", 2, AssigneeType.REQUESTER_MANAGER, null, null, 24, true);
+        var end = new Transition("review", TargetType.END_APPROVED, null, null, true, 1);
+        var disconnected = new Draft(0L, schema, "review", null, List.of(review(), other), List.of(
+                end, new Transition("other", TargetType.END_APPROVED, null, null, true, 1)));
+        assertEquals("steps", validator.validate(disconnected, true).getFirst().path());
+
+        var outside = new Draft(0L, schema, "review", null, List.of(review()), List.of(
+                new Transition("review", TargetType.STEP, "another-version-step", null, true, 1)));
+        assertEquals("transitions[0]", validator.validate(outside, true).getFirst().path());
+    }
+
+    @Test
+    void requiresDefaultLastAndUniquePriority() throws Exception {
+        var schema = mapper.readTree("""
+                {"fields":[{"key":"urgent","label":"Urgent","type":"bool"}]}
+                """);
+        var predicate = mapper.readTree("""
+                {"field":"urgent","op":"EQ","value":true}
+                """);
+        var end = new Transition("review", TargetType.END_APPROVED, null, null, true, 1);
+        var rule = new Transition("review", TargetType.END_APPROVED, null, predicate, false, 2);
+        var wrongOrder = new Draft(0L, schema, "review", null, List.of(review()), List.of(end, rule));
+        assertEquals("steps.review", validator.validate(wrongOrder, true).getFirst().path());
+
+        var duplicate = new Draft(0L, schema, "review", null, List.of(review()), List.of(
+                end, new Transition("review", TargetType.END_APPROVED, null, predicate, false, 1)));
+        assertEquals("transitions[1].priority", validator.validate(duplicate, true).getFirst().path());
+    }
+
     private Step review() {
         return new Step("review", "Review", 1, AssigneeType.REQUESTER_MANAGER, null, null, 24, true);
     }

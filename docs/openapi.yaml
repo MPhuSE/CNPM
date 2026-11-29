@@ -111,6 +111,35 @@ components:
         assigneeGroupId: { type: string, nullable: true }
         slaHours: { type: integer, minimum: 1, nullable: true }
         allowRequestChanges: { type: boolean, default: true }
+    WorkflowRuleOperator:
+      type: string
+      enum: [EQ, NE, GT, GTE, LT, LTE, IN]
+    WorkflowRule:
+      description: Use an empty object for the default transition. Use a predicate or an all/any group for a conditional transition.
+      oneOf:
+        - type: object
+          maxProperties: 0
+        - $ref: '#/components/schemas/WorkflowRuleExpression'
+    WorkflowRuleExpression:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [field, op, value]
+          properties:
+            field: { type: string }
+            op: { $ref: '#/components/schemas/WorkflowRuleOperator' }
+            value:
+              description: Operand matching the declared field type. IN uses a nonempty array of operands.
+        - type: object
+          additionalProperties: false
+          required: [all]
+          properties:
+            all: { type: array, minItems: 1, items: { $ref: '#/components/schemas/WorkflowRuleExpression' } }
+        - type: object
+          additionalProperties: false
+          required: [any]
+          properties:
+            any: { type: array, minItems: 1, items: { $ref: '#/components/schemas/WorkflowRuleExpression' } }
     WorkflowTransition:
       type: object
       required: [fromStepKey, targetType, priority]
@@ -118,11 +147,9 @@ components:
         fromStepKey: { type: string }
         targetType: { $ref: '#/components/schemas/WorkflowTargetType' }
         toStepKey: { type: string, nullable: true }
-        conditionExpression:
-          type: object
-          description: Empty for the default branch, or a field/op/value predicate, or an all/any group of predicates.
-        isDefault: { type: boolean, default: false }
-        priority: { type: integer }
+        conditionExpression: { $ref: '#/components/schemas/WorkflowRule' }
+        isDefault: { type: boolean, default: false, description: Place the default branch last for its source step. }
+        priority: { type: integer, description: Unique per source step. Smaller values are evaluated first. }
     WorkflowDraft:
       type: object
       required: [lockVersion, formSchema, steps, transitions]
