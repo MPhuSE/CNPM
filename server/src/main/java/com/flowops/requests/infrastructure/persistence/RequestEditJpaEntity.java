@@ -34,7 +34,7 @@ public class RequestEditJpaEntity {
 
     @Version
     @Column(name = "lock_version", nullable = false)
-    private Long lockVersion = 0L;
+    private Long lockVersion;
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt = Instant.now();

@@ -1,6 +1,12 @@
 package com.flowops.workflowconfig.api;
 
 import com.flowops.shared.application.dto.PageResponse;
+import com.flowops.shared.infrastructure.SecurityUtils;
+import com.flowops.workflowconfig.api.dto.WorkflowCommands.*;
+import com.flowops.workflowconfig.api.dto.WorkflowVersionDetailDto;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.flowops.workflowconfig.api.dto.WorkflowSummaryDto;
 import com.flowops.workflowconfig.application.WorkflowConfigService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -28,6 +34,7 @@ public class WorkflowController {
     }
 
     @GetMapping
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
     @Operation(summary = "Lấy tất cả danh mục quy trình (Dành cho Admin)")
     public ResponseEntity<PageResponse<WorkflowSummaryDto>> getAllWorkflows(
             @RequestParam(defaultValue = "0") int page,
@@ -36,4 +43,22 @@ public class WorkflowController {
         return ResponseEntity.ok(workflowConfigService.getAllWorkflows(page, size));
     }
 
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public WorkflowSummaryDto createDefinition(@Valid @RequestBody CreateDefinition command) {
+        return workflowConfigService.createDefinition(command, SecurityUtils.getRequiredCurrentUserId());
+    }
+
+    @PatchMapping("/{id}")
+    public WorkflowSummaryDto updateDefinition(@PathVariable Long id, @Valid @RequestBody UpdateDefinition command) {
+        return workflowConfigService.updateDefinition(id, command);
+    }
+
+    @PostMapping("/{id}/versions")
+    @ResponseStatus(HttpStatus.CREATED)
+    public WorkflowVersionDetailDto createDraft(@PathVariable Long id, @RequestBody(required = false) CreateVersion command) {
+        return workflowConfigService.createDraft(id, command == null ? new CreateVersion(null) : command,
+                SecurityUtils.getRequiredCurrentUserId());
+    }
 }

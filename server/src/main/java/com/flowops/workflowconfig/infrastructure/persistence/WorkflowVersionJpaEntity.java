@@ -48,10 +48,10 @@ public class WorkflowVersionJpaEntity extends BaseEntity {
     @Column(name = "published_at")
     private Instant publishedAt;
 
-    @OneToMany(mappedBy = "workflowVersion", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    @OneToMany(mappedBy = "workflowVersion", fetch = FetchType.LAZY)
     private List<WorkflowStepJpaEntity> steps = new ArrayList<>();
 
-    @OneToMany(mappedBy = "workflowVersion", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    @OneToMany(mappedBy = "workflowVersion", fetch = FetchType.LAZY)
     private List<WorkflowTransitionJpaEntity> transitions = new ArrayList<>();
 
     public WorkflowVersionJpaEntity() {}

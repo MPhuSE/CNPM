@@ -8,6 +8,7 @@ public class WorkflowSummaryDto {
     private Boolean isActive;
     private Integer activeVersionNo;
     private String activeVersionId;
+    private Long lockVersion;
 
     public WorkflowSummaryDto() {}
 
@@ -26,6 +27,8 @@ public class WorkflowSummaryDto {
     public String getActiveVersionId() { return activeVersionId; }
     public void setActiveVersionId(String activeVersionId) { this.activeVersionId = activeVersionId; }
 
+    public Long getLockVersion() { return lockVersion; }
+
     public static Builder builder() { return new Builder(); }
 
     public static class Builder {
@@ -37,6 +40,7 @@ public class WorkflowSummaryDto {
         public Builder isActive(Boolean isActive) { dto.setIsActive(isActive); return this; }
         public Builder activeVersionNo(Integer activeVersionNo) { dto.setActiveVersionNo(activeVersionNo); return this; }
         public Builder activeVersionId(String activeVersionId) { dto.setActiveVersionId(activeVersionId); return this; }
+        public Builder lockVersion(Long lockVersion) { dto.lockVersion = lockVersion; return this; }
         public WorkflowSummaryDto build() { return dto; }
     }
 }

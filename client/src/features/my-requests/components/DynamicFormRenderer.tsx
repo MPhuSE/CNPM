@@ -29,6 +29,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
 
     if (readOnly) {
       let displayVal = val;
+      if (field.type === 'bool' && typeof val === 'boolean') displayVal = val ? 'Có' : 'Không';
       if (field.type === 'vnd') displayVal = formatVND(val);
       if (field.type === 'url' && val) {
         displayVal = (
@@ -66,6 +67,22 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
             onChange={(e) => onChange?.(field.key, e.target.value)}
           />
         );
+      case 'bool':
+        return (
+          <Select
+            key={field.key}
+            label={field.label}
+            required={field.required}
+            value={typeof val === 'boolean' ? String(val) : ''}
+            error={error}
+            options={[
+              { label: '-- Chọn giá trị --', value: '' },
+              { label: 'Có', value: 'true' },
+              { label: 'Không', value: 'false' },
+            ]}
+            onChange={(e) => onChange?.(field.key, e.target.value === '' ? undefined : e.target.value === 'true')}
+          />
+        );
       case 'number':
         return (
           <Input
@@ -77,7 +94,8 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
             error={error}
             min={field.min}
             max={field.max}
-            onChange={(e) => onChange?.(field.key, e.target.value)}
+            step={field.integer ? 1 : 'any'}
+            onChange={(e) => onChange?.(field.key, e.target.value === '' ? undefined : e.target.valueAsNumber)}
           />
         );
       case 'vnd':

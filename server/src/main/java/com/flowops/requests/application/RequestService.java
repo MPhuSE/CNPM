@@ -2,6 +2,9 @@ package com.flowops.requests.application;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.flowops.workflowconfig.application.WorkflowValidator;
+import com.flowops.workflowconfig.application.WorkflowValidationException;
 import com.flowops.approvals.domain.AssignmentState;
 import com.flowops.approvals.domain.TaskStatus;
 import com.flowops.approvals.infrastructure.persistence.SpringDataTaskRepository;
@@ -40,7 +43,7 @@ import java.util.*;
 
 @Service
 public class RequestService {
-    public RequestService(SpringDataRequestRepository requestRepository, SpringDataRequestRevisionRepository revisionRepository, SpringDataRequestEditRepository editRepository, SpringDataWorkflowVersionRepository versionRepository, SpringDataTaskRepository taskRepository, SpringDataUserRepository userRepository, SpringDataIncidentRepository incidentRepository, SpringDataRequestEventRepository eventRepository, SpringDataAuditLogRepository auditLogRepository, SpringDataNotificationRepository notificationRepository, AssignmentResolver assignmentResolver, ObjectMapper objectMapper) {
+    public RequestService(SpringDataRequestRepository requestRepository, SpringDataRequestRevisionRepository revisionRepository, SpringDataRequestEditRepository editRepository, SpringDataWorkflowVersionRepository versionRepository, SpringDataTaskRepository taskRepository, SpringDataUserRepository userRepository, SpringDataIncidentRepository incidentRepository, SpringDataRequestEventRepository eventRepository, SpringDataAuditLogRepository auditLogRepository, SpringDataNotificationRepository notificationRepository, AssignmentResolver assignmentResolver, ObjectMapper objectMapper, WorkflowValidator workflowValidator) {
         this.requestRepository = requestRepository;
         this.revisionRepository = revisionRepository;
         this.editRepository = editRepository;
@@ -53,6 +56,7 @@ public class RequestService {
         this.notificationRepository = notificationRepository;
         this.assignmentResolver = assignmentResolver;
         this.objectMapper = objectMapper;
+        this.workflowValidator = workflowValidator;
     }
 
 
@@ -68,6 +72,7 @@ public class RequestService {
     private final SpringDataNotificationRepository notificationRepository;
     private final AssignmentResolver assignmentResolver;
     private final ObjectMapper objectMapper;
+    private final WorkflowValidator workflowValidator;
 
     @Transactional
     public RequestDetailDto createDraft(CreateDraftRequest req, Long requesterId) {
@@ -77,7 +82,7 @@ public class RequestService {
         WorkflowVersionJpaEntity version = versionRepository.findById(Long.valueOf(req.getWorkflowVersionId()))
                 .orElseThrow(() -> new EntityNotFoundException("Phiên bản quy trình", req.getWorkflowVersionId()));
 
-        if (version.getStatus() != VersionStatus.PUBLISHED) {
+        if (version.getStatus() != VersionStatus.PUBLISHED || !Boolean.TRUE.equals(version.getWorkflowDefinition().getIsActive())) {
             throw new BusinessRuleException("WORKFLOW_VERSION_CLOSED", "Chỉ có thể tạo hồ sơ từ phiên bản quy trình đã PUBLISHED");
         }
 
@@ -92,7 +97,7 @@ public class RequestService {
         edit.setRequest(request);
         edit.setFormData("{}");
         edit.setUpdatedBy(requester);
-        editRepository.save(edit);
+        edit = editRepository.save(edit);
 
         return toDetailDto(request, edit, requesterId);
     }
@@ -118,11 +123,9 @@ public class RequestService {
                     return e;
                 });
 
-        try {
-            edit.setFormData(objectMapper.writeValueAsString(dto.getFormData() != null ? dto.getFormData() : Map.of()));
-        } catch (JsonProcessingException e) {
-            edit.setFormData("{}");
-        }
+        JsonNode formData = dto.getFormData() == null ? objectMapper.createObjectNode() : dto.getFormData();
+        validateFormData(request.getWorkflowVersion(), formData, false);
+        edit.setFormData(formData.toString());
         edit.setUpdatedAt(Instant.now());
         edit = editRepository.save(edit);
 
@@ -141,6 +144,7 @@ public class RequestService {
                 .orElseThrow(() -> new BusinessRuleException("MISSING_WORKING_COPY", "Không tìm thấy dữ liệu soạn thảo"));
 
         WorkflowVersionJpaEntity version = request.getWorkflowVersion();
+        validateFormData(version, readFormJson(edit.getFormData()), true);
         WorkflowStepJpaEntity startStep = version.getStartStep();
         if (startStep == null) {
             throw new BusinessRuleException("MISSING_START_STEP", "Quy trình chưa cấu hình bước bắt đầu");
@@ -245,6 +249,7 @@ public class RequestService {
                 .orElseThrow(() -> new BusinessRuleException("MISSING_WORKING_COPY", "Không tìm thấy dữ liệu soạn thảo"));
 
         WorkflowVersionJpaEntity version = request.getWorkflowVersion();
+        validateFormData(version, readFormJson(edit.getFormData()), true);
         WorkflowStepJpaEntity startStep = version.getStartStep();
 
         // Increment revision
@@ -361,8 +366,8 @@ public class RequestService {
 
     private RequestDetailDto toDetailDto(RequestJpaEntity req, RequestEditJpaEntity edit, Long callerId) {
         Object parsedSchema = parseJson(req.getWorkflowVersion().getFormSchema());
-        Object parsedRevFormData = req.getCurrentRevision() != null ? parseJson(req.getCurrentRevision().getFormData()) : null;
-        Object parsedWorkingCopy = edit != null ? parseJson(edit.getFormData()) : null;
+        Object parsedRevFormData = req.getCurrentRevision() != null ? readFormJson(req.getCurrentRevision().getFormData()) : null;
+        Object parsedWorkingCopy = edit != null ? readFormJson(edit.getFormData()) : null;
 
         List<String> allowedActions = new ArrayList<>();
         boolean isOwner = Objects.equals(req.getRequester().getId(), callerId);
@@ -400,6 +405,21 @@ public class RequestService {
                 .flags(Collections.emptyList())
                 .allowedActions(allowedActions)
                 .build();
+    }
+
+    private void validateFormData(WorkflowVersionJpaEntity version, JsonNode data, boolean requireFields) {
+        var violations = workflowValidator.validateFormData(
+                readFormJson(version.getFormSchema()), data, requireFields);
+        if (!violations.isEmpty()) throw new WorkflowValidationException(violations);
+    }
+
+    private JsonNode readFormJson(String json) {
+        try {
+            return objectMapper.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                    .readTree(json);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Invalid persisted form JSON", ex);
+        }
     }
 
     private Object parseJson(String json) {

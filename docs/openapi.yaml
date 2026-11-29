@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
-  title: FlowOps authentication API (partial SCRUM-75 contract)
+  title: FlowOps API
   version: 1.0.0
-  description: Only SCRUM-75 authentication endpoints are specified here.
+  description: Authentication and workflow configuration contracts.
 servers:
   - url: /
 components:
@@ -58,6 +58,121 @@ components:
       required: [accessToken]
       properties:
         accessToken: { type: string }
+    WorkflowVersionStatus:
+      type: string
+      enum: [DRAFT, PUBLISHED, ARCHIVED]
+    WorkflowAssigneeType:
+      type: string
+      enum: [USER, GROUP, REQUESTER_MANAGER, DEPARTMENT_MANAGER]
+    WorkflowTargetType:
+      type: string
+      enum: [STEP, END_APPROVED]
+    WorkflowFieldType:
+      type: string
+      enum: [text, number, vnd, date, select, bool, url]
+    WorkflowFormSchema:
+      type: object
+      required: [fields]
+      additionalProperties: false
+      properties:
+        fields:
+          type: array
+          items:
+            type: object
+            required: [key, label, type]
+            additionalProperties: false
+            properties:
+              key: { type: string }
+              label: { type: string }
+              type: { $ref: '#/components/schemas/WorkflowFieldType' }
+              required: { type: boolean }
+              affectsApproval: { type: boolean, default: true, description: New draft configurations must use true while DEC01 is open. }
+              min: { type: number }
+              max: { type: number }
+              integer: { type: boolean }
+              maxLength: { type: integer, minimum: 1 }
+              options:
+                type: array
+                items:
+                  type: object
+                  required: [label, value]
+                  properties:
+                    label: { type: string }
+                    value: { type: string }
+    WorkflowStep:
+      type: object
+      required: [stepKey, stepName, displayOrder, assigneeType]
+      properties:
+        stepKey: { type: string, maxLength: 100 }
+        stepName: { type: string, maxLength: 200 }
+        displayOrder: { type: integer }
+        assigneeType: { $ref: '#/components/schemas/WorkflowAssigneeType' }
+        assigneeUserId: { type: string, nullable: true }
+        assigneeGroupId: { type: string, nullable: true }
+        slaHours: { type: integer, minimum: 1, nullable: true }
+        allowRequestChanges: { type: boolean, default: true }
+    WorkflowTransition:
+      type: object
+      required: [fromStepKey, targetType, priority]
+      properties:
+        fromStepKey: { type: string }
+        targetType: { $ref: '#/components/schemas/WorkflowTargetType' }
+        toStepKey: { type: string, nullable: true }
+        conditionExpression:
+          type: object
+          description: Empty for the default branch, or a field/op/value predicate, or an all/any group of predicates.
+        isDefault: { type: boolean, default: false }
+        priority: { type: integer }
+    WorkflowDraft:
+      type: object
+      required: [lockVersion, formSchema, steps, transitions]
+      additionalProperties: false
+      properties:
+        lockVersion: { type: string }
+        formSchema: { $ref: '#/components/schemas/WorkflowFormSchema' }
+        startStepKey: { type: string, nullable: true }
+        changeNote: { type: string, nullable: true }
+        steps: { type: array, items: { $ref: '#/components/schemas/WorkflowStep' } }
+        transitions: { type: array, items: { $ref: '#/components/schemas/WorkflowTransition' } }
+    WorkflowVersionDetail:
+      allOf:
+        - type: object
+          properties:
+            lockVersion: { type: string }
+            formSchema: { $ref: '#/components/schemas/WorkflowFormSchema' }
+            startStepKey: { type: string, nullable: true }
+            changeNote: { type: string, nullable: true }
+            steps: { type: array, items: { $ref: '#/components/schemas/WorkflowStep' } }
+            transitions: { type: array, items: { $ref: '#/components/schemas/WorkflowTransition' } }
+        - type: object
+          properties:
+            id: { type: string }
+            workflowDefinitionId: { type: string }
+            versionNo: { type: integer }
+            status: { $ref: '#/components/schemas/WorkflowVersionStatus' }
+            publishedAt: { type: string, format: date-time, nullable: true }
+    WorkflowSummary:
+      type: object
+      properties:
+        id: { type: string }
+        code: { type: string }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        isActive: { type: boolean }
+        lockVersion: { type: string, nullable: true }
+        activeVersionNo: { type: integer, nullable: true }
+        activeVersionId: { type: string, nullable: true }
+    WorkflowVersionCommand:
+      type: object
+      required: [lockVersion]
+      properties:
+        lockVersion: { type: string }
+    WorkflowViolation:
+      type: object
+      required: [path, message]
+      properties:
+        path: { type: string }
+        message: { type: string }
   responses:
     BadRequest:
       description: Invalid request body
@@ -72,6 +187,15 @@ components:
       description: Provisional TBD09 login limit
       headers:
         Retry-After: { schema: { type: integer, minimum: 1 } }
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    WorkflowNotFound:
+      description: Workflow or version not found
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    WorkflowConflict:
+      description: Conflicting workflow state or stale lockVersion
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    WorkflowInvalid:
+      description: Invalid workflow configuration or version status
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
 paths:
   /api/v1/auth/login:
@@ -153,3 +277,204 @@ paths:
       responses:
         '200': { description: Current user, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/workflows:
+    get:
+      summary: List workflows (Admin)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/WorkflowSummary' } }, page: { type: integer }, size: { type: integer }, total: { type: string } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      summary: Create workflow (Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [code, name], properties: { code: { type: string, maxLength: 100 }, name: { type: string, maxLength: 200 }, description: { type: string } } }
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/WorkflowConflict' }
+  /api/v1/workflows/available:
+    get:
+      summary: List published workflows for new requests
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/WorkflowSummary' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/workflows/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      summary: Update workflow metadata (Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name, active, lockVersion], properties: { name: { type: string, maxLength: 200 }, description: { type: string, nullable: true }, active: { type: boolean }, lockVersion: { type: string } } }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/WorkflowNotFound' }
+        '409': { $ref: '#/components/responses/WorkflowConflict' }
+  /api/v1/workflows/{id}/versions:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Create or clone a draft (Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { cloneFromVersionId: { type: string, nullable: true } } }
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowVersionDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/WorkflowNotFound' }
+        '409': { $ref: '#/components/responses/WorkflowConflict' }
+  /api/v1/workflow-versions/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Read workflow version (Admin)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowVersionDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/WorkflowNotFound' }
+    patch:
+      summary: Replace draft configuration (Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkflowDraft' }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowVersionDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/WorkflowNotFound' }
+        '409': { $ref: '#/components/responses/WorkflowConflict' }
+        '422': { $ref: '#/components/responses/WorkflowInvalid' }
+    delete:
+      summary: Delete draft (Admin)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: lockVersion, in: query, required: true, schema: { type: string } }
+      responses:
+        '204':
+          description: Success
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/WorkflowNotFound' }
+        '409': { $ref: '#/components/responses/WorkflowConflict' }
+        '422': { $ref: '#/components/responses/WorkflowInvalid' }
+  /api/v1/workflow-versions/{id}/validate:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Check draft readiness (Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkflowVersionCommand' }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/WorkflowViolation' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/WorkflowNotFound' }
+        '409': { $ref: '#/components/responses/WorkflowConflict' }
+        '422': { $ref: '#/components/responses/WorkflowInvalid' }
+  /api/v1/workflow-versions/{id}/publish:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Publish draft (Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkflowVersionCommand' }
+      responses:
+        '200':
+          description: Success
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/WorkflowNotFound' }
+        '409': { $ref: '#/components/responses/WorkflowConflict' }
+        '422': { $ref: '#/components/responses/WorkflowInvalid' }
+  /api/v1/workflow-versions/{id}/archive:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Archive published version (Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkflowVersionCommand' }
+      responses:
+        '204':
+          description: Success
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/WorkflowNotFound' }
+        '409': { $ref: '#/components/responses/WorkflowConflict' }
+        '422': { $ref: '#/components/responses/WorkflowInvalid' }

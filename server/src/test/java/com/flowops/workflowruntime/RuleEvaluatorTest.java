@@ -66,4 +66,17 @@ class RuleEvaluatorTest {
         assertFalse(ruleEvaluator.evaluate(condition, "{\"amount\": \"5000000\", \"item\": \"MacBook\"}"));
         assertFalse(ruleEvaluator.evaluate(condition, "{\"amount\": \"15000000\", \"item\": \"ThinkPad\"}"));
     }
+
+    @Test
+    void appliesTypedMembershipWithoutCoercingSelectCodes() {
+        String schema = """
+                {"fields":[{"key":"code","type":"select"},{"key":"amount","type":"vnd"}]}
+                """;
+        assertFalse(ruleEvaluator.evaluate(
+                "{\"field\":\"code\",\"op\":\"IN\",\"value\":[\"001\"]}",
+                "{\"code\":\"1\"}", schema));
+        assertTrue(ruleEvaluator.evaluate(
+                "{\"field\":\"amount\",\"op\":\"GT\",\"value\":\"9007199254740992999999\"}",
+                "{\"amount\":\"9007199254740993000000\"}", schema));
+    }
 }

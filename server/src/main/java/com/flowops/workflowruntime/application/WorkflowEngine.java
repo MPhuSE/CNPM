@@ -32,7 +32,13 @@ public class WorkflowEngine {
         }
 
         for (WorkflowTransitionJpaEntity transition : transitions) {
-            boolean matches = ruleEvaluator.evaluate(transition.getConditionExpression(), revision.getFormData());
+            boolean matches;
+            try {
+                matches = ruleEvaluator.evaluate(transition.getConditionExpression(), revision.getFormData(),
+                        request.getWorkflowVersion().getFormSchema());
+            } catch (IllegalArgumentException ex) {
+                return RoutingResult.error("Dữ liệu không phù hợp với điều kiện ở bước: " + currentStep.getStepName());
+            }
             if (matches) {
                 if (transition.getTargetType() == TargetType.END_APPROVED || transition.getToStep() == null) {
                     return RoutingResult.endApproved();

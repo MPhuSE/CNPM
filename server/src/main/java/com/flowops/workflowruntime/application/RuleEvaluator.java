@@ -2,6 +2,10 @@ package com.flowops.workflowruntime.application;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import java.time.LocalDate;
+import java.util.HashMap;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -33,6 +37,71 @@ public class RuleEvaluator {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    public boolean evaluate(String conditionJson, String formDataJson, String schemaJson) {
+        var reader = objectMapper.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
+        try {
+            JsonNode condition = reader.readTree(conditionJson);
+            if (condition.isObject() && condition.isEmpty()) return true;
+            JsonNode data = reader.readTree(formDataJson);
+            Map<String, String> types = new HashMap<>();
+            reader.readTree(schemaJson).path("fields").forEach(field ->
+                    types.put(field.path("key").asText(), field.path("type").asText()));
+            return evaluateTyped(condition, data, types);
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("Invalid workflow rule or form data", ex);
+        }
+    }
+
+    private boolean evaluateTyped(JsonNode condition, JsonNode data, Map<String, String> types) {
+        if (condition.has("all") || condition.has("any")) {
+            boolean all = condition.has("all");
+            for (JsonNode child : condition.get(all ? "all" : "any")) {
+                if (evaluateTyped(child, data, types) != all) return !all;
+            }
+            return all;
+        }
+
+        String field = condition.path("field").asText();
+        String type = types.get(field);
+        if (type == null) throw new IllegalArgumentException("Unknown rule field: " + field);
+        JsonNode actual = data.get(field);
+        if (actual == null || actual.isNull()) return false;
+        String op = condition.path("op").asText();
+        JsonNode expected = condition.path("value");
+        if (op.equals("IN")) {
+            for (JsonNode candidate : expected) {
+                if (compareTyped(type, actual, candidate) == 0) return true;
+            }
+            return false;
+        }
+        int comparison = compareTyped(type, actual, expected);
+        return switch (op) {
+            case "EQ" -> comparison == 0;
+            case "NE" -> comparison != 0;
+            case "GT" -> comparison > 0;
+            case "GTE" -> comparison >= 0;
+            case "LT" -> comparison < 0;
+            case "LTE" -> comparison <= 0;
+            default -> throw new IllegalArgumentException("Unknown rule operator: " + op);
+        };
+    }
+
+    private int compareTyped(String type, JsonNode actual, JsonNode expected) {
+        return switch (type) {
+            case "number", "vnd" -> new BigDecimal(actual.asText()).compareTo(new BigDecimal(expected.asText()));
+            case "date" -> LocalDate.parse(actual.asText()).compareTo(LocalDate.parse(expected.asText()));
+            case "bool" -> {
+                if (!actual.isBoolean() || !expected.isBoolean()) throw new IllegalArgumentException("Expected boolean");
+                yield Boolean.compare(actual.booleanValue(), expected.booleanValue());
+            }
+            case "text", "select", "url" -> {
+                if (!actual.isTextual() || !expected.isTextual()) throw new IllegalArgumentException("Expected string");
+                yield actual.textValue().compareTo(expected.textValue());
+            }
+            default -> throw new IllegalArgumentException("Unknown rule field type: " + type);
+        };
     }
 
     @SuppressWarnings("unchecked")

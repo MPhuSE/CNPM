@@ -5,11 +5,12 @@ export type TargetType = 'STEP' | 'END_APPROVED';
 export interface FormFieldSchema {
   key: string;
   label: string;
-  type: 'text' | 'number' | 'vnd' | 'date' | 'select' | 'url';
+  type: 'text' | 'number' | 'vnd' | 'date' | 'select' | 'bool' | 'url';
   required: boolean;
   affectsApproval: boolean;
   maxLength?: number;
   min?: number;
+  integer?: boolean;
   max?: number;
   options?: { label: string; value: string }[];
 }
@@ -21,7 +22,7 @@ export interface FormSchema {
 export interface TransitionRuleCondition {
   field?: string;
   op?: 'EQ' | 'NE' | 'GT' | 'GTE' | 'LT' | 'LTE' | 'IN';
-  value?: string | number | string[];
+  value?: string | number | boolean | (string | number | boolean)[];
   all?: TransitionRuleCondition[];
   any?: TransitionRuleCondition[];
 }

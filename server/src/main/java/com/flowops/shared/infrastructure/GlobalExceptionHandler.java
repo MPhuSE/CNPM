@@ -17,6 +17,9 @@ import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+import com.flowops.workflowconfig.application.WorkflowValidationException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -68,6 +71,20 @@ public class GlobalExceptionHandler {
                         .traceId(UUID.randomUUID().toString())
                         .build()
         );
+    }
+
+    @ExceptionHandler(WorkflowValidationException.class)
+    public ResponseEntity<ErrorResponseDto> handleWorkflowValidation(WorkflowValidationException ex) {
+        return ResponseEntity.unprocessableEntity().body(ErrorResponseDto.builder()
+                .code(ex.getCode()).message(ex.getMessage()).traceId(UUID.randomUUID().toString())
+                .details(ex.getViolations().stream().map(v -> ErrorResponseDto.ErrorDetail.builder()
+                        .field(v.path()).reason(v.message()).build()).toList()).build());
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ErrorResponseDto> handleUnreadableInput(HttpMessageNotReadableException ex) {
+        return ResponseEntity.badRequest().body(ErrorResponseDto.builder().code("INVALID_INPUT")
+                .message("Dữ liệu đầu vào không hợp lệ").traceId(UUID.randomUUID().toString()).build());
     }
 
     @ExceptionHandler(BusinessRuleException.class)

@@ -47,7 +47,7 @@ export const RequestDetailPage: React.FC = () => {
   const updateDraftMutation = useMutation({
     mutationFn: () =>
       requestApi.updateDraft(id!, {
-        formData,
+        formData: Object.fromEntries(Object.entries(formData).filter(([, value]) => value !== '' && value != null)),
         requestVersion: request!.requestVersion,
         editVersion: request!.editVersion || 0,
       }),

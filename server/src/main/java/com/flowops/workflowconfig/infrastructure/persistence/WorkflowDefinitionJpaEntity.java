@@ -26,7 +26,7 @@ public class WorkflowDefinitionJpaEntity extends BaseEntity {
     @JoinColumn(name = "created_by", nullable = false)
     private UserJpaEntity createdBy;
 
-    @OneToMany(mappedBy = "workflowDefinition", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    @OneToMany(mappedBy = "workflowDefinition", fetch = FetchType.LAZY)
     private List<WorkflowVersionJpaEntity> versions = new ArrayList<>();
 
     public WorkflowDefinitionJpaEntity() {}

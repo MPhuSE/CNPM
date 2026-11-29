@@ -2,6 +2,12 @@ package com.flowops.workflowconfig.application;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.flowops.audit.infrastructure.persistence.AuditLogJpaEntity;
+import com.flowops.audit.infrastructure.persistence.SpringDataAuditLogRepository;
+import com.flowops.organization.infrastructure.persistence.SpringDataApprovalGroupRepository;
+import com.flowops.shared.domain.ConcurrencyConflictException;
+import com.flowops.workflowconfig.api.dto.WorkflowCommands.*;
 import com.flowops.identity.infrastructure.persistence.SpringDataUserRepository;
 import com.flowops.identity.infrastructure.persistence.UserJpaEntity;
 import com.flowops.shared.application.dto.PageResponse;
@@ -17,19 +23,22 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.List;
-import java.util.Optional;
+import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
 public class WorkflowConfigService {
-    public WorkflowConfigService(SpringDataWorkflowDefinitionRepository definitionRepository, SpringDataWorkflowVersionRepository versionRepository, SpringDataWorkflowStepRepository stepRepository, SpringDataWorkflowTransitionRepository transitionRepository, SpringDataUserRepository userRepository, ObjectMapper objectMapper) {
+    public WorkflowConfigService(SpringDataWorkflowDefinitionRepository definitionRepository, SpringDataWorkflowVersionRepository versionRepository, SpringDataWorkflowStepRepository stepRepository, SpringDataWorkflowTransitionRepository transitionRepository, SpringDataUserRepository userRepository, ObjectMapper objectMapper, WorkflowValidator validator,
+                                 SpringDataApprovalGroupRepository groupRepository, SpringDataAuditLogRepository auditRepository) {
         this.definitionRepository = definitionRepository;
         this.versionRepository = versionRepository;
         this.stepRepository = stepRepository;
         this.transitionRepository = transitionRepository;
         this.userRepository = userRepository;
         this.objectMapper = objectMapper;
+        this.validator = validator;
+        this.groupRepository = groupRepository;
+        this.auditRepository = auditRepository;
     }
 
 
@@ -39,6 +48,9 @@ public class WorkflowConfigService {
     private final SpringDataWorkflowTransitionRepository transitionRepository;
     private final SpringDataUserRepository userRepository;
     private final ObjectMapper objectMapper;
+    private final WorkflowValidator validator;
+    private final SpringDataApprovalGroupRepository groupRepository;
+    private final SpringDataAuditLogRepository auditRepository;
 
     @Transactional(readOnly = true)
     public List<WorkflowSummaryDto> getAvailableWorkflows() {
@@ -60,19 +72,7 @@ public class WorkflowConfigService {
     public PageResponse<WorkflowSummaryDto> getAllWorkflows(int page, int size) {
         Page<WorkflowDefinitionJpaEntity> defPage = definitionRepository.findAll(PageRequest.of(page, size));
         List<WorkflowSummaryDto> items = defPage.getContent().stream()
-                .map(def -> {
-                    Optional<WorkflowVersionJpaEntity> published = versionRepository
-                            .findByWorkflowDefinitionIdAndStatus(def.getId(), VersionStatus.PUBLISHED);
-                    return WorkflowSummaryDto.builder()
-                            .id(String.valueOf(def.getId()))
-                            .code(def.getCode())
-                            .name(def.getName())
-                            .description(def.getDescription())
-                            .isActive(def.getIsActive())
-                            .activeVersionNo(published.map(WorkflowVersionJpaEntity::getVersionNo).orElse(null))
-                            .activeVersionId(published.map(v -> String.valueOf(v.getId())).orElse(null))
-                            .build();
-                })
+                .map(this::summary)
                 .collect(Collectors.toList());
 
         return PageResponse.of(items, defPage.getNumber(), defPage.getSize(), defPage.getTotalElements());
@@ -122,32 +122,241 @@ public class WorkflowConfigService {
     }
 
     @Transactional
-    public void publishVersion(Long versionId, Long publishedByUserId) {
-        WorkflowVersionJpaEntity draft = versionRepository.findById(versionId)
-                .orElseThrow(() -> new EntityNotFoundException("Phiên bản quy trình", versionId));
-
-        if (draft.getStatus() != VersionStatus.DRAFT) {
-            throw new BusinessRuleException("VERSION_NOT_DRAFT", "Chỉ có thể xuất bản phiên bản DRAFT");
+    public WorkflowSummaryDto createDefinition(CreateDefinition command, Long actorId) {
+        if (definitionRepository.findByCode(command.code()).isPresent()) {
+            throw new ConcurrencyConflictException("WORKFLOW_CODE_EXISTS", "Workflow code already exists");
         }
+        WorkflowDefinitionJpaEntity definition = new WorkflowDefinitionJpaEntity();
+        definition.setCode(command.code());
+        definition.setName(command.name());
+        definition.setDescription(command.description());
+        definition.setCreatedBy(user(actorId));
+        return summary(definitionRepository.saveAndFlush(definition));
+    }
 
-        if (draft.getStartStep() == null) {
-            throw new BusinessRuleException("MISSING_START_STEP", "Quy trình chưa chọn bước bắt đầu (start step)");
+    @Transactional
+    public WorkflowSummaryDto updateDefinition(Long id, UpdateDefinition command) {
+        WorkflowDefinitionJpaEntity definition = lockDefinition(id);
+        checkVersion(definition.getLockVersion(), command.lockVersion());
+        definition.setName(command.name());
+        definition.setDescription(command.description());
+        definition.setIsActive(command.active());
+        return summary(definitionRepository.saveAndFlush(definition));
+    }
+
+    private WorkflowSummaryDto summary(WorkflowDefinitionJpaEntity def) {
+        Optional<WorkflowVersionJpaEntity> published = versionRepository
+                .findByWorkflowDefinitionIdAndStatus(def.getId(), VersionStatus.PUBLISHED);
+        return WorkflowSummaryDto.builder()
+                .id(String.valueOf(def.getId())).code(def.getCode()).name(def.getName())
+                .description(def.getDescription()).isActive(def.getIsActive())
+                .lockVersion(def.getLockVersion())
+                .activeVersionNo(published.map(WorkflowVersionJpaEntity::getVersionNo).orElse(null))
+                .activeVersionId(published.map(v -> String.valueOf(v.getId())).orElse(null))
+                .build();
+    }
+
+    @Transactional
+    public WorkflowVersionDetailDto createDraft(Long definitionId, CreateVersion command, Long actorId) {
+        WorkflowDefinitionJpaEntity definition = lockDefinition(definitionId);
+        if (versionRepository.findByWorkflowDefinitionIdAndStatus(definitionId, VersionStatus.DRAFT).isPresent()) {
+            throw new ConcurrencyConflictException("DRAFT_EXISTS", "A draft already exists");
         }
+        Draft source = null;
+        if (command.cloneFromVersionId() != null) {
+            WorkflowVersionJpaEntity original = versionRepository.findById(command.cloneFromVersionId())
+                    .filter(v -> v.getWorkflowDefinition().getId().equals(definitionId))
+                    .orElseThrow(() -> new EntityNotFoundException("Workflow version", command.cloneFromVersionId()));
+            source = configuration(original);
+        }
+        WorkflowVersionJpaEntity draft = new WorkflowVersionJpaEntity();
+        draft.setWorkflowDefinition(definition);
+        draft.setVersionNo(versionRepository.findFirstByWorkflowDefinitionIdOrderByVersionNoDesc(definitionId)
+                .map(v -> v.getVersionNo() + 1).orElse(1));
+        draft.setCreatedBy(user(actorId));
+        draft.setFormSchema("{\"fields\":[]}");
+        draft = versionRepository.saveAndFlush(draft);
+        if (source != null) {
+            writeConfig(draft, source);
+        }
+        return getVersionDetail(draft.getId());
+    }
 
-        UserJpaEntity publisher = userRepository.findById(publishedByUserId)
-                .orElseThrow(() -> new EntityNotFoundException("Người dùng", publishedByUserId));
+    @Transactional
+    public WorkflowVersionDetailDto updateDraft(Long id, Draft command) {
+        WorkflowVersionJpaEntity draft = lockVersion(id, command.lockVersion());
+        requireDraft(draft);
+        rejectInvalid(validateConfig(command, false));
+        clearConfig(draft);
+        writeConfig(draft, command);
+        return getVersionDetail(id);
+    }
 
-        // Archive previous published version if any
+    @Transactional
+    public List<Violation> validateDraft(Long id, Long expectedVersion) {
+        WorkflowVersionJpaEntity draft = lockVersion(id, expectedVersion);
+        requireDraft(draft);
+        return validateConfig(configuration(draft), true);
+    }
+
+    @Transactional
+    public void deleteDraft(Long id, Long expectedVersion) {
+        WorkflowVersionJpaEntity draft = lockVersion(id, expectedVersion);
+        requireDraft(draft);
+        clearConfig(draft);
+        versionRepository.delete(draft);
+    }
+
+    @Transactional
+    public void archiveVersion(Long id, Long expectedVersion, Long actorId) {
+        WorkflowVersionJpaEntity version = lockVersion(id, expectedVersion);
+        if (version.getStatus() != VersionStatus.PUBLISHED) {
+            throw new BusinessRuleException("VERSION_NOT_PUBLISHED", "Only a published version can be archived");
+        }
+        version.setStatus(VersionStatus.ARCHIVED);
+        writeAudit(version, user(actorId), "WORKFLOW_VERSION_ARCHIVED");
+    }
+
+    @Transactional
+    public void publishVersion(Long id, Long expectedVersion, Long actorId) {
+        WorkflowVersionJpaEntity draft = lockVersion(id, expectedVersion);
+        requireDraft(draft);
+        rejectInvalid(validateConfig(configuration(draft), true));
+        UserJpaEntity publisher = user(actorId);
         versionRepository.findByWorkflowDefinitionIdAndStatus(draft.getWorkflowDefinition().getId(), VersionStatus.PUBLISHED)
-                .ifPresent(prev -> {
-                    prev.setStatus(VersionStatus.ARCHIVED);
-                    versionRepository.save(prev);
+                .ifPresent(previous -> {
+                    previous.setStatus(VersionStatus.ARCHIVED);
+                    versionRepository.flush();
+                    writeAudit(previous, publisher, "WORKFLOW_VERSION_ARCHIVED");
                 });
-
         draft.setStatus(VersionStatus.PUBLISHED);
         draft.setPublishedBy(publisher);
         draft.setPublishedAt(Instant.now());
-        versionRepository.save(draft);
+        writeAudit(draft, publisher, "WORKFLOW_VERSION_PUBLISHED");
+    }
+
+    private void writeAudit(WorkflowVersionJpaEntity version, UserJpaEntity actor, String action) {
+        AuditLogJpaEntity event = new AuditLogJpaEntity();
+        event.setEventKey(UUID.randomUUID());
+        event.setActor(actor);
+        event.setAction(action);
+        event.setEntityType("WORKFLOW_VERSION");
+        event.setEntityId(version.getId().toString());
+        auditRepository.save(event);
+    }
+
+    private WorkflowDefinitionJpaEntity lockDefinition(Long id) {
+        return definitionRepository.lockById(id)
+                .orElseThrow(() -> new EntityNotFoundException("Workflow", id));
+    }
+
+    private WorkflowVersionJpaEntity lockVersion(Long id, Long expectedVersion) {
+        Long definitionId = versionRepository.findDefinitionId(id)
+                .orElseThrow(() -> new EntityNotFoundException("Workflow version", id));
+        lockDefinition(definitionId);
+        WorkflowVersionJpaEntity version = versionRepository.lockById(id)
+                .orElseThrow(() -> new EntityNotFoundException("Workflow version", id));
+        if (expectedVersion != null) checkVersion(version.getLockVersion(), expectedVersion);
+        return version;
+    }
+
+    private void checkVersion(Long actual, Long expected) {
+        if (!actual.equals(expected)) {
+            throw new ConcurrencyConflictException("STALE_WORKFLOW_VERSION", "Reload the workflow and try again");
+        }
+    }
+
+    private void requireDraft(WorkflowVersionJpaEntity version) {
+        if (version.getStatus() != VersionStatus.DRAFT) {
+            throw new BusinessRuleException("VERSION_NOT_DRAFT", "Only draft versions can be changed");
+        }
+    }
+
+    private UserJpaEntity user(Long id) {
+        return userRepository.findById(id).orElseThrow(() -> new EntityNotFoundException("User", id));
+    }
+
+    private Draft configuration(WorkflowVersionJpaEntity version) {
+        List<Step> steps = stepRepository.findByWorkflowVersionIdOrderByDisplayOrderAsc(version.getId()).stream()
+                .map(s -> new Step(s.getStepKey(), s.getStepName(), s.getDisplayOrder(), s.getAssigneeType(),
+                        s.getAssigneeUser() == null ? null : s.getAssigneeUser().getId(),
+                        s.getAssigneeGroup() == null ? null : s.getAssigneeGroup().getId(),
+                        s.getSlaHours(), s.getAllowRequestChanges())).toList();
+        List<Transition> transitions = transitionRepository.findByWorkflowVersionId(version.getId()).stream()
+                .map(t -> new Transition(t.getFromStep().getStepKey(), t.getTargetType(),
+                        t.getToStep() == null ? null : t.getToStep().getStepKey(),
+                        objectMapper.valueToTree(parseJson(t.getConditionExpression())),
+                        t.getIsDefault(), t.getPriority())).toList();
+        return new Draft(version.getLockVersion(), objectMapper.valueToTree(parseJson(version.getFormSchema())),
+                version.getStartStep() == null ? null : version.getStartStep().getStepKey(),
+                version.getChangeNote(), steps, transitions);
+    }
+
+    private List<Violation> validateConfig(Draft draft, boolean ready) {
+        List<Violation> violations = new ArrayList<>(validator.validate(draft, ready));
+        for (int i = 0; i < draft.steps().size(); i++) {
+            Step step = draft.steps().get(i);
+            if (step == null) continue;
+            if (step.assigneeUserId() != null && !userRepository.existsById(step.assigneeUserId())) {
+                violations.add(new Violation("steps[" + i + "].assigneeUserId", "Unknown user"));
+            }
+            if (step.assigneeGroupId() != null && !groupRepository.existsById(step.assigneeGroupId())) {
+                violations.add(new Violation("steps[" + i + "].assigneeGroupId", "Unknown approval group"));
+            }
+        }
+        return violations;
+    }
+
+    private void rejectInvalid(List<Violation> violations) {
+        if (!violations.isEmpty()) throw new WorkflowValidationException(violations);
+    }
+
+    private void clearConfig(WorkflowVersionJpaEntity draft) {
+        draft.setStartStep(null);
+        versionRepository.flush();
+        transitionRepository.deleteAll(transitionRepository.findByWorkflowVersionId(draft.getId()));
+        transitionRepository.flush();
+        stepRepository.deleteAll(stepRepository.findByWorkflowVersionIdOrderByDisplayOrderAsc(draft.getId()));
+        stepRepository.flush();
+    }
+
+    private void writeConfig(WorkflowVersionJpaEntity draft, Draft configuration) {
+        Map<String, WorkflowStepJpaEntity> steps = new HashMap<>();
+        for (Step spec : configuration.steps()) {
+            WorkflowStepJpaEntity step = new WorkflowStepJpaEntity();
+            step.setWorkflowVersion(draft);
+            step.setStepKey(spec.stepKey());
+            step.setStepName(spec.stepName());
+            step.setDisplayOrder(spec.displayOrder());
+            step.setAssigneeType(spec.assigneeType());
+            if (spec.assigneeUserId() != null) step.setAssigneeUser(user(spec.assigneeUserId()));
+            if (spec.assigneeGroupId() != null) {
+                step.setAssigneeGroup(groupRepository.getReferenceById(spec.assigneeGroupId()));
+            }
+            step.setSlaHours(spec.slaHours());
+            step.setAllowRequestChanges(!Boolean.FALSE.equals(spec.allowRequestChanges()));
+            steps.put(spec.stepKey(), stepRepository.save(step));
+        }
+        for (Transition spec : configuration.transitions()) {
+            WorkflowTransitionJpaEntity transition = new WorkflowTransitionJpaEntity();
+            transition.setWorkflowVersion(draft);
+            transition.setFromStep(steps.get(spec.fromStepKey()));
+            transition.setTargetType(spec.targetType());
+            transition.setToStep(steps.get(spec.toStepKey()));
+            transition.setConditionExpression(spec.conditionExpression() == null ? "{}" : spec.conditionExpression().toString());
+            transition.setIsDefault(Boolean.TRUE.equals(spec.isDefault()));
+            transition.setPriority(spec.priority());
+            transitionRepository.save(transition);
+        }
+        draft.setStartStep(steps.get(configuration.startStepKey()));
+        draft.setChangeNote(configuration.changeNote());
+        var schema = configuration.formSchema().deepCopy();
+        schema.path("fields").forEach(field -> {
+            if (field instanceof ObjectNode object) object.put("affectsApproval", true);
+        });
+        draft.setFormSchema(schema.toString());
+        draft.setUpdatedAt(Instant.now());
+        versionRepository.flush();
     }
 
     private Object parseJson(String jsonStr) {
