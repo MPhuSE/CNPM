@@ -38,6 +38,8 @@ public class ApprovalGroupMemberJpaEntity {
         @Column(name = "user_id")
         private Long userId;
 
+        public Pk() {}
+
         public Pk(Long groupId, Long userId) {
             this.groupId = groupId;
             this.userId = userId;

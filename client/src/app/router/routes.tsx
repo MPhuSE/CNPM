@@ -1,6 +1,7 @@
 import React from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { MainLayout } from '../layout/MainLayout';
+import { RequireRole } from './RequireRole';
 import { LoginPage } from '@/features/auth/pages/LoginPage';
 import { MyRequestsPage } from '@/features/my-requests/pages/MyRequestsPage';
 import { CreateRequestPage } from '@/features/my-requests/pages/CreateRequestPage';
@@ -53,27 +54,51 @@ export const router = createBrowserRouter([
       // Admin zone
       {
         path: 'dashboard',
-        element: <DashboardPage />,
+        element: (
+          <RequireRole allowedRoles={['ROLE_ADMIN']}>
+            <DashboardPage />
+          </RequireRole>
+        ),
       },
       {
         path: 'coordination',
-        element: <CoordinationPage />,
+        element: (
+          <RequireRole allowedRoles={['ROLE_ADMIN']}>
+            <CoordinationPage />
+          </RequireRole>
+        ),
       },
       {
         path: 'workflows',
-        element: <WorkflowListPage />,
+        element: (
+          <RequireRole allowedRoles={['ROLE_ADMIN']}>
+            <WorkflowListPage />
+          </RequireRole>
+        ),
       },
       {
         path: 'workflows/:id',
-        element: <WorkflowEditorPage />,
+        element: (
+          <RequireRole allowedRoles={['ROLE_ADMIN']}>
+            <WorkflowEditorPage />
+          </RequireRole>
+        ),
       },
       {
         path: 'organization',
-        element: <OrganizationPage />,
+        element: (
+          <RequireRole allowedRoles={['ROLE_ADMIN']}>
+            <OrganizationPage />
+          </RequireRole>
+        ),
       },
       {
         path: 'audit',
-        element: <AuditLogsPage />,
+        element: (
+          <RequireRole allowedRoles={['ROLE_ADMIN']}>
+            <AuditLogsPage />
+          </RequireRole>
+        ),
       },
       // Common
       {
