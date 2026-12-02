@@ -16,10 +16,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 @Service
 public class UserCommandService {
@@ -71,7 +72,8 @@ public class UserCommandService {
         entityManager.flush();
         for (String code : desiredRoles) links.save(new UserRoleJpaEntity(user, role(code), actor));
         links.flush();
-        audit.write(actor, "USER_CREATED", "USER", user.getId(), Map.of("username", username, "roles", desiredRoles));
+        audit.write(actor, "USER_CREATED", "USER", user.getId(),
+                OrganizationAuditWriter.change(null, snapshot(user, desiredRoles, Set.of())));
         return dto(user, desiredRoles);
     }
 
@@ -83,6 +85,7 @@ public class UserCommandService {
         UserJpaEntity user = users.findByIdForUpdate(id).orElseThrow(() -> new EntityNotFoundException("Người dùng", id));
         if (!expected.equals(user.getLockVersion())) throw conflict("USER_STALE", "User version changed");
         Set<String> beforeRoles = currentRoles(user);
+        Map<String, Object> before = snapshot(user, beforeRoles, memberships.groupIdsForUser(id));
         Set<String> afterRoles = body.has("roles") ? roleCodes(body) : beforeRoles;
         boolean beforeActive = Boolean.TRUE.equals(user.getIsActive());
         Boolean requestedActive = body.has("isActive") ? OrganizationInput.bool(body, "isActive") : beforeActive;
@@ -129,10 +132,8 @@ public class UserCommandService {
         else if (desiredGroups != null) memberships.replaceForUser(user, desiredGroups, actor);
         if ((activeChanged || rolesChanged) && !((activeChanged && !afterActive) || lostApprover))
             impact.requireAdapter().reconcileUser(id, false, false, Set.of());
-        Map<String, Object> details = new HashMap<>();
-        details.put("beforeRoles", beforeRoles); details.put("afterRoles", afterRoles);
-        details.put("beforeActive", beforeActive); details.put("afterActive", afterActive);
-        audit.write(actor, "USER_UPDATED", "USER", id, details);
+        audit.write(actor, "USER_UPDATED", "USER", id,
+                OrganizationAuditWriter.change(before, snapshot(user, afterRoles, memberships.groupIdsForUser(id))));
         return dto(user, afterRoles);
     }
 
@@ -140,6 +141,20 @@ public class UserCommandService {
         UserDto dto = queries.toDto(user);
         dto.setRoles(new ArrayList<>(roleCodes));
         return dto;
+    }
+
+    private static Map<String, Object> snapshot(UserJpaEntity user, Set<String> roleCodes, Set<Long> groupIds) {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("username", user.getUsername());
+        state.put("email", user.getEmail());
+        state.put("fullName", user.getFullName());
+        state.put("isActive", user.getIsActive());
+        state.put("departmentId", user.getDepartment() == null ? null : user.getDepartment().getId());
+        state.put("managerId", user.getManager() == null ? null : user.getManager().getId());
+        state.put("roles", new TreeSet<>(roleCodes));
+        state.put("groupIds", new TreeSet<>(groupIds));
+        state.put("authVersion", user.getAuthVersion());
+        return state;
     }
 
     private DepartmentJpaEntity department(Long id) {

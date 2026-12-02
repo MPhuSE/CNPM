@@ -45,6 +45,16 @@ public class GroupMembershipService {
         return ids;
     }
 
+    public Set<Long> memberIdsForGroup(Long groupId) {
+        Set<Long> ids = new HashSet<>();
+        members.findByGroupId(groupId).forEach(m -> ids.add(m.getUser().getId()));
+        return ids;
+    }
+
+    public record MembershipDelta(Set<Long> added, Set<Long> removed) {
+        public boolean changed() { return !added.isEmpty() || !removed.isEmpty(); }
+    }
+
     public void replaceForUser(UserJpaEntity user, Set<Long> requested, UserJpaEntity actor) {
         Set<Long> current = groupIdsForUser(user.getId());
         Set<Long> add = difference(requested, current);
@@ -70,13 +80,12 @@ public class GroupMembershipService {
         impact.reconcileUser(user.getId(), disabled, lostApprover, groupsToRemove);
     }
 
-    public void replaceForGroup(ApprovalGroupJpaEntity group, Set<Long> requested,
+    public MembershipDelta replaceForGroup(ApprovalGroupJpaEntity group, Set<Long> requested,
                                 Map<Long, Long> expectedVersions, UserJpaEntity actor) {
-        Set<Long> current = new HashSet<>();
-        members.findByGroupId(group.getId()).forEach(m -> current.add(m.getUser().getId()));
+        Set<Long> current = memberIdsForGroup(group.getId());
         Set<Long> add = difference(requested, current);
         Set<Long> remove = difference(current, requested);
-        if (add.isEmpty() && remove.isEmpty()) return;
+        if (add.isEmpty() && remove.isEmpty()) return new MembershipDelta(Set.of(), Set.of());
         TaskImpactPort impact = taskImpact.requireAdapter();
         for (Long userId : new TreeSet<>(union(add, remove))) {
             UserJpaEntity user = users.findByIdForUpdate(userId)
@@ -84,8 +93,9 @@ public class GroupMembershipService {
             Long expected = expectedVersions.get(userId);
             if (expected == null || !expected.equals(user.getLockVersion()))
                 throw new ConcurrencyConflictException("USER_STALE", "User version changed or was not supplied");
-            apply(group, user, actor, add.contains(userId), impact, true);
+            apply(group, user, actor, add.contains(userId), impact, false);
         }
+        return new MembershipDelta(Set.copyOf(add), Set.copyOf(remove));
     }
 
     private void apply(ApprovalGroupJpaEntity group, UserJpaEntity user, UserJpaEntity actor,

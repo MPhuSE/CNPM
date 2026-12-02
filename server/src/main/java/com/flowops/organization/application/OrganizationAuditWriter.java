@@ -8,11 +8,18 @@ import com.flowops.identity.infrastructure.persistence.UserJpaEntity;
 import org.springframework.stereotype.Component;
 
 import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.UUID;
 
 //Ghi audit trong transaction nghiệp vụ
 @Component
 public class OrganizationAuditWriter {
+    public static Map<String, Object> change(Map<String, Object> before, Map<String, Object> after) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("before", before);
+        details.put("after", after);
+        return details;
+    }
     private final SpringDataAuditLogRepository logs;
     private final ObjectMapper mapper;
 

@@ -7,7 +7,6 @@ import org.springframework.data.jpa.repository.Lock;
 import jakarta.persistence.LockModeType;
 
 import java.util.Optional;
-import java.util.List;
 
 @Repository
 public interface SpringDataUserRepository extends JpaRepository<UserJpaEntity, Long>, JpaSpecificationExecutor<UserJpaEntity> {
@@ -33,8 +32,4 @@ public interface SpringDataUserRepository extends JpaRepository<UserJpaEntity, L
     @org.springframework.data.jpa.repository.Query("select count(u) from UserJpaEntity u join u.roles r where u.isActive = true and r.code = 'ROLE_ADMIN'")
     long countActiveAdmins();
 
-    // Khóa nhiều tài khoản theo thứ tự ID tăng dần để hạn chế deadlock.
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @org.springframework.data.jpa.repository.Query("select u from UserJpaEntity u where u.id in :ids order by u.id")
-    List<UserJpaEntity> findAllByIdsForUpdate(java.util.Collection<Long> ids);
 }

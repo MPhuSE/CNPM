@@ -16,6 +16,7 @@ import com.flowops.shared.domain.EntityNotFoundException;
 import com.flowops.shared.domain.BusinessRuleException;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -63,7 +64,8 @@ public class ApprovalGroupService {
         ApprovalGroupJpaEntity group = new ApprovalGroupJpaEntity();
         group.setCode(code); group.setName(name); group.setIsActive(active == null || active);
         approvalGroupRepository.saveAndFlush(group);
-        audit.write(actor, "APPROVAL_GROUP_CREATED", "APPROVAL_GROUP", group.getId(), Map.of("code", code));
+        audit.write(actor, "APPROVAL_GROUP_CREATED", "APPROVAL_GROUP", group.getId(),
+                OrganizationAuditWriter.change(null, snapshot(group, Set.of())));
         return toDto(group);
     }
 
@@ -73,19 +75,23 @@ public class ApprovalGroupService {
         UserJpaEntity actor = policy.lockAndRequireAdmin(actorId);
         ApprovalGroupJpaEntity group = approvalGroupRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new EntityNotFoundException("Nhóm duyệt", id));
+        Map<String, Object> before = snapshot(group, memberships.memberIdsForGroup(id));
         if (body.has("code") && !group.getCode().equals(OrganizationInput.text(body, "code", true, 80)))
             throw new BusinessRuleException("GROUP_CODE_IMMUTABLE", "Approval group code cannot change");
         Boolean active = body.has("isActive") ? OrganizationInput.bool(body, "isActive") : group.getIsActive();
         boolean activeChanged = !active.equals(group.getIsActive());
         if (body.has("name")) group.setName(OrganizationInput.text(body, "name", true, 150));
         if (body.has("isActive")) group.setIsActive(active);
+        GroupMembershipService.MembershipDelta delta = new GroupMembershipService.MembershipDelta(Set.of(), Set.of());
         if (body.has("memberIds")) {
             Set<Long> desired = OrganizationInput.ids(body, "memberIds");
-            memberships.replaceForGroup(group, desired, memberVersions(body), actor);
+            delta = memberships.replaceForGroup(group, desired, memberVersions(body), actor);
         }
         approvalGroupRepository.saveAndFlush(group);
-        if (activeChanged) impact.requireAdapter().reconcileGroup(id, !active, Set.of(), Set.of());
-        audit.write(actor, "APPROVAL_GROUP_UPDATED", "APPROVAL_GROUP", id, Map.of("active", active));
+        if (activeChanged || delta.changed())
+            impact.requireAdapter().reconcileGroup(id, !active, delta.removed(), delta.added());
+        audit.write(actor, "APPROVAL_GROUP_UPDATED", "APPROVAL_GROUP", id,
+                OrganizationAuditWriter.change(before, snapshot(group, memberships.memberIdsForGroup(id))));
         return toDto(group);
     }
 
@@ -104,6 +110,15 @@ public class ApprovalGroupService {
             } catch (NumberFormatException ex) { throw new OrganizationInputException("Invalid memberVersions"); }
         });
         return versions;
+    }
+
+    private static Map<String, Object> snapshot(ApprovalGroupJpaEntity group, Set<Long> memberIds) {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("code", group.getCode());
+        state.put("name", group.getName());
+        state.put("isActive", group.getIsActive());
+        state.put("memberIds", new java.util.TreeSet<>(memberIds));
+        return state;
     }
 
     private ApprovalGroupDto toDto(ApprovalGroupJpaEntity entity) {

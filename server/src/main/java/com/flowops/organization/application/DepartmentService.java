@@ -17,6 +17,7 @@ import com.flowops.shared.domain.ConcurrencyConflictException;
 import com.flowops.shared.domain.EntityNotFoundException;
 
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -66,7 +67,8 @@ public class DepartmentService {
         dept.setParent(parent(parentId, null)); dept.setManager(manager(managerId));
         dept.setIsActive(active == null || active);
         departmentRepository.saveAndFlush(dept);
-        audit.write(actor, "DEPARTMENT_CREATED", "DEPARTMENT", dept.getId(), Map.of("code", code));
+        audit.write(actor, "DEPARTMENT_CREATED", "DEPARTMENT", dept.getId(),
+                OrganizationAuditWriter.change(null, snapshot(dept)));
         return toDto(dept);
     }
 
@@ -76,6 +78,7 @@ public class DepartmentService {
         UserJpaEntity actor = policy.lockAndRequireAdmin(actorId);
         DepartmentJpaEntity dept = departmentRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new EntityNotFoundException("Phòng ban", id));
+        Map<String, Object> before = snapshot(dept);
         if (body.has("code")) {
             String code = OrganizationInput.text(body, "code", true, 50);
             departmentRepository.findByCode(code).filter(other -> !id.equals(other.getId())).ifPresent(other -> {
@@ -88,7 +91,8 @@ public class DepartmentService {
         if (body.has("managerId")) dept.setManager(manager(OrganizationInput.id(body, "managerId")));
         if (body.has("isActive")) dept.setIsActive(OrganizationInput.bool(body, "isActive"));
         departmentRepository.saveAndFlush(dept);
-        audit.write(actor, "DEPARTMENT_UPDATED", "DEPARTMENT", id, Map.of("code", dept.getCode()));
+        audit.write(actor, "DEPARTMENT_UPDATED", "DEPARTMENT", id,
+                OrganizationAuditWriter.change(before, snapshot(dept)));
         return toDto(dept);
     }
 
@@ -102,6 +106,16 @@ public class DepartmentService {
                 throw new BusinessRuleException("DEPARTMENT_CYCLE", "Department hierarchy has a cycle");
         }
         return found;
+    }
+
+    private static Map<String, Object> snapshot(DepartmentJpaEntity dept) {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("code", dept.getCode());
+        state.put("name", dept.getName());
+        state.put("isActive", dept.getIsActive());
+        state.put("parentId", dept.getParent() == null ? null : dept.getParent().getId());
+        state.put("managerId", dept.getManager() == null ? null : dept.getManager().getId());
+        return state;
     }
 
     private UserJpaEntity manager(Long id) {
