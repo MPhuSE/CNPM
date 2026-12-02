@@ -1,7 +1,7 @@
 package com.flowops.organization.infrastructure.persistence;
 
 import com.flowops.identity.infrastructure.persistence.UserJpaEntity;
-import com.flowops.shared.domain.BaseEntity;
+import com.flowops.shared.domain.UnversionedEntity;
 import jakarta.persistence.*;
 import java.time.Instant;
 import java.util.HashSet;
@@ -9,7 +9,7 @@ import java.util.Set;
 
 @Entity
 @Table(name = "approval_groups")
-public class ApprovalGroupJpaEntity extends BaseEntity {
+public class ApprovalGroupJpaEntity extends UnversionedEntity {
 
     @Column(nullable = false, unique = true, length = 80)
     private String code;
