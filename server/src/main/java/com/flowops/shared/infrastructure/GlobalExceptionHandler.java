@@ -6,6 +6,8 @@ import com.flowops.shared.domain.EntityNotFoundException;
 import com.flowops.shared.domain.ForbiddenActionException;
 import com.flowops.identity.application.RateLimitException;
 import com.flowops.identity.application.PasswordPolicyException;
+import com.flowops.organization.application.OrganizationInputException;
+import com.flowops.organization.application.TaskImpactUnavailableException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
@@ -26,6 +28,18 @@ import java.util.stream.Collectors;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(OrganizationInputException.class)
+    public ResponseEntity<ErrorResponseDto> handleOrganizationInput(OrganizationInputException ex) {
+        return ResponseEntity.badRequest().body(ErrorResponseDto.builder().code("INVALID_INPUT")
+                .message(ex.getMessage()).traceId(UUID.randomUUID().toString()).build());
+    }
+
+    @ExceptionHandler(TaskImpactUnavailableException.class)
+    public ResponseEntity<ErrorResponseDto> handleTaskImpactUnavailable(TaskImpactUnavailableException ex) {
+        return ResponseEntity.status(503).body(ErrorResponseDto.builder().code("TASK_IMPACT_UNAVAILABLE")
+                .message(ex.getMessage()).traceId(UUID.randomUUID().toString()).build());
+    }
 
     @ExceptionHandler(RateLimitException.class)
     public ResponseEntity<ErrorResponseDto> handleRateLimit(RateLimitException ex) {
