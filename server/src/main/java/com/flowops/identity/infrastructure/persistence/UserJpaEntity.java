@@ -3,6 +3,7 @@ package com.flowops.identity.infrastructure.persistence;
 import com.flowops.organization.infrastructure.persistence.DepartmentJpaEntity;
 import com.flowops.shared.domain.BaseEntity;
 import jakarta.persistence.*;
+import org.hibernate.annotations.Immutable;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -26,6 +27,7 @@ public class UserJpaEntity extends BaseEntity {
     @JoinColumn(name = "department_id")
     private DepartmentJpaEntity department;
 
+    // nhièu user thuộc 1 phòng ban
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "manager_id")
     private UserJpaEntity manager;
@@ -36,7 +38,9 @@ public class UserJpaEntity extends BaseEntity {
     @Column(name = "auth_version", nullable = false)
     private Long authVersion = 0L;
 
+    // user(many) -> userrole(many)
     @ManyToMany(fetch = FetchType.EAGER)
+    @Immutable //đọc danh sách role trong authen
     @JoinTable(
             name = "user_roles",
             joinColumns = @JoinColumn(name = "user_id"),
