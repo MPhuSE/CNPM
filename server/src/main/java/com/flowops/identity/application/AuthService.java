@@ -124,8 +124,7 @@ public class AuthService {
                 || !session.getAuthVersion().equals(principal.authVersion())) throw badSession();
         if (!validBcryptInput(currentPassword) || !passwordEncoder.matches(currentPassword, user.getPasswordHash()))
             throw new BadCredentialsException("Mật khẩu hiện tại không chính xác");
-        if (!validBcryptInput(newPassword) || newPassword.codePointCount(0, newPassword.length()) < 15)
-            throw new PasswordPolicyException();
+        NewPasswordPolicy.requireValid(newPassword);
         String newHash = passwordEncoder.encode(newPassword);
         List<UserSessionJpaEntity> allSessions = sessions.findByUserIdForUpdate(user.getId());
         Instant now = Instant.now();
