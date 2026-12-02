@@ -1,5 +1,5 @@
 import React from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../providers/AuthProvider';
 import {
   FileText,
@@ -24,9 +24,10 @@ interface NavItem {
 
 export const Sidebar: React.FC = () => {
   const { hasRole } = useAuth();
+  const { pathname } = useLocation();
 
   const employeeNav: NavItem[] = [
-    { to: '/my-requests', label: 'Hồ sơ của tôi', icon: <FileText className="w-4 h-4" /> },
+    { to: '/my-requests', label: 'Hồ sơ của tôi', icon: <FileText className="w-4 h-4" />, exact: true },
     { to: '/my-requests/new', label: 'Tạo hồ sơ mới', icon: <PlusCircle className="w-4 h-4" /> },
   ];
 
@@ -52,14 +53,20 @@ export const Sidebar: React.FC = () => {
           <NavLink
             key={item.to}
             to={item.to}
-            className={({ isActive }) =>
-              cn(
+            end={item.exact}
+            className={({ isActive }) => {
+              const active =
+                item.to === '/my-requests'
+                  ? pathname === '/my-requests' ||
+                    (pathname.startsWith('/my-requests/') && !pathname.startsWith('/my-requests/new'))
+                  : isActive;
+              return cn(
                 'flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-lg transition-colors',
-                isActive
+                active
                   ? 'bg-indigo-50 text-indigo-700 font-semibold'
                   : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
-              )
-            }
+              );
+            }}
           >
             {item.icon}
             <span>{item.label}</span>
@@ -70,7 +77,7 @@ export const Sidebar: React.FC = () => {
   );
 
   return (
-    <aside className="w-64 bg-white border-r border-gray-200 min-h-[calc(100vh-4rem)] p-4 flex flex-col justify-between shrink-0">
+    <aside className="w-64 bg-white border-r border-gray-200 sticky top-16 self-start h-[calc(100vh-4rem)] overflow-y-auto p-4 flex flex-col justify-between shrink-0">
       <div>
         {hasRole('ROLE_EMPLOYEE') && renderSection('Nhân viên', employeeNav)}
         {hasRole('ROLE_APPROVER') && renderSection('Người phê duyệt', approverNav)}
