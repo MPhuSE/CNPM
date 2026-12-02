@@ -43,7 +43,7 @@ flowops/
 │   │   └── reporting/           # M5: Metrics & Dashboard aggregations
 │   ├── src/main/resources/
 │   │   ├── application.yml      # Cấu hình Datasource, JPA, Flyway, JWT, Actuator
-│   │   └── db/migration/        # Flyway migrations (V1 -> V7: 21 bảng CSDL + Dev Seed)
+│   │   └── db/migration/        # Flyway migrations (21 bảng CSDL, seed và các forward migrations)
 │   └── pom.xml
 ├── docs/                        # Tài liệu đặc tả & thiết kế (SAD, DBML, Data Dictionary)
 ├── infra/                       # Docker Compose (PostgreSQL 16), .env.example
@@ -84,7 +84,7 @@ cd server
 
 * Backend chạy tại: `http://localhost:8080`
 * Swagger UI: `http://localhost:8080/swagger-ui/index.html`
-* Flyway migrations (V1 -> V7) sẽ tự động khởi tạo 21 bảng và nạp sẵn dữ liệu demo (3 workflow: Mua sắm thiết bị, Hoàn ứng chi phí, Cấp quyền truy cập).
+* Flyway migrations sẽ tự động khởi tạo 21 bảng, nạp dữ liệu V7 và áp dụng các forward migrations V8–V9.
 
 ### Bước 3: Khởi động Frontend (React + Tailwind CSS)
 
@@ -114,7 +114,14 @@ npm run dev
 - Login returns `accessToken` and `user`; refresh returns `accessToken`. Logout and password change return 204. `/api/v1/me` retains the current user JSON. See [partial auth OpenAPI](docs/openapi.yaml) and [auth decisions](docs/decisions.md).
 - Development profile uses localhost CORS and an explicitly development-only signing key. For production set `SPRING_PROFILES_ACTIVE=prod`, a private `FLOWOPS_JWT_SECRET` of at least 32 bytes, exact `FLOWOPS_CORS_ORIGINS`, HTTPS, and `FLOWOPS_COOKIE_SECURE=true`. The base configuration has no JWT secret or CORS fallback. Session TTL is `flowops.jwt.refresh-token-expiration-ms` (default 7 days); access TTL is 15 minutes and is capped at session expiry.
 - Provisional TBD09 values: BCrypt strength 12, 5 failed logins per username and 30 total attempts per remote IP per 15 minutes, configurable by `FLOWOPS_BCRYPT_STRENGTH`, `FLOWOPS_LOGIN_ACCOUNT_LIMIT`, `FLOWOPS_LOGIN_IP_LIMIT`, `FLOWOPS_LOGIN_WINDOW_SECONDS`, `FLOWOPS_LOGIN_MAX_ENTRIES`. IP uses the servlet remote address without trusting `X-Forwarded-For`. Counters are bounded process-local memory; restart resets them and instances do not share state.
-- Run backend tests with `cd server && ./mvnw verify` (Windows: `mvnw.cmd verify`). The wrapper pins Maven 3.9.14. On Docker Desktop 29 in this environment, use `DOCKER_HOST=unix://$HOME/.docker/run/docker.sock ./mvnw verify -Dapi.version=1.44` for Testcontainers. Auth integration tests use a container-only shim for missing baseline `lock_version` columns. This does **not** repair the production schema.
-- Known baseline issues outside SCRUM-75: V1 lacks `lock_version` on `departments` and `approval_groups`, so Hibernate validation fails on a fresh database. V7's demo BCrypt hash does not match the passwords documented above; those Leader-added credentials are not an auth acceptance criterion. Existing migrations were not rewritten. Auth tests use an isolated short legacy password fixture; Owner decides schema and demo seed corrections separately before deployment.
+- Run backend tests with `cd server && ./mvnw clean verify -Dapi.version=1.44` (Windows: `mvnw.cmd clean verify -Dapi.version=1.44`). The wrapper pins Maven 3.9.14. On Docker Desktop 29 in this environment, set `DOCKER_HOST=unix://$HOME/.docker/run/docker.sock` for Testcontainers.
+- V7's demo BCrypt hashes do not match the passwords documented above. Those Leader-added credentials are not an auth acceptance criterion; Owner/Leader must resolve demo fixtures separately. Auth tests use an isolated short legacy password fixture.
+
+## SCRUM-76 — organization management (partial)
+
+- Admin Bearer APIs: `GET/POST /api/v1/users|departments|approval-groups` and `PATCH /api/v1/users/{id}|departments/{id}|approval-groups/{id}`. See [partial OpenAPI](docs/openapi.yaml) and [approved decisions/dependencies](docs/decisions.md).
+- User creation requires Admin-provided initial password (15 Unicode code points minimum, 72 UTF-8 bytes maximum), username, email, full name and one or more of the three fixed roles. A successful user PATCH requires the current `lockVersion`. To replace group members from the group API, send `memberIds` and a `memberVersions` object containing current user versions for each changed member.
+- User disable revokes all sessions; role/active/membership changes write append-only audit entries. Mutations needing task invalidation return `503 TASK_IMPACT_UNAVAILABLE` and roll back until the approvals owner connects the same-transaction task impact adapter. No task is automatically reassigned.
+- V9 advances M1 identity sequences after V7's explicit seed IDs; department/group mapping matches the baseline schema without `lock_version`. Existing Flyway migrations and DB volumes remain unchanged.
 
 # CNPM

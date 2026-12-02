@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: FlowOps API
   version: 1.0.0
-  description: Authentication and workflow configuration contracts.
+  description: Partial authentication, organization management and workflow configuration contracts.
 servers:
   - url: /
 components:
@@ -53,6 +53,45 @@ components:
         departmentId: { type: string, nullable: true }
         departmentName: { type: string, nullable: true }
         roles: { type: array, items: { type: string } }
+        managerId: { type: string, nullable: true }
+        managerName: { type: string, nullable: true }
+        isActive: { type: boolean }
+        lockVersion: { type: integer, format: int64 }
+        createdAt: { type: string, format: date-time }
+    Department:
+      type: object
+      properties:
+        id: { type: string }
+        code: { type: string }
+        name: { type: string }
+        parentId: { type: string, nullable: true }
+        parentName: { type: string, nullable: true }
+        managerId: { type: string, nullable: true }
+        managerName: { type: string, nullable: true }
+        isActive: { type: boolean }
+    ApprovalGroup:
+      type: object
+      properties:
+        id: { type: string }
+        code: { type: string }
+        name: { type: string }
+        isActive: { type: boolean }
+        memberCount: { type: integer }
+        members:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              username: { type: string }
+              fullName: { type: string }
+    OrganizationPage:
+      type: object
+      properties:
+        items: { type: array, items: { type: object } }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer, format: int64 }
     AccessToken:
       type: object
       required: [accessToken]
@@ -198,6 +237,173 @@ components:
       description: Invalid workflow configuration or version status
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
 paths:
+  /api/v1/users:
+    get:
+      summary: List users (Admin)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: search, in: query, schema: { type: string } }
+        - { name: role, in: query, schema: { type: string, enum: [ROLE_ADMIN, ROLE_EMPLOYEE, ROLE_APPROVER] } }
+        - { name: isActive, in: query, schema: { type: boolean } }
+      responses:
+        '200': { description: User page, content: { application/json: { schema: { $ref: '#/components/schemas/OrganizationPage' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      summary: Create user (Admin)
+      description: Organization audit stores sanitized before/after user state and excludes password, hash and token.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, email, fullName, password, roles]
+              properties:
+                username: { type: string, maxLength: 100 }
+                email: { type: string, format: email, maxLength: 255 }
+                fullName: { type: string, maxLength: 200 }
+                password: { type: string, minLength: 15, description: At most 72 UTF-8 bytes; never returned. }
+                departmentId: { type: string, nullable: true }
+                managerId: { type: string, nullable: true }
+                roles: { type: array, minItems: 1, uniqueItems: true, items: { type: string, enum: [ROLE_ADMIN, ROLE_EMPLOYEE, ROLE_APPROVER] } }
+                isActive: { type: boolean }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Duplicate username or email, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/v1/users/{id}:
+    patch:
+      summary: Patch user; absent fields unchanged, null clears nullable relationships, arrays replace all (Admin)
+      description: Explicit isActive null returns 400. Audit stores sanitized before/after state.
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [lockVersion]
+              properties:
+                lockVersion: { type: integer, format: int64 }
+                fullName: { type: string }
+                email: { type: string, format: email }
+                departmentId: { type: string, nullable: true }
+                managerId: { type: string, nullable: true }
+                roles: { type: array, items: { type: string, enum: [ROLE_ADMIN, ROLE_EMPLOYEE, ROLE_APPROVER] } }
+                groupIds: { type: array, items: { type: string } }
+                isActive: { type: boolean }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Stale version, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Task impact adapter unavailable; transaction rolled back, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/v1/departments:
+    get:
+      summary: List departments (Admin)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, default: 20 } }
+        - { name: isActive, in: query, schema: { type: boolean } }
+      responses:
+        '200': { description: Department page, content: { application/json: { schema: { $ref: '#/components/schemas/OrganizationPage' } } } }
+    post:
+      summary: Create department (Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, name]
+              properties:
+                code: { type: string, maxLength: 50 }
+                name: { type: string, maxLength: 150 }
+                parentId: { type: string, nullable: true }
+                managerId: { type: string, nullable: true }
+                isActive: { type: boolean }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Department' } } } }
+  /api/v1/departments/{id}:
+    patch:
+      summary: Patch department; no lockVersion in schema (Admin)
+      description: Explicit isActive null returns 400; audit stores before/after department state.
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                code: { type: string }
+                name: { type: string }
+                parentId: { type: string, nullable: true }
+                managerId: { type: string, nullable: true }
+                isActive: { type: boolean }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Department' } } } }
+  /api/v1/approval-groups:
+    get:
+      summary: List approval groups (Admin)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Group page, content: { application/json: { schema: { $ref: '#/components/schemas/OrganizationPage' } } } }
+    post:
+      summary: Create approval group (Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, name]
+              properties:
+                code: { type: string, maxLength: 80 }
+                name: { type: string, maxLength: 150 }
+                isActive: { type: boolean }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/ApprovalGroup' } } } }
+  /api/v1/approval-groups/{id}:
+    patch:
+      summary: Patch group; code may be echoed but cannot change, memberIds replaces all, changed users require memberVersions (Admin)
+      description: All membership additions/removals finish before one same-transaction task impact reconciliation with final delta. Explicit isActive null returns 400; audit stores before/after group state.
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                code: { type: string, description: If present, must equal the current code. }
+                name: { type: string }
+                isActive: { type: boolean }
+                memberIds: { type: array, items: { type: string } }
+                memberVersions: { type: object, additionalProperties: { type: integer, format: int64 }, description: Map of changed user IDs to their current lockVersion. }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/ApprovalGroup' } } } }
+        '409': { description: Stale user version, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Task impact adapter unavailable; transaction rolled back, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/v1/auth/login:
     post:
       summary: Login and create a session
