@@ -15,7 +15,7 @@ import {
   Sparkles,
   XCircle,
 } from 'lucide-react';
-import { apiClient } from '@/shared/api/client';
+import { apiClient, ApiError } from '@/shared/api/client';
 import { ENDPOINTS } from '@/shared/api/endpoints';
 import { requestApi } from '../api/requestApi';
 import { DynamicFormHandle, DynamicFormRenderer } from '../components/DynamicFormRenderer';
@@ -27,6 +27,7 @@ import {
   CommandKeyManager,
   DraftVersionMigrationAnalysis,
 } from '../utils/commandSafety';
+import { RequestRevisionSummary } from '@/shared/types/request';
 import { FormFieldSchema, WorkflowSummary } from '@/shared/types/workflow';
 import { cn } from '@/shared/utils/cn';
 import { Card } from '@/shared/ui/Card';
@@ -115,8 +116,16 @@ export const RequestDetailPage: React.FC = () => {
   const [conflictAwaitingConfirmation, setConflictAwaitingConfirmation] = useState(false);
   const [pendingMigration, setPendingMigration] = useState<PendingDetailMigration | null>(null);
   const [liveValues, setLiveValues] = useState<Record<string, unknown> | null>(null);
+  const [timelinePage, setTimelinePage] = useState(0);
+  const [selectedRevisionSnapshot, setSelectedRevisionSnapshot] = useState<RequestRevisionSummary | null>(null);
 
-  const { data: request, isLoading } = useQuery({
+  const {
+    data: request,
+    isLoading,
+    isError: isDetailError,
+    error: detailError,
+    refetch: refetchDetail,
+  } = useQuery({
     queryKey: ['request-detail', id],
     queryFn: () => requestApi.getRequestDetail(id!),
     enabled: !!id,
@@ -129,10 +138,27 @@ export const RequestDetailPage: React.FC = () => {
     staleTime: 60_000,
   });
 
-  const { data: revisions } = useQuery({
+  const {
+    data: revisions,
+    isLoading: isRevisionsLoading,
+    isError: isRevisionsError,
+    error: revisionsError,
+  } = useQuery({
     queryKey: ['request-revisions', id],
     queryFn: () => requestApi.getRevisions(id!),
-    enabled: !!id && request?.status !== 'DRAFT',
+    enabled: !!id && Boolean(request) && request?.status !== 'DRAFT',
+    retry: false,
+  });
+
+  const {
+    data: timelineData,
+    isLoading: isTimelineLoading,
+    isError: isTimelineError,
+    error: timelineError,
+  } = useQuery({
+    queryKey: ['request-timeline', id, timelinePage],
+    queryFn: () => requestApi.getTimeline(id!, { page: timelinePage, size: 10 }),
+    enabled: !!id && Boolean(request),
     retry: false,
   });
 
@@ -313,6 +339,7 @@ export const RequestDetailPage: React.FC = () => {
     onSuccess: (updated) => {
       commandKeysRef.current.clear();
       syncedWorkingCopyRef.current = null;
+      setLiveValues(null);
       setActionError(null);
       setIsConflict(false);
       setCanRetrySafely(false);
@@ -322,6 +349,8 @@ export const RequestDetailPage: React.FC = () => {
       setSaveSuccess(null);
       queryClient.setQueryData(['request-detail', id], updated);
       queryClient.invalidateQueries({ queryKey: ['request-detail', id] });
+      queryClient.invalidateQueries({ queryKey: ['request-revisions', id] });
+      queryClient.invalidateQueries({ queryKey: ['request-timeline', id] });
       queryClient.invalidateQueries({ queryKey: ['my-requests'] });
     },
     onError: (err: any) => void handleApiError(err, 'Lỗi khi gửi hồ sơ', 'submit'),
@@ -345,6 +374,7 @@ export const RequestDetailPage: React.FC = () => {
     onSuccess: (updated) => {
       commandKeysRef.current.clear();
       syncedWorkingCopyRef.current = null;
+      setLiveValues(null);
       setActionError(null);
       setIsConflict(false);
       setCanRetrySafely(false);
@@ -356,6 +386,7 @@ export const RequestDetailPage: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['request-detail', id] });
       queryClient.invalidateQueries({ queryKey: ['my-requests'] });
       queryClient.invalidateQueries({ queryKey: ['request-revisions', id] });
+      queryClient.invalidateQueries({ queryKey: ['request-timeline', id] });
     },
     onError: (err: any) => void handleApiError(err, 'Lỗi khi gửi lại hồ sơ', 'resubmit'),
     onSettled: () => {
@@ -415,12 +446,15 @@ export const RequestDetailPage: React.FC = () => {
     },
     onSuccess: (updated) => {
       commandKeysRef.current.clear();
+      setLiveValues(null);
       setCancelModalOpen(false);
       setActionError(null);
       setIsConflict(false);
       setCanRetrySafely(false);
       queryClient.setQueryData(['request-detail', id], updated);
       queryClient.invalidateQueries({ queryKey: ['request-detail', id] });
+      queryClient.invalidateQueries({ queryKey: ['request-revisions', id] });
+      queryClient.invalidateQueries({ queryKey: ['request-timeline', id] });
       queryClient.invalidateQueries({ queryKey: ['my-requests'] });
     },
     onError: (err: any) => void handleApiError(err, 'Lỗi khi hủy hồ sơ', null),
@@ -492,15 +526,80 @@ export const RequestDetailPage: React.FC = () => {
       .filter((row): row is NonNullable<typeof row> => row !== null);
   }, [request, liveValues]);
 
-  if (isLoading || !request) {
+  if (isLoading) {
     return <LoadingSpinner label="Đang tải chi tiết hồ sơ..." />;
   }
 
+  if (isDetailError || !request) {
+    const detailApiErr = detailError as Partial<ApiError> | null;
+    const errStatus = detailApiErr?.status;
+    if (errStatus === 403 || errStatus === 401) {
+      return (
+        <div
+          data-testid="request-detail-no-access"
+          className="max-w-xl mx-auto mt-10 bg-white rounded-2xl border border-rose-200 p-8 text-center space-y-4 shadow-sm"
+        >
+          <Lock className="w-10 h-10 text-rose-500 mx-auto" />
+          <h2 className="text-lg font-bold text-slate-900">
+            Bạn không có quyền xem hồ sơ này ({errStatus})
+          </h2>
+          <p className="text-sm text-slate-600">
+            {detailApiErr?.message || 'Hồ sơ thuộc phạm vi tài khoản khác hoặc bạn không có quyền truy cập.'}
+          </p>
+          <Link to="/my-requests">
+            <Button variant="outline">Quay lại Danh sách hồ sơ</Button>
+          </Link>
+        </div>
+      );
+    }
+
+    if (errStatus === 404) {
+      return (
+        <div
+          data-testid="request-detail-not-found"
+          className="max-w-xl mx-auto mt-10 bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-4 shadow-sm"
+        >
+          <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto" />
+          <h2 className="text-lg font-bold text-slate-900">Không tìm thấy hồ sơ (404)</h2>
+          <p className="text-sm text-slate-600">
+            {detailApiErr?.message || 'Hồ sơ không tồn tại hoặc đã bị xóa.'}
+          </p>
+          <Link to="/my-requests">
+            <Button variant="outline">Quay lại Danh sách hồ sơ</Button>
+          </Link>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        data-testid="request-detail-error"
+        className="max-w-xl mx-auto mt-10 bg-white rounded-2xl border border-amber-200 p-8 text-center space-y-4 shadow-sm"
+      >
+        <AlertTriangle className="w-10 h-10 text-amber-600 mx-auto" />
+        <h2 className="text-lg font-bold text-slate-900">Không thể tải chi tiết hồ sơ</h2>
+        <p className="text-sm text-slate-600">
+          {detailApiErr?.message || 'Lỗi kết nối máy chủ. Vui lòng thử lại.'}
+        </p>
+        <div className="flex justify-center gap-3">
+          <Link to="/my-requests">
+            <Button variant="outline">Danh sách hồ sơ</Button>
+          </Link>
+          <Button onClick={() => void refetchDetail()}>Thử lại</Button>
+        </div>
+      </div>
+    );
+  }
+
   const meta = getRequestStatusMeta(request.status);
-  const displayValues = isEditable
-    ? (request.workingCopyData ?? request.formData ?? {})
-    : (request.formData ?? {});
-  const formResetKey = `${request.id}:${request.requestVersion}:${request.editVersion ?? 0}:${request.status}`;
+  // Strictly bind submitted revisions to `request.formData`; never bind submitted view to `workingCopyData`.
+  const isSubmittedRevisionView = !isEditable && request.status !== 'DRAFT';
+  const displayValues = isSubmittedRevisionView
+    ? (request.formData ?? {})
+    : isEditable
+      ? (request.workingCopyData ?? request.formData ?? {})
+      : (request.formData ?? {});
+  const formResetKey = `${request.id}:${request.requestVersion}:${request.editVersion ?? 0}:${request.status}:${request.currentRevisionId ?? 'none'}`;
   const isBusy =
     updateDraftMutation.isPending ||
     submitMutation.isPending ||
@@ -990,7 +1089,7 @@ export const RequestDetailPage: React.FC = () => {
             </div>
           </Card>
 
-          {/* Revisions / Immutable Timeline Card */}
+          {/* Revisions / Immutable Revision History Card */}
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">Lịch sử các lần gửi (Revisions)</h3>
@@ -1000,7 +1099,28 @@ export const RequestDetailPage: React.FC = () => {
               </span>
             </div>
             <div className="p-5">
-              {revisions && revisions.length > 0 ? (
+              {request.status === 'DRAFT' ? (
+                <p className="text-xs text-slate-500 italic">Chưa có revision nào được gửi.</p>
+              ) : isRevisionsLoading ? (
+                <p className="text-xs text-slate-500">Đang tải lịch sử revision...</p>
+              ) : isRevisionsError ? (
+                <div className="text-xs space-y-1.5" data-testid="revisions-fallback">
+                  {(revisionsError as Partial<ApiError>)?.status === 403 ? (
+                    <p className="text-rose-600 font-medium">
+                      Bạn không có quyền xem lịch sử revision (403).
+                    </p>
+                  ) : (
+                    <>
+                      <p className="text-slate-700 font-medium">
+                        Revision hiện tại: #{request.currentRevisionNo || 1}
+                      </p>
+                      <p className="text-slate-400 italic">
+                        Danh sách đầy đủ đang chờ endpoint <code>/api/v1/requests/{id}/revisions</code>.
+                      </p>
+                    </>
+                  )}
+                </div>
+              ) : revisions && revisions.length > 0 ? (
                 <div className="space-y-4">
                   {revisions.map((rev) => (
                     <div
@@ -1017,7 +1137,7 @@ export const RequestDetailPage: React.FC = () => {
                       <div className="mt-1 text-xs text-slate-600">
                         Người gửi: {rev.submittedByName}
                       </div>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                         <span
                           className={cn(
                             'inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full',
@@ -1036,16 +1156,110 @@ export const RequestDetailPage: React.FC = () => {
                             {cf}
                           </span>
                         ))}
+                        {rev.formData && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRevisionSnapshot(rev)}
+                            className="text-[10px] font-semibold text-blue-700 hover:underline ml-auto"
+                          >
+                            Xem snapshot
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
                 </div>
               ) : (
                 <p className="text-xs text-slate-500 italic">
-                  {request.status === 'DRAFT'
-                    ? 'Chưa có revision nào được gửi.'
-                    : `Revision hiện tại: #${request.currentRevisionNo || 1}.`}
+                  Revision hiện tại: #{request.currentRevisionNo || 1}.
                 </p>
+              )}
+            </div>
+          </div>
+
+          {/* Timeline Events Card (API-driven with explicit API placeholder) */}
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900">Dòng thời gian sự kiện</h3>
+              <span className="text-[11px] font-mono text-slate-400">Timeline</span>
+            </div>
+            <div className="p-5">
+              {isTimelineLoading ? (
+                <p className="text-xs text-slate-500">Đang tải dòng thời gian...</p>
+              ) : isTimelineError ? (
+                (timelineError as Partial<ApiError>)?.status === 403 ? (
+                  <p className="text-xs text-rose-600 font-medium" data-testid="timeline-no-access">
+                    Bạn không có quyền xem dòng thời gian sự kiện (403).
+                  </p>
+                ) : (
+                  <div
+                    data-testid="request-timeline-placeholder"
+                    className="rounded-xl bg-slate-50 border border-dashed border-slate-200 p-3.5 text-xs text-slate-500 space-y-1.5"
+                  >
+                    <div className="font-semibold text-slate-700">
+                      Đang chờ API dòng thời gian sự kiện
+                    </div>
+                    <p className="leading-relaxed">
+                      Frontend đã gắn endpoint{' '}
+                      <code className="font-mono text-[11px] text-slate-700">
+                        GET /api/v1/requests/{id}/timeline
+                      </code>
+                      ; lịch sử sự kiện chi tiết sẽ tự động hiển thị khi backend cung cấp API này.
+                    </p>
+                    {request.firstSubmittedAt && (
+                      <div className="pt-1 text-[11px] text-slate-600">
+                        Mốc ghi nhận sẵn: Gửi đầu {formatDateTime(request.firstSubmittedAt)}
+                      </div>
+                    )}
+                  </div>
+                )
+              ) : timelineData && timelineData.items.length > 0 ? (
+                <div className="space-y-3" data-testid="request-timeline-events">
+                  {timelineData.items.map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="text-xs border-l-2 border-slate-200 pl-3 py-0.5 space-y-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-800">{ev.eventType}</span>
+                        <span className="text-[11px] text-slate-400 font-mono">
+                          {formatDateTime(ev.createdAt)}
+                        </span>
+                      </div>
+                      <div className="text-slate-600">
+                        {ev.actorName || 'Hệ thống'}
+                        {ev.stepName ? ` · ${ev.stepName}` : ''}
+                        {ev.revisionNo ? ` · Rev #${ev.revisionNo}` : ''}
+                      </div>
+                      {ev.reason && (
+                        <div className="text-slate-500 italic">Lý do: {ev.reason}</div>
+                      )}
+                    </div>
+                  ))}
+                  {Number(timelineData.total || 0) > 10 && (
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-[11px]">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={timelinePage <= 0}
+                        onClick={() => setTimelinePage((p) => Math.max(0, p - 1))}
+                      >
+                        Trước
+                      </Button>
+                      <span className="text-slate-500">Trang {timelinePage + 1}</span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={(timelinePage + 1) * 10 >= Number(timelineData.total || 0)}
+                        onClick={() => setTimelinePage((p) => p + 1)}
+                      >
+                        Sau
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500 italic">Chưa có sự kiện nào được ghi nhận.</p>
               )}
             </div>
           </div>
@@ -1149,6 +1363,33 @@ export const RequestDetailPage: React.FC = () => {
                 }}
               >
                 Xác nhận chuyển phiên bản
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Historical Revision Snapshot Modal (Strictly read-only) */}
+      <Modal
+        isOpen={Boolean(selectedRevisionSnapshot)}
+        onClose={() => setSelectedRevisionSnapshot(null)}
+        title={
+          selectedRevisionSnapshot
+            ? `Snapshot Revision #${selectedRevisionSnapshot.revisionNo} (Chỉ đọc)`
+            : 'Snapshot Revision'
+        }
+        description="Dữ liệu bất biến tại thời điểm gửi revision, tách biệt hoàn toàn với bản đang soạn thảo (working copy)."
+      >
+        {selectedRevisionSnapshot && (
+          <div className="space-y-4">
+            <DynamicFormRenderer
+              schema={request.formSchema}
+              values={selectedRevisionSnapshot.formData ?? {}}
+              readOnly
+            />
+            <div className="flex justify-end pt-2 border-t border-slate-100">
+              <Button variant="outline" onClick={() => setSelectedRevisionSnapshot(null)}>
+                Đóng
               </Button>
             </div>
           </div>
