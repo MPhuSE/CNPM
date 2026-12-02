@@ -1,11 +1,11 @@
 package com.flowops.organization.infrastructure.persistence;
 
 import com.flowops.identity.infrastructure.persistence.UserJpaEntity;
-import com.flowops.shared.domain.BaseEntity;
+import com.flowops.shared.domain.UnversionedEntity;
 import jakarta.persistence.*;
 @Entity
 @Table(name = "departments")
-public class DepartmentJpaEntity extends BaseEntity {
+public class DepartmentJpaEntity extends UnversionedEntity {
 
     @Column(nullable = false, unique = true, length = 50)
     private String code;

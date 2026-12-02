@@ -33,7 +33,6 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Instant;
-import java.sql.DriverManager;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -49,7 +48,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @Testcontainers
 @SpringBootTest(classes = FlowOpsApplication.class, properties = {"flowops.auth.bcrypt-strength=4", "flowops.auth.cookie.secure=false",
         "flowops.auth.rate-limit.account-failures=100", "flowops.auth.rate-limit.ip-attempts=100",
-        "spring.jpa.hibernate.ddl-auto=none"})
+        "spring.jpa.hibernate.ddl-auto=validate"})
 @AutoConfigureMockMvc
 class AuthSessionIntegrationTest {
     @Container
@@ -77,23 +76,8 @@ class AuthSessionIntegrationTest {
 
     private static final String ORIGIN = "http://localhost:5173";
     private static final String PASSWORD = "test-password";
-    private static boolean baselineShimApplied;
-
-    private static void compatibilityShimForBaselineSchema() throws Exception {
-        if (baselineShimApplied) return;
-        // Existing V1 lacks BaseEntity.lockVersion on departments/approval_groups.
-        // This isolated container shim tests auth behavior; production still needs a separately approved migration.
-        try (var connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
-             var statement = connection.createStatement()) {
-            statement.execute("ALTER TABLE departments ADD COLUMN lock_version BIGINT NOT NULL DEFAULT 0");
-            statement.execute("ALTER TABLE approval_groups ADD COLUMN lock_version BIGINT NOT NULL DEFAULT 0");
-        }
-        baselineShimApplied = true;
-    }
-
     @BeforeEach
     void resetUser() throws Exception {
-        compatibilityShimForBaselineSchema();
         sessions.deleteAll();
         UserJpaEntity user = users.findByUsername("employee").orElseThrow();
         user.setPasswordHash(encoder.encode(PASSWORD));

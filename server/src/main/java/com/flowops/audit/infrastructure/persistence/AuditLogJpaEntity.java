@@ -1,5 +1,6 @@
 package com.flowops.audit.infrastructure.persistence;
 
+//lưu lịch sử các hành động nghiệp vụlưu lịch sử các hành động nghiệp vụ
 import com.flowops.identity.infrastructure.persistence.UserJpaEntity;
 import com.flowops.requests.infrastructure.persistence.RequestJpaEntity;
 import jakarta.persistence.*;

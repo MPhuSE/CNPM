@@ -1,6 +1,6 @@
-# FlowOps decisions — authentication scope (SCRUM-75)
+# FlowOps decisions — authentication and organization scopes (SCRUM-75/76)
 
-This file records only the auth decisions used by SCRUM-75. It does not replace the full team decision log.
+This file records the auth and organization decisions used by SCRUM-75/76. It does not replace the full team decision log.
 
 ## AD08 — Session-backed JWT (approved by Owner)
 
@@ -16,9 +16,26 @@ This file records only the auth decisions used by SCRUM-75. It does not replace 
 - Login limit proposal: 5 failed logins per username and 30 admitted attempts (successful or failed) per `getRemoteAddr()` IP per 15 minutes, configurable; 429 with Retry-After. Admission reserves account capacity atomically and releases it on request completion; no global lock is held during BCrypt or database work. Counter keys are SHA-256 digests, and the entry map is bounded, process-local, and reset on restart. Multi-instance deployments need a shared limiter and trusted proxy IP handling before production.
 - Production needs a private `FLOWOPS_JWT_SECRET`, explicit `FLOWOPS_CORS_ORIGINS`, HTTPS and `FLOWOPS_COOKIE_SECURE=true`.
 
-## Baseline blockers outside approved SCRUM-75 schema changes
+## SCRUM-76 approved organization decisions
 
-- V1 omits `lock_version` from `departments` and `approval_groups`, while both JPA entities inherit it from `BaseEntity`. Hibernate `ddl-auto: validate` fails on a fresh 21-table database. Auth integration tests use an isolated test-container-only compatibility shim to exercise auth; production requires an approved forward migration or mapping decision.
+- Departments and approval groups deliberately have no `lock_version`; their JPA mapping is unversioned. User `lock_version` remains mandatory on PATCH, including membership mutations from either API.
+- Three system roles are fixed: ADMIN, EMPLOYEE and APPROVER. Organization mutations lock all three role rows in ID order, then recheck the active Admin actor under a user row lock. The same guard serializes last-Admin, department and manager graph mutations.
+- Username and approval-group code are immutable. PATCH leaves absent fields unchanged, clears nullable relations on explicit null, and replaces supplied roles/groupIds/memberIds arrays as a whole.
+- Admin supplies an initial password; it follows the SCRUM-75 Unicode/BCrypt policy. No forced password change or retroactive login minimum was added.
+- `user_roles` uses an association entity for `assigned_by` and `assigned_at`; the legacy read-only role collection remains available to authentication. Group membership has one writer shared by user and group commands. Disabling a user or removing Approver removes group memberships and writes audit entries in the same transaction.
+- V9 advances identity sequences for the four M1 tables after explicit V7 seed IDs, without decreasing an already advanced sequence. V1/V7 are unchanged. The auth test schema shim was removed.
+- Task impact is a required same-transaction port. Until the approvals owner supplies its adapter, affected mutations fail with `503 TASK_IMPACT_UNAVAILABLE` and roll back. Required adapter behavior: transition ineligible assignee tasks to NEEDS_ASSIGNMENT, or GROUP_OPEN if eligible group candidates remain; preserve task ID, deadline, revision, source snapshot and completed history; no automatic reassignment.
+- Organization create/update audit records a sanitized `before`/`after` state for users, departments and approval groups; user password/hash/token values are excluded. Group membership replacement flushes all additions/removals first, then calls `reconcileGroup` once with the final removed/added sets in the same transaction. Explicit `isActive: null` is invalid (400); the Admin-supplied password is passed to BCrypt without trimming.
+
+## SCRUM-76 remaining dependencies
+
+- The approvals owner must implement and verify the TaskImpactPort adapter with request → task locking, audit rollback and PostgreSQL concurrency tests. No runtime no-op is accepted.
+- FE owner must send mandatory user `lockVersion` on PATCH and per-changed-user `memberVersions` on group membership PATCH. The current FE adapter omits the latter; its user editor trims initial passwords and validates only six characters, conflicting with SCRUM-75 password policy.
+- V7 demo BCrypt hashes do not match README demo passwords. The production migration does not rewrite seed credentials; Owner/Leader must resolve demo fixture credentials separately.
+
+## Baseline corrections from SCRUM-75
+
+- V1 omits `lock_version` from `departments` and `approval_groups`; SCRUM-76 corrected their mapping without altering the applied migration. Hibernate validation on a fresh database no longer needs a test shim.
 - V7 seeds demo accounts in the common Flyway location, and its BCrypt hash does not match README `admin123`. Those Leader-added demo credentials are not a SCRUM-75 acceptance contract. The auth test instead creates an isolated short legacy password to verify non-retroactive login policy. V7 remains unchanged; Owner can resolve demo credentials and profile/seed strategy separately before demo or production deployment.
 
 ## Acceptance trace (SCRUM-75 only)
@@ -30,4 +47,4 @@ This file records only the auth decisions used by SCRUM-75. It does not replace 
 | NFR04 | BCrypt, 15 Unicode character/72 UTF-8 byte policy, Origin/CSRF, 256-bit refresh secret hash, rate limiting | Password boundary, Origin/CSRF, cookie, 429 tests |
 | AT01 authentication portion | Invalid JWT/session, generic login failure, revocation and race checks | JWT, concurrent refresh, login/password and refresh/logout race tests |
 
-Last Admin, CRUD and task invalidation remain SCRUM-76. IDOR/contextual policy and business-race checks remain SCRUM-77.
+IDOR/contextual policy and business-race checks remain SCRUM-77.
