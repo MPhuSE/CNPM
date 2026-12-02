@@ -1,12 +1,20 @@
 import { apiClient } from '@/shared/api/client';
 import { ENDPOINTS } from '@/shared/api/endpoints';
-import { TaskSummary, TaskDetail, TaskAction } from '@/shared/types/task';
+import { TaskSummary, TaskDetail, TaskAction, AssignmentState } from '@/shared/types/task';
 import { PageResponse } from '@/shared/api/types';
 
 export const taskApi = {
-  getTasks: async (params?: { scope?: 'mine' | 'group'; page?: number; size?: number }): Promise<PageResponse<TaskSummary>> => {
+  getTasks: async (params?: {
+    scope?: 'mine' | 'group';
+    assignmentState?: AssignmentState;
+    overdue?: boolean;
+    page?: number;
+    size?: number;
+  }): Promise<PageResponse<TaskSummary>> => {
     const query = new URLSearchParams();
     if (params?.scope) query.set('scope', params.scope);
+    if (params?.assignmentState) query.set('assignmentState', params.assignmentState);
+    if (params?.overdue !== undefined) query.set('overdue', String(params.overdue));
     if (params?.page !== undefined) query.set('page', params.page.toString());
     if (params?.size !== undefined) query.set('size', params.size.toString());
     return apiClient(`${ENDPOINTS.TASKS}?${query.toString()}`);

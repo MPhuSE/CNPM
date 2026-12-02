@@ -6,6 +6,8 @@ import com.flowops.shared.domain.EntityNotFoundException;
 import com.flowops.shared.domain.ForbiddenActionException;
 import com.flowops.identity.application.RateLimitException;
 import com.flowops.identity.application.PasswordPolicyException;
+import jakarta.persistence.OptimisticLockException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
@@ -48,12 +50,16 @@ public class GlobalExceptionHandler {
         );
     }
 
-    @ExceptionHandler(ConcurrencyConflictException.class)
-    public ResponseEntity<ErrorResponseDto> handleConflict(ConcurrencyConflictException ex) {
+    @ExceptionHandler({ConcurrencyConflictException.class, ObjectOptimisticLockingFailureException.class, OptimisticLockException.class})
+    public ResponseEntity<ErrorResponseDto> handleConflict(Exception ex) {
+        String code = ex instanceof ConcurrencyConflictException cce ? cce.getCode() : "CONCURRENCY_CONFLICT";
+        String message = ex instanceof ConcurrencyConflictException
+                ? ex.getMessage()
+                : "Dữ liệu đã được cập nhật bởi người khác, vui lòng tải lại";
         return ResponseEntity.status(HttpStatus.CONFLICT).body(
                 ErrorResponseDto.builder()
-                        .code(ex.getCode())
-                        .message(ex.getMessage())
+                        .code(code)
+                        .message(message)
                         .traceId(UUID.randomUUID().toString())
                         .build()
         );

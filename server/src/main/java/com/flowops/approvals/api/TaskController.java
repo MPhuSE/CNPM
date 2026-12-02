@@ -2,6 +2,7 @@ package com.flowops.approvals.api;
 
 import com.flowops.approvals.api.dto.*;
 import com.flowops.approvals.application.TaskService;
+import com.flowops.approvals.domain.AssignmentState;
 import com.flowops.shared.application.dto.PageResponse;
 import com.flowops.shared.infrastructure.SecurityUtils;
 import io.swagger.v3.oas.annotations.Operation;
@@ -23,14 +24,16 @@ public class TaskController {
     private final TaskService taskService;
 
     @GetMapping
-    @Operation(summary = "Lấy danh sách nhiệm vụ phê duyệt (scope=mine hoặc scope=group)")
+    @Operation(summary = "Lấy danh sách nhiệm vụ phê duyệt (scope=mine hoặc scope=group, hoặc assignmentState=NEEDS_ASSIGNMENT cho Admin)")
     public ResponseEntity<PageResponse<TaskSummaryDto>> getTasks(
             @RequestParam(defaultValue = "mine") String scope,
+            @RequestParam(required = false) AssignmentState assignmentState,
+            @RequestParam(required = false) Boolean overdue,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
         Long callerId = SecurityUtils.getRequiredCurrentUserId();
-        return ResponseEntity.ok(taskService.getTasks(scope, callerId, page, size));
+        return ResponseEntity.ok(taskService.getTasks(scope, assignmentState, overdue, callerId, page, size));
     }
 
     @GetMapping("/{id}")
@@ -44,10 +47,11 @@ public class TaskController {
     @Operation(summary = "Nhận việc từ nhiệm vụ nhóm (GROUP_OPEN -> ASSIGNED)")
     public ResponseEntity<TaskDetailDto> claimTask(
             @PathVariable Long id,
-            @RequestBody ClaimTaskRequest req
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody ClaimTaskRequest req
     ) {
         Long callerId = SecurityUtils.getRequiredCurrentUserId();
-        return ResponseEntity.ok(taskService.claimTask(id, req, callerId));
+        return ResponseEntity.ok(taskService.claimTask(id, req, callerId, idempotencyKey));
     }
 
     @PostMapping("/{id}/decisions")
