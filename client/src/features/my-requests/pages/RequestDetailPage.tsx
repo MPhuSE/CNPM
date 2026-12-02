@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -9,15 +9,25 @@ import {
   Clock,
   Lock,
   Play,
+  RefreshCw,
   RotateCcw,
   Save,
   Sparkles,
   XCircle,
 } from 'lucide-react';
+import { apiClient } from '@/shared/api/client';
+import { ENDPOINTS } from '@/shared/api/endpoints';
 import { requestApi } from '../api/requestApi';
 import { DynamicFormHandle, DynamicFormRenderer } from '../components/DynamicFormRenderer';
 import { extractFieldErrorsFromApiError } from '../utils/dynamicFormSchema';
-import { FormFieldSchema } from '@/shared/types/workflow';
+import {
+  analyzeDraftVersionMigration,
+  canonicalJsonSignature,
+  classifyRequestApiError,
+  CommandKeyManager,
+  DraftVersionMigrationAnalysis,
+} from '../utils/commandSafety';
+import { FormFieldSchema, WorkflowSummary } from '@/shared/types/workflow';
 import { cn } from '@/shared/utils/cn';
 import { Card } from '@/shared/ui/Card';
 import { Button } from '@/shared/ui/Button';
@@ -74,22 +84,49 @@ function formatFieldValueForDiff(field: FormFieldSchema, val: unknown): string {
   }
 }
 
+interface PendingDetailMigration {
+  targetVersionId: string;
+  targetVersionNo?: number;
+  targetWorkflowName?: string;
+  analysis: DraftVersionMigrationAnalysis;
+}
+
 export const RequestDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
   const formRef = useRef<DynamicFormHandle>(null);
+  const commandKeysRef = useRef(new CommandKeyManager());
+  const inFlightLockRef = useRef(false);
+  const syncedWorkingCopyRef = useRef<{
+    requestVersion: number;
+    editVersion: number;
+    formDataSig: string;
+  } | null>(null);
+  const pendingRestoreValuesRef = useRef<Record<string, unknown> | null>(null);
 
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [isConflict, setIsConflict] = useState(false);
+  const [canRetrySafely, setCanRetrySafely] = useState(false);
+  const [lastRetryAction, setLastRetryAction] = useState<'save' | 'submit' | 'resubmit' | null>(null);
+  const [preservedConflictValues, setPreservedConflictValues] = useState<Record<string, unknown> | null>(null);
+  const [conflictAwaitingConfirmation, setConflictAwaitingConfirmation] = useState(false);
+  const [pendingMigration, setPendingMigration] = useState<PendingDetailMigration | null>(null);
   const [liveValues, setLiveValues] = useState<Record<string, unknown> | null>(null);
 
   const { data: request, isLoading } = useQuery({
     queryKey: ['request-detail', id],
     queryFn: () => requestApi.getRequestDetail(id!),
     enabled: !!id,
+  });
+
+  const { data: availableWorkflows } = useQuery({
+    queryKey: ['workflows-available'],
+    queryFn: () => apiClient<WorkflowSummary[]>(ENDPOINTS.WORKFLOWS_AVAILABLE),
+    enabled: request?.status === 'DRAFT',
+    staleTime: 60_000,
   });
 
   const { data: revisions } = useQuery({
@@ -101,19 +138,97 @@ export const RequestDetailPage: React.FC = () => {
 
   const isEditable = Boolean(request?.allowedActions?.includes('EDIT'));
 
-  const handleApiError = (err: any, fallbackMessage: string) => {
-    setSaveSuccess(null);
+  useEffect(() => {
+    if (pendingRestoreValuesRef.current && request) {
+      const toRestore = pendingRestoreValuesRef.current;
+      pendingRestoreValuesRef.current = null;
+      const timer = globalThis.setTimeout(() => {
+        formRef.current?.applyValuesAsDirty(toRestore);
+      }, 0);
+      return () => globalThis.clearTimeout(timer);
+    }
+  }, [request]);
 
-    if (err?.status === 409 || err?.code === 'CONCURRENCY_CONFLICT') {
+  const newerPublishedWorkflow = useMemo(() => {
+    if (!request || request.status !== 'DRAFT' || !availableWorkflows) return null;
+    const match =
+      availableWorkflows.find((w) => request.workflowCode && w.code === request.workflowCode) ??
+      availableWorkflows.find((w) => w.name === request.workflowName);
+    if (!match?.activeVersionId || match.activeVersionId === request.workflowVersionId) {
+      return null;
+    }
+    return match;
+  }, [availableWorkflows, request]);
+
+  const openMigrationModal = async (explicitTargetVersionId?: string) => {
+    if (!request) return;
+    const workflows = await queryClient.fetchQuery({
+      queryKey: ['workflows-available'],
+      queryFn: () => apiClient<WorkflowSummary[]>(ENDPOINTS.WORKFLOWS_AVAILABLE),
+    });
+    const matched =
+      (explicitTargetVersionId && workflows.find((w) => w.activeVersionId === explicitTargetVersionId)) ||
+      workflows.find((w) => request.workflowCode && w.code === request.workflowCode && w.activeVersionId) ||
+      workflows.find((w) => w.name === request.workflowName && w.activeVersionId);
+
+    const targetVersionId = explicitTargetVersionId || matched?.activeVersionId;
+    if (!targetVersionId) return;
+
+    const currentValues =
+      formRef.current?.getCurrentValues() ??
+      (isEditable ? (request.workingCopyData ?? request.formData ?? {}) : (request.formData ?? {}));
+    const analysis = analyzeDraftVersionMigration(
+      request.formSchema,
+      matched?.formSchema,
+      currentValues
+    );
+
+    setPendingMigration({
+      targetVersionId,
+      targetVersionNo: matched?.activeVersionNo ?? undefined,
+      targetWorkflowName: matched?.name ?? request.workflowName,
+      analysis,
+    });
+  };
+
+  const handleApiError = async (
+    err: any,
+    fallbackMessage: string,
+    retryAction: 'save' | 'submit' | 'resubmit' | null = null
+  ) => {
+    setSaveSuccess(null);
+    const classified = classifyRequestApiError(err, fallbackMessage);
+
+    if (classified.kind === 'VERSION_CLOSED') {
+      setIsConflict(false);
+      setCanRetrySafely(false);
+      setLastRetryAction(null);
+      setActionError(classified.message);
+      await openMigrationModal(classified.targetVersionId);
+      return;
+    }
+
+    if (classified.kind === 'CONFLICT_409') {
+      if (isEditable && formRef.current?.isDirty()) {
+        setPreservedConflictValues(formRef.current.getCurrentValues());
+      }
+      if (classified.code === 'IDEMPOTENCY_KEY_REUSED' && id && retryAction) {
+        commandKeysRef.current.clear(`${retryAction}:${id}`);
+      }
       setIsConflict(true);
+      setCanRetrySafely(false);
+      setLastRetryAction(null);
       setActionError(
-        err?.message ||
-          'Xung đột phiên bản dữ liệu: Hồ sơ đã được cập nhật ở nơi khác. Vui lòng tải lại dữ liệu mới nhất trước khi tiếp tục.'
+        classified.message ||
+          'Xung đột phiên bản dữ liệu: Hồ sơ đã được cập nhật ở nơi khác. Vui lòng tải lại dữ liệu mới nhất trước khi xác nhận lại.'
       );
       return;
     }
 
     setIsConflict(false);
+    setCanRetrySafely(classified.canRetryWithSameKey);
+    setLastRetryAction(classified.canRetryWithSameKey ? retryAction : null);
+
     const { fieldErrors, generalErrors } = extractFieldErrorsFromApiError(
       err,
       request?.formSchema
@@ -123,9 +238,8 @@ export const RequestDetailPage: React.FC = () => {
       formRef.current?.setFieldErrors(fieldErrors);
     }
 
-    const baseMsg = err?.message || fallbackMessage;
     setActionError(
-      generalErrors.length > 0 ? `${baseMsg} (${generalErrors.join('; ')})` : baseMsg
+      generalErrors.length > 0 ? `${classified.message} (${generalErrors.join('; ')})` : classified.message
     );
   };
 
@@ -136,128 +250,227 @@ export const RequestDetailPage: React.FC = () => {
         requestVersion: request!.requestVersion,
         editVersion: request!.editVersion ?? 0,
       }),
-    onSuccess: (updated) => {
+    onSuccess: (updated, formData) => {
       setActionError(null);
       setIsConflict(false);
+      setCanRetrySafely(false);
+      setLastRetryAction(null);
+      setConflictAwaitingConfirmation(false);
+      setPreservedConflictValues(null);
       setSaveSuccess('Đã lưu dữ liệu biểu mẫu.');
+      syncedWorkingCopyRef.current = {
+        requestVersion: updated.requestVersion,
+        editVersion: updated.editVersion ?? 0,
+        formDataSig: canonicalJsonSignature(formData),
+      };
       queryClient.setQueryData(['request-detail', id], updated);
       queryClient.invalidateQueries({ queryKey: ['request-detail', id] });
     },
-    onError: (err: any) => handleApiError(err, 'Lỗi khi lưu bản nháp'),
+    onError: (err: any) => void handleApiError(err, 'Lỗi khi lưu bản nháp', 'save'),
+    onSettled: () => {
+      inFlightLockRef.current = false;
+    },
   });
+
+  const syncDraftIfNeeded = async (formData: Record<string, unknown>) => {
+    let target = request!;
+    const currentSig = canonicalJsonSignature(formData);
+    const synced = syncedWorkingCopyRef.current;
+    const alreadySyncedThisVersion =
+      synced &&
+      synced.requestVersion === target.requestVersion &&
+      synced.editVersion === (target.editVersion ?? 0) &&
+      synced.formDataSig === currentSig;
+
+    if (!alreadySyncedThisVersion && (formRef.current?.isDirty() || !target.workingCopyData)) {
+      target = await requestApi.updateDraft(id!, {
+        formData,
+        requestVersion: target.requestVersion,
+        editVersion: target.editVersion ?? 0,
+      });
+      syncedWorkingCopyRef.current = {
+        requestVersion: target.requestVersion,
+        editVersion: target.editVersion ?? 0,
+        formDataSig: currentSig,
+      };
+      queryClient.setQueryData(['request-detail', id], target);
+    }
+
+    return { target, currentSig };
+  };
 
   const submitMutation = useMutation({
     mutationFn: async (formData: Record<string, unknown>) => {
-      let target = request!;
-      if (formRef.current?.isDirty() || !target.workingCopyData) {
-        target = await requestApi.updateDraft(id!, {
-          formData,
-          requestVersion: target.requestVersion,
-          editVersion: target.editVersion ?? 0,
-        });
-        queryClient.setQueryData(['request-detail', id], target);
-      }
-
-      const idempotencyKey = crypto.randomUUID();
-      return requestApi.submitRequest(
-        id!,
-        {
-          requestVersion: target.requestVersion,
-          editVersion: target.editVersion ?? 0,
-        },
-        idempotencyKey
-      );
+      const { target, currentSig } = await syncDraftIfNeeded(formData);
+      const submitPayload = {
+        requestVersion: target.requestVersion,
+        editVersion: target.editVersion ?? 0,
+      };
+      const submitSig = canonicalJsonSignature({ id, ...submitPayload, currentSig });
+      const idempotencyKey = commandKeysRef.current.getOrCreateKey(`submit:${id}`, submitSig);
+      return requestApi.submitRequest(id!, submitPayload, idempotencyKey);
     },
     onSuccess: (updated) => {
+      commandKeysRef.current.clear();
+      syncedWorkingCopyRef.current = null;
       setActionError(null);
       setIsConflict(false);
+      setCanRetrySafely(false);
+      setLastRetryAction(null);
+      setConflictAwaitingConfirmation(false);
+      setPreservedConflictValues(null);
       setSaveSuccess(null);
       queryClient.setQueryData(['request-detail', id], updated);
       queryClient.invalidateQueries({ queryKey: ['request-detail', id] });
       queryClient.invalidateQueries({ queryKey: ['my-requests'] });
     },
-    onError: (err: any) => handleApiError(err, 'Lỗi khi gửi hồ sơ'),
+    onError: (err: any) => void handleApiError(err, 'Lỗi khi gửi hồ sơ', 'submit'),
+    onSettled: () => {
+      inFlightLockRef.current = false;
+    },
   });
 
   const resubmitMutation = useMutation({
     mutationFn: async (formData: Record<string, unknown>) => {
-      let target = request!;
-      if (formRef.current?.isDirty() || !target.workingCopyData) {
-        target = await requestApi.updateDraft(id!, {
-          formData,
-          requestVersion: target.requestVersion,
-          editVersion: target.editVersion ?? 0,
-        });
-        queryClient.setQueryData(['request-detail', id], target);
-      }
-
-      const idempotencyKey = crypto.randomUUID();
-      return requestApi.resubmitRequest(
-        id!,
-        {
-          requestVersion: target.requestVersion,
-          editVersion: target.editVersion ?? 0,
-          baseRevisionId: target.currentRevisionId || '1',
-        },
-        idempotencyKey
-      );
+      const { target, currentSig } = await syncDraftIfNeeded(formData);
+      const resubmitPayload = {
+        requestVersion: target.requestVersion,
+        editVersion: target.editVersion ?? 0,
+        baseRevisionId: target.currentRevisionId || '1',
+      };
+      const resubmitSig = canonicalJsonSignature({ id, ...resubmitPayload, currentSig });
+      const idempotencyKey = commandKeysRef.current.getOrCreateKey(`resubmit:${id}`, resubmitSig);
+      return requestApi.resubmitRequest(id!, resubmitPayload, idempotencyKey);
     },
     onSuccess: (updated) => {
+      commandKeysRef.current.clear();
+      syncedWorkingCopyRef.current = null;
       setActionError(null);
       setIsConflict(false);
+      setCanRetrySafely(false);
+      setLastRetryAction(null);
+      setConflictAwaitingConfirmation(false);
+      setPreservedConflictValues(null);
       setSaveSuccess(null);
       queryClient.setQueryData(['request-detail', id], updated);
       queryClient.invalidateQueries({ queryKey: ['request-detail', id] });
       queryClient.invalidateQueries({ queryKey: ['my-requests'] });
+      queryClient.invalidateQueries({ queryKey: ['request-revisions', id] });
     },
-    onError: (err: any) => handleApiError(err, 'Lỗi khi gửi lại hồ sơ'),
+    onError: (err: any) => void handleApiError(err, 'Lỗi khi gửi lại hồ sơ', 'resubmit'),
+    onSettled: () => {
+      inFlightLockRef.current = false;
+    },
+  });
+
+  const migrateDraftVersionMutation = useMutation({
+    mutationFn: async () => {
+      if (!pendingMigration || !request) {
+        throw new Error('Không có thông tin chuyển phiên bản');
+      }
+      const payload = {
+        targetVersionId: pendingMigration.targetVersionId,
+        requestVersion: request.requestVersion,
+        editVersion: request.editVersion ?? 0,
+      };
+      const sig = canonicalJsonSignature({ id, ...payload });
+      const key = commandKeysRef.current.getOrCreateKey(`draft-version:${id}`, sig);
+      return requestApi.migrateDraftVersion(id!, payload, key);
+    },
+    onSuccess: (updated) => {
+      const compatible = pendingMigration?.analysis.compatibleValues ?? {};
+      pendingRestoreValuesRef.current =
+        Object.keys(compatible).length > 0 ? compatible : null;
+      commandKeysRef.current.clear(`draft-version:${id}`);
+      commandKeysRef.current.clear(`submit:${id}`);
+      syncedWorkingCopyRef.current = null;
+      setPendingMigration(null);
+      setActionError(null);
+      setIsConflict(false);
+      setCanRetrySafely(false);
+      setSaveSuccess(
+        'Đã cập nhật bản nháp sang phiên bản quy trình mới. Vui lòng rà soát dữ liệu và bấm Gửi phê duyệt.'
+      );
+      queryClient.setQueryData(['request-detail', id], updated);
+      queryClient.invalidateQueries({ queryKey: ['request-detail', id] });
+    },
+    onError: (err: any) => {
+      setPendingMigration(null);
+      void handleApiError(err, 'Lỗi khi cập nhật phiên bản bản nháp', null);
+    },
+    onSettled: () => {
+      inFlightLockRef.current = false;
+    },
   });
 
   const cancelMutation = useMutation({
     mutationFn: () => {
-      const idempotencyKey = crypto.randomUUID();
-      return requestApi.cancelRequest(
-        id!,
-        {
-          requestVersion: request!.requestVersion,
-          reason: cancelReason.trim(),
-        },
-        idempotencyKey
-      );
+      const payload = {
+        requestVersion: request!.requestVersion,
+        reason: cancelReason.trim(),
+      };
+      const cancelSig = canonicalJsonSignature({ id, ...payload });
+      const idempotencyKey = commandKeysRef.current.getOrCreateKey(`cancel:${id}`, cancelSig);
+      return requestApi.cancelRequest(id!, payload, idempotencyKey);
     },
     onSuccess: (updated) => {
+      commandKeysRef.current.clear();
       setCancelModalOpen(false);
       setActionError(null);
       setIsConflict(false);
+      setCanRetrySafely(false);
       queryClient.setQueryData(['request-detail', id], updated);
       queryClient.invalidateQueries({ queryKey: ['request-detail', id] });
       queryClient.invalidateQueries({ queryKey: ['my-requests'] });
     },
-    onError: (err: any) => handleApiError(err, 'Lỗi khi hủy hồ sơ'),
+    onError: (err: any) => void handleApiError(err, 'Lỗi khi hủy hồ sơ', null),
+    onSettled: () => {
+      inFlightLockRef.current = false;
+    },
   });
 
   const handleSaveDraft = async () => {
+    if (inFlightLockRef.current || isBusy) return;
     setActionError(null);
     setSaveSuccess(null);
+    setCanRetrySafely(false);
     const validData = await formRef.current?.validateAndGetData('draft');
     if (!validData) return;
+    inFlightLockRef.current = true;
     updateDraftMutation.mutate(validData);
   };
 
   const handleSubmitRequest = async () => {
+    if (inFlightLockRef.current || isBusy) return;
     setActionError(null);
     setSaveSuccess(null);
+    setCanRetrySafely(false);
     const validData = await formRef.current?.validateAndGetData('submit');
     if (!validData) return;
+    inFlightLockRef.current = true;
     submitMutation.mutate(validData);
   };
 
   const handleResubmitRequest = async () => {
+    if (inFlightLockRef.current || isBusy) return;
     setActionError(null);
     setSaveSuccess(null);
+    setCanRetrySafely(false);
     const validData = await formRef.current?.validateAndGetData('submit');
     if (!validData) return;
+    inFlightLockRef.current = true;
     resubmitMutation.mutate(validData);
+  };
+
+  const handleReloadAfterConflict = async () => {
+    setActionError(null);
+    setIsConflict(false);
+    setCanRetrySafely(false);
+    syncedWorkingCopyRef.current = null;
+    await queryClient.refetchQueries({ queryKey: ['request-detail', id] });
+    if (preservedConflictValues && Object.keys(preservedConflictValues).length > 0) {
+      setConflictAwaitingConfirmation(true);
+    }
   };
 
   const diffRows = useMemo(() => {
@@ -289,7 +502,11 @@ export const RequestDetailPage: React.FC = () => {
     : (request.formData ?? {});
   const formResetKey = `${request.id}:${request.requestVersion}:${request.editVersion ?? 0}:${request.status}`;
   const isBusy =
-    updateDraftMutation.isPending || submitMutation.isPending || resubmitMutation.isPending;
+    updateDraftMutation.isPending ||
+    submitMutation.isPending ||
+    resubmitMutation.isPending ||
+    migrateDraftVersionMutation.isPending ||
+    cancelMutation.isPending;
 
   const isTerminal =
     request.status === 'APPROVED' ||
@@ -523,23 +740,92 @@ export const RequestDetailPage: React.FC = () => {
         </Alert>
       )}
 
+      {newerPublishedWorkflow && (
+        <Alert variant="info" title={`Quy trình đã có phiên bản mới (v${newerPublishedWorkflow.activeVersionNo || '?'})`}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>
+              Bản nháp hiện đang gắn với phiên bản <strong>#{request.workflowVersionId}</strong>. Bạn có thể
+              cập nhật sang phiên bản mới nhất trước khi gửi duyệt.
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              className="flex items-center gap-1.5"
+              disabled={isBusy}
+              onClick={() => void openMigrationModal(newerPublishedWorkflow.activeVersionId!)}
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Cập nhật phiên bản bản nháp
+            </Button>
+          </div>
+        </Alert>
+      )}
+
       {actionError && (
         <Alert variant="error">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span>{actionError}</span>
-            {isConflict && (
+            <div className="flex flex-wrap items-center gap-2">
+              {canRetrySafely && lastRetryAction && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  isLoading={isBusy}
+                  onClick={() => {
+                    if (lastRetryAction === 'save') void handleSaveDraft();
+                    if (lastRetryAction === 'submit') void handleSubmitRequest();
+                    if (lastRetryAction === 'resubmit') void handleResubmitRequest();
+                  }}
+                >
+                  Thử lại an toàn
+                </Button>
+              )}
+              {isConflict && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleReloadAfterConflict()}
+                >
+                  Tải lại dữ liệu
+                </Button>
+              )}
+            </div>
+          </div>
+        </Alert>
+      )}
+
+      {conflictAwaitingConfirmation && preservedConflictValues && isEditable && (
+        <Alert variant="warning" title="Đã tải lại phiên bản mới nhất — cần xác nhận lại">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>
+              Hệ thống đang giữ các thay đổi bạn đã nhập trước khi xảy ra xung đột (409). Bạn muốn
+              áp dụng lại vào biểu mẫu để kiểm tra và gửi lại không?
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  setActionError(null);
-                  setIsConflict(false);
-                  queryClient.invalidateQueries({ queryKey: ['request-detail', id] });
+                  setPreservedConflictValues(null);
+                  setConflictAwaitingConfirmation(false);
                 }}
               >
-                Tải lại dữ liệu
+                Dùng dữ liệu máy chủ
               </Button>
-            )}
+              <Button
+                size="sm"
+                onClick={() => {
+                  formRef.current?.applyValuesAsDirty(preservedConflictValues);
+                  setPreservedConflictValues(null);
+                  setConflictAwaitingConfirmation(false);
+                  setSaveSuccess(
+                    'Đã khôi phục nội dung bạn nhập trên phiên bản mới nhất. Vui lòng kiểm tra và bấm Lưu/Gửi.'
+                  );
+                }}
+              >
+                Giữ lại phần tôi đã nhập
+              </Button>
+            </div>
           </div>
         </Alert>
       )}
@@ -789,12 +1075,84 @@ export const RequestDetailPage: React.FC = () => {
               variant="danger"
               disabled={!cancelReason.trim()}
               isLoading={cancelMutation.isPending}
-              onClick={() => cancelMutation.mutate()}
+              onClick={() => {
+                if (inFlightLockRef.current || cancelMutation.isPending) return;
+                inFlightLockRef.current = true;
+                cancelMutation.mutate();
+              }}
             >
               Xác nhận hủy
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* Draft-Version Migration Modal (WF03 draft-version) */}
+      <Modal
+        isOpen={Boolean(pendingMigration)}
+        onClose={() => setPendingMigration(null)}
+        title="Xác nhận cập nhật phiên bản cho bản nháp"
+        description="Kiểm tra ảnh hưởng dữ liệu trước khi chuyển bản nháp sang phiên bản quy trình đang phát hành."
+      >
+        {pendingMigration && (
+          <div className="space-y-4 text-sm">
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-1">
+              <div>
+                Phiên bản hiện tại: <strong>#{request.workflowVersionId}</strong> → Phiên bản đích:{' '}
+                <strong>
+                  #{pendingMigration.targetVersionId}
+                  {pendingMigration.targetVersionNo ? ` (v${pendingMigration.targetVersionNo})` : ''}
+                </strong>
+              </div>
+              <div className="text-slate-500">
+                {Object.keys(pendingMigration.analysis.compatibleValues).length} trường tương thích sẽ được giữ nguyên.
+              </div>
+            </div>
+
+            {pendingMigration.analysis.incompatibleFields.length > 0 && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-1.5">
+                <div className="text-xs font-semibold text-amber-900">
+                  Các trường không còn khớp với phiên bản mới (giá trị cũ được giữ để bạn đối chiếu):
+                </div>
+                <ul className="text-xs text-amber-800 list-disc pl-4 space-y-1">
+                  {pendingMigration.analysis.incompatibleFields.map((item) => (
+                    <li key={item.key}>
+                      <strong>{item.label}</strong> (giá trị cũ: <code>{String(item.oldValue)}</code>):{' '}
+                      {item.reason}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {pendingMigration.analysis.addedRequiredFields.length > 0 && (
+              <div className="rounded-xl bg-blue-50 border border-blue-200 p-3 space-y-1">
+                <div className="text-xs font-semibold text-blue-900">
+                  Trường bắt buộc mới cần điền thêm sau khi chuyển:
+                </div>
+                <div className="text-xs text-blue-800">
+                  {pendingMigration.analysis.addedRequiredFields.map((f) => f.label).join(', ')}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <Button variant="outline" onClick={() => setPendingMigration(null)}>
+                Hủy
+              </Button>
+              <Button
+                isLoading={migrateDraftVersionMutation.isPending}
+                onClick={() => {
+                  if (inFlightLockRef.current || migrateDraftVersionMutation.isPending) return;
+                  inFlightLockRef.current = true;
+                  migrateDraftVersionMutation.mutate();
+                }}
+              >
+                Xác nhận chuyển phiên bản
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

@@ -27,6 +27,8 @@ export interface DynamicFormHandle {
   clearAllErrors: () => void;
   isDirty: () => boolean;
   resetValues: (values?: Record<string, unknown> | null) => void;
+  getCurrentValues: () => Record<string, unknown>;
+  applyValuesAsDirty: (values: Record<string, unknown>) => void;
 }
 
 interface DynamicFormRendererProps {
@@ -156,6 +158,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormHandle, DynamicFormRend
       setError,
       clearErrors,
       watch,
+      getValues,
       formState,
     } = useForm<Record<string, unknown>>({
       defaultValues: initialValues,
@@ -215,8 +218,13 @@ export const DynamicFormRenderer = forwardRef<DynamicFormHandle, DynamicFormRend
           const normalized = buildInitialFormValues(schema, nextValues ?? values);
           reset(normalized);
         },
+        getCurrentValues: () => serializeFormDataForApi(schema, getValues()),
+        applyValuesAsDirty: (nextValues: Record<string, unknown>) => {
+          const normalized = buildInitialFormValues(schema, nextValues);
+          reset(normalized, { keepDefaultValues: true });
+        },
       }),
-      [clearErrors, formState.isDirty, reset, schema, setError, validateAndGetData, values]
+      [clearErrors, formState.isDirty, getValues, reset, schema, setError, validateAndGetData, values]
     );
 
     const fields = schema?.fields ?? [];

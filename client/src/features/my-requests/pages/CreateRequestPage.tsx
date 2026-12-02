@@ -24,8 +24,16 @@ import { requestApi } from '../api/requestApi';
 import { DynamicFormHandle, DynamicFormRenderer } from '../components/DynamicFormRenderer';
 import { extractFieldErrorsFromApiError } from '../utils/dynamicFormSchema';
 import { buildRoutingPreview } from '../utils/routingPreview';
+import {
+  analyzeDraftVersionMigration,
+  canonicalJsonSignature,
+  classifyRequestApiError,
+  CommandKeyManager,
+  DraftVersionMigrationAnalysis,
+} from '../utils/commandSafety';
 import { Button } from '@/shared/ui/Button';
 import { Alert } from '@/shared/ui/Alert';
+import { Modal } from '@/shared/ui/Modal';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
 
 const createDraftSchema = z.object({
@@ -44,6 +52,14 @@ interface CreatedDraftRefState {
   workflowVersionId: string;
   requestVersion: number;
   editVersion: number;
+  syncedTitle: string;
+  syncedFormDataSig: string;
+}
+
+interface PendingCreateMigration {
+  currentWorkflow: WorkflowSummary;
+  targetWorkflow: WorkflowSummary;
+  analysis: DraftVersionMigrationAnalysis;
 }
 
 export const CreateRequestPage: React.FC = () => {
@@ -51,9 +67,15 @@ export const CreateRequestPage: React.FC = () => {
   const queryClient = useQueryClient();
   const dynamicFormRef = useRef<DynamicFormHandle>(null);
   const createdDraftRef = useRef<CreatedDraftRefState | null>(null);
+  const commandKeysRef = useRef(new CommandKeyManager());
+  const inFlightLockRef = useRef(false);
 
   const [serverError, setServerError] = useState<string | null>(null);
+  const [canRetrySafely, setCanRetrySafely] = useState(false);
+  const [lastSubmitMode, setLastSubmitMode] = useState<boolean>(false);
+  const [isConflict, setIsConflict] = useState(false);
   const [liveFormValues, setLiveFormValues] = useState<Record<string, unknown>>({});
+  const [pendingMigration, setPendingMigration] = useState<PendingCreateMigration | null>(null);
 
   const { data: workflows, isLoading } = useQuery({
     queryKey: ['workflows-available'],
@@ -69,6 +91,7 @@ export const CreateRequestPage: React.FC = () => {
     control,
     handleSubmit,
     setValue,
+    setError,
     watch,
     formState: { errors },
   } = useForm<CreateDraftFormValues>({
@@ -110,17 +133,30 @@ export const CreateRequestPage: React.FC = () => {
       formData?: Record<string, unknown>;
       submitImmediately: boolean;
     }) => {
+      const normalizedTitle = values.title.trim();
+      const formDataSig = canonicalJsonSignature(formData ?? {});
       let currentDraft = createdDraftRef.current;
+
       if (!currentDraft || currentDraft.workflowVersionId !== values.workflowVersionId) {
-        const created = await requestApi.createDraft({
+        const createSig = canonicalJsonSignature({
           workflowVersionId: values.workflowVersionId,
-          title: values.title,
+          title: normalizedTitle,
         });
+        const createKey = commandKeysRef.current.getOrCreateKey('create-draft', createSig);
+        const created = await requestApi.createDraft(
+          {
+            workflowVersionId: values.workflowVersionId,
+            title: normalizedTitle,
+          },
+          createKey
+        );
         currentDraft = {
           id: created.id,
           workflowVersionId: values.workflowVersionId,
           requestVersion: created.requestVersion,
           editVersion: created.editVersion ?? 0,
+          syncedTitle: normalizedTitle,
+          syncedFormDataSig: canonicalJsonSignature({}),
         };
         createdDraftRef.current = currentDraft;
       }
@@ -129,10 +165,14 @@ export const CreateRequestPage: React.FC = () => {
       let reqVersion = currentDraft.requestVersion;
       let edVersion = currentDraft.editVersion;
 
-      if (formData && Object.keys(formData).length > 0) {
+      const needsDraftSync =
+        Boolean(formData && Object.keys(formData).length > 0 && formDataSig !== currentDraft.syncedFormDataSig) ||
+        normalizedTitle !== currentDraft.syncedTitle;
+
+      if (needsDraftSync) {
         const updated = await requestApi.updateDraft(latestId, {
-          title: values.title,
-          formData,
+          title: normalizedTitle,
+          formData: formData ?? {},
           requestVersion: reqVersion,
           editVersion: edVersion,
         });
@@ -143,18 +183,24 @@ export const CreateRequestPage: React.FC = () => {
           workflowVersionId: values.workflowVersionId,
           requestVersion: reqVersion,
           editVersion: edVersion,
+          syncedTitle: normalizedTitle,
+          syncedFormDataSig: formDataSig,
         };
       }
 
       if (submitImmediately) {
-        const submitted = await requestApi.submitRequest(
-          latestId,
-          {
-            requestVersion: reqVersion,
-            editVersion: edVersion,
-          },
-          crypto.randomUUID()
-        );
+        const submitPayload = {
+          requestVersion: reqVersion,
+          editVersion: edVersion,
+        };
+        const submitSig = canonicalJsonSignature({
+          id: latestId,
+          ...submitPayload,
+          title: normalizedTitle,
+          formDataSig,
+        });
+        const submitKey = commandKeysRef.current.getOrCreateKey(`submit:${latestId}`, submitSig);
+        const submitted = await requestApi.submitRequest(latestId, submitPayload, submitKey);
         return submitted;
       }
 
@@ -162,45 +208,171 @@ export const CreateRequestPage: React.FC = () => {
     },
     onSuccess: (res) => {
       createdDraftRef.current = null;
+      commandKeysRef.current.clear();
+      setCanRetrySafely(false);
+      setIsConflict(false);
       queryClient.invalidateQueries({ queryKey: ['my-requests'] });
       navigate(`/my-requests/${res.id}`);
     },
-    onError: (err: any) => {
+    onError: async (err: any) => {
+      const classified = classifyRequestApiError(err, 'Không thể khởi tạo hoặc gửi hồ sơ');
+
+      if (classified.kind === 'VERSION_CLOSED' && selectedWorkflow) {
+        setCanRetrySafely(false);
+        setIsConflict(false);
+        const refreshedList = await queryClient.fetchQuery({
+          queryKey: ['workflows-available'],
+          queryFn: () => apiClient<WorkflowSummary[]>(ENDPOINTS.WORKFLOWS_AVAILABLE),
+        });
+        const target =
+          refreshedList.find((w) => w.activeVersionId === classified.targetVersionId) ??
+          refreshedList.find((w) => w.code === selectedWorkflow.code && w.activeVersionId);
+
+        if (target) {
+          const analysis = analyzeDraftVersionMigration(
+            selectedWorkflow.formSchema,
+            target.formSchema,
+            liveFormValues
+          );
+          setPendingMigration({
+            currentWorkflow: selectedWorkflow,
+            targetWorkflow: target,
+            analysis,
+          });
+        }
+        setServerError(classified.message);
+        return;
+      }
+
+      setCanRetrySafely(classified.canRetryWithSameKey);
+      setIsConflict(classified.kind === 'CONFLICT_409');
+
+      if (classified.code === 'IDEMPOTENCY_KEY_REUSED' && createdDraftRef.current) {
+        commandKeysRef.current.clear(`submit:${createdDraftRef.current.id}`);
+      }
+
+      if (classified.kind === 'CONFLICT_409' && createdDraftRef.current) {
+        // Reload latest server version for the already-created draft without losing typed inputs
+        try {
+          const fresh = await requestApi.getRequestDetail(createdDraftRef.current.id);
+          createdDraftRef.current = {
+            ...createdDraftRef.current,
+            requestVersion: fresh.requestVersion,
+            editVersion: fresh.editVersion ?? 0,
+          };
+        } catch {
+          // Keep prompt visible for manual reload
+        }
+      }
+
       if (selectedWorkflow?.formSchema) {
         const { fieldErrors, generalErrors } = extractFieldErrorsFromApiError(
           err,
           selectedWorkflow.formSchema
         );
+        const titleErrIdx = generalErrors.findIndex((g) => g.startsWith('title:'));
+        if (titleErrIdx >= 0) {
+          setError('title', {
+            type: 'server',
+            message: generalErrors[titleErrIdx].replace(/^title:\s*/, ''),
+          });
+          generalErrors.splice(titleErrIdx, 1);
+        }
         if (Object.keys(fieldErrors).length > 0) {
           dynamicFormRef.current?.setFieldErrors(fieldErrors);
         }
-        const msg = err?.message || 'Không thể khởi tạo hồ sơ';
-        setServerError(generalErrors.length > 0 ? `${msg} (${generalErrors.join('; ')})` : msg);
+        setServerError(
+          generalErrors.length > 0 ? `${classified.message} (${generalErrors.join('; ')})` : classified.message
+        );
       } else {
-        setServerError(err?.message || 'Không thể tạo hồ sơ nháp');
+        setServerError(classified.message);
       }
+    },
+    onSettled: () => {
+      inFlightLockRef.current = false;
     },
   });
 
   const handleAction = (submitImmediately: boolean) =>
     handleSubmit(async (values) => {
+      if (inFlightLockRef.current || createDraftMutation.isPending) return;
       setServerError(null);
+      setCanRetrySafely(false);
+      setIsConflict(false);
+      setLastSubmitMode(submitImmediately);
+
       if (hasInlineSchema) {
         const mode = submitImmediately ? 'submit' : 'draft';
         const validFormData = await dynamicFormRef.current?.validateAndGetData(mode);
         if (!validFormData) return;
+        inFlightLockRef.current = true;
         createDraftMutation.mutate({ values, formData: validFormData, submitImmediately });
         return;
       }
+
+      inFlightLockRef.current = true;
       createDraftMutation.mutate({ values, submitImmediately: false });
     });
+
+  const handleConfirmVersionMigration = async () => {
+    if (!pendingMigration || inFlightLockRef.current) return;
+    inFlightLockRef.current = true;
+    try {
+      const { targetWorkflow, analysis } = pendingMigration;
+      const targetVersionId = targetWorkflow.activeVersionId!;
+
+      if (createdDraftRef.current) {
+        const migrateSig = canonicalJsonSignature({
+          id: createdDraftRef.current.id,
+          targetVersionId,
+          requestVersion: createdDraftRef.current.requestVersion,
+          editVersion: createdDraftRef.current.editVersion,
+        });
+        const migrateKey = commandKeysRef.current.getOrCreateKey(
+          `draft-version:${createdDraftRef.current.id}`,
+          migrateSig
+        );
+        const migrated = await requestApi.migrateDraftVersion(
+          createdDraftRef.current.id,
+          {
+            targetVersionId,
+            requestVersion: createdDraftRef.current.requestVersion,
+            editVersion: createdDraftRef.current.editVersion,
+          },
+          migrateKey
+        );
+        createdDraftRef.current = {
+          id: migrated.id,
+          workflowVersionId: migrated.workflowVersionId,
+          requestVersion: migrated.requestVersion,
+          editVersion: migrated.editVersion ?? 0,
+          syncedTitle: createdDraftRef.current.syncedTitle,
+          syncedFormDataSig: canonicalJsonSignature(migrated.workingCopyData ?? {}),
+        };
+      }
+
+      setValue('workflowVersionId', targetVersionId, { shouldValidate: true });
+      setLiveFormValues(analysis.compatibleValues);
+      dynamicFormRef.current?.applyValuesAsDirty(analysis.compatibleValues);
+      setPendingMigration(null);
+      setServerError(null);
+    } catch (err: any) {
+      const classified = classifyRequestApiError(err, 'Không thể cập nhật phiên bản quy trình cho bản nháp');
+      setServerError(classified.message);
+    } finally {
+      inFlightLockRef.current = false;
+    }
+  };
 
   const handleSelectWorkflow = (versionId: string) => {
     if (versionId === selectedWorkflowVersionId) return;
     setValue('workflowVersionId', versionId, { shouldValidate: true });
     setLiveFormValues({});
     setServerError(null);
+    setCanRetrySafely(false);
+    setIsConflict(false);
     createdDraftRef.current = null;
+    commandKeysRef.current.clear();
   };
 
   if (isLoading) {
@@ -215,7 +387,29 @@ export const CreateRequestPage: React.FC = () => {
         </h1>
       </div>
 
-      {serverError && <Alert variant="error">{serverError}</Alert>}
+      {serverError && (
+        <Alert variant="error">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>{serverError}</span>
+            {canRetrySafely && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                isLoading={createDraftMutation.isPending}
+                onClick={() => handleAction(lastSubmitMode)()}
+              >
+                Thử lại an toàn
+              </Button>
+            )}
+            {isConflict && createdDraftRef.current && (
+              <span className="text-xs font-medium text-rose-700">
+                Đã đồng bộ version mới nhất — vui lòng kiểm tra và bấm lại để xác nhận.
+              </span>
+            )}
+          </div>
+        </Alert>
+      )}
 
       {/* 01 / Chọn quy trình nghiệp vụ */}
       <section className="space-y-2">
@@ -562,6 +756,64 @@ export const CreateRequestPage: React.FC = () => {
           </div>
         </aside>
       </div>
+
+      {/* Modal xác nhận chuyển phiên bản quy trình cho bản nháp (WF03 draft-version) */}
+      <Modal
+        isOpen={Boolean(pendingMigration)}
+        onClose={() => setPendingMigration(null)}
+        title="Phiên bản quy trình đã ngừng nhận hồ sơ mới"
+        description="Xác nhận chuyển bản nháp sang phiên bản đang phát hành mới nhất mà không làm mất dữ liệu hợp lệ đã nhập."
+      >
+        {pendingMigration && (
+          <div className="space-y-4 text-sm">
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-1">
+              <div>
+                Phiên bản cũ: <strong>v{pendingMigration.currentWorkflow.activeVersionNo ?? 1}</strong>{' '}
+                → Phiên bản mới: <strong>v{pendingMigration.targetWorkflow.activeVersionNo ?? 1}</strong>
+              </div>
+              <div className="text-slate-500">
+                {Object.keys(pendingMigration.analysis.compatibleValues).length} trường tương thích sẽ được giữ nguyên.
+              </div>
+            </div>
+
+            {pendingMigration.analysis.incompatibleFields.length > 0 && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-1.5">
+                <div className="text-xs font-semibold text-amber-900">
+                  Các trường không còn khớp với phiên bản mới (cần kiểm tra):
+                </div>
+                <ul className="text-xs text-amber-800 list-disc pl-4 space-y-1">
+                  {pendingMigration.analysis.incompatibleFields.map((item) => (
+                    <li key={item.key}>
+                      <strong>{item.label}</strong> (giá trị cũ: <code>{String(item.oldValue)}</code>):{' '}
+                      {item.reason}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {pendingMigration.analysis.addedRequiredFields.length > 0 && (
+              <div className="rounded-xl bg-blue-50 border border-blue-200 p-3 space-y-1">
+                <div className="text-xs font-semibold text-blue-900">
+                  Trường bắt buộc mới cần bổ sung sau khi chuyển:
+                </div>
+                <div className="text-xs text-blue-800">
+                  {pendingMigration.analysis.addedRequiredFields.map((f) => f.label).join(', ')}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <Button variant="outline" onClick={() => setPendingMigration(null)}>
+                Đóng
+              </Button>
+              <Button onClick={handleConfirmVersionMigration}>
+                Xác nhận cập nhật phiên bản
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };
