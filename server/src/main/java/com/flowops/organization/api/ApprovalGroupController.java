@@ -3,11 +3,18 @@ package com.flowops.organization.api;
 import com.flowops.organization.api.dto.ApprovalGroupDto;
 import com.flowops.organization.application.ApprovalGroupService;
 import com.flowops.shared.application.dto.PageResponse;
+import com.flowops.shared.infrastructure.SecurityUtils;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -31,6 +38,21 @@ public class ApprovalGroupController {
             @RequestParam(defaultValue = "20") int size
     ) {
         return ResponseEntity.ok(approvalGroupService.getApprovalGroups(page, size));
+    }
+
+    @PostMapping
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    @Operation(summary = "Tạo nhóm duyệt")
+    public ResponseEntity<ApprovalGroupDto> create(@RequestBody JsonNode body) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(approvalGroupService.create(body, SecurityUtils.getRequiredCurrentUserId()));
+    }
+
+    @PatchMapping("/{id}")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    @Operation(summary = "Cập nhật nhóm duyệt và thay thế thành viên")
+    public ResponseEntity<ApprovalGroupDto> patch(@PathVariable Long id, @RequestBody JsonNode body) {
+        return ResponseEntity.ok(approvalGroupService.patch(id, body, SecurityUtils.getRequiredCurrentUserId()));
     }
 
 }
