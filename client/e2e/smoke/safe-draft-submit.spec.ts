@@ -287,6 +287,7 @@ test.describe('@smoke @TV2 @SCRUM-97 Tạo/lưu nháp và submit an toàn', () =
   });
 
   test('409 Conflict giữ nguyên nội dung đang sửa & confirm draft-version migration bảo toàn dữ liệu', async ({ page }) => {
+    let requestStatus: 'DRAFT' | 'PENDING' = 'DRAFT';
     let requestVersion = 1;
     let editVersion = 1;
     let activeSchema = schemaV1;
@@ -347,7 +348,7 @@ test.describe('@smoke @TV2 @SCRUM-97 Tạo/lưu nháp và submit an toàn', () =
           contentType: 'application/json',
           body: JSON.stringify({
             id: '301',
-            requestCode: null,
+            requestCode: requestStatus === 'PENDING' ? 'REQ-2026-000301' : null,
             workflowVersionId: activeWorkflowVersionId,
             workflowCode: 'PROCUREMENT',
             workflowName: 'Mua sắm thiết bị',
@@ -355,13 +356,15 @@ test.describe('@smoke @TV2 @SCRUM-97 Tạo/lưu nháp và submit an toàn', () =
             requesterId: '3',
             requesterName: 'Trần Thị Nhân Viên',
             title: 'Test 409 & draft-version',
-            status: 'DRAFT',
-            formData: {},
-            workingCopyData,
+            status: requestStatus,
+            currentRevisionId: requestStatus === 'PENDING' ? '401' : null,
+            currentRevisionNo: requestStatus === 'PENDING' ? 1 : null,
+            formData: requestStatus === 'PENDING' ? workingCopyData : {},
+            workingCopyData: requestStatus === 'PENDING' ? null : workingCopyData,
             requestVersion,
             editVersion,
             flags: [],
-            allowedActions: ['EDIT', 'SUBMIT', 'CANCEL', 'VIEW'],
+            allowedActions: requestStatus === 'DRAFT' ? ['EDIT', 'SUBMIT', 'CANCEL', 'VIEW'] : ['VIEW'],
           }),
         });
       }
@@ -420,6 +423,8 @@ test.describe('@smoke @TV2 @SCRUM-97 Tạo/lưu nháp và submit an toàn', () =
             }),
           });
         }
+        requestStatus = 'PENDING';
+        requestVersion += 1;
         return route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -438,7 +443,7 @@ test.describe('@smoke @TV2 @SCRUM-97 Tạo/lưu nháp và submit an toàn', () =
             currentRevisionNo: 1,
             formData: workingCopyData,
             workingCopyData: null,
-            requestVersion: requestVersion + 1,
+            requestVersion,
             editVersion,
             flags: [],
             allowedActions: ['VIEW'],
