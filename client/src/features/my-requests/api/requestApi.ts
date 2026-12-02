@@ -16,17 +16,36 @@ export const requestApi = {
     return apiClient(`${ENDPOINTS.REQUESTS}/${id}`);
   },
 
-  createDraft: async (payload: { workflowVersionId: string; title: string }): Promise<RequestDetail> => {
+  createDraft: async (
+    payload: { workflowVersionId: string; title: string },
+    idempotencyKey?: string
+  ): Promise<RequestDetail> => {
     return apiClient(ENDPOINTS.REQUESTS, {
       method: 'POST',
+      body: JSON.stringify(payload),
+      idempotencyKey,
+    });
+  },
+
+  updateDraft: async (
+    id: string,
+    payload: { title?: string; formData: Record<string, any>; requestVersion: number; editVersion: number }
+  ): Promise<RequestDetail> => {
+    return apiClient(`${ENDPOINTS.REQUESTS}/${id}/draft`, {
+      method: 'PATCH',
       body: JSON.stringify(payload),
     });
   },
 
-  updateDraft: async (id: string, payload: { title?: string; formData: Record<string, any>; requestVersion: number; editVersion: number }): Promise<RequestDetail> => {
-    return apiClient(`${ENDPOINTS.REQUESTS}/${id}/draft`, {
-      method: 'PATCH',
+  migrateDraftVersion: async (
+    id: string,
+    payload: { targetVersionId: string; requestVersion: number; editVersion: number },
+    idempotencyKey?: string
+  ): Promise<RequestDetail> => {
+    return apiClient(`${ENDPOINTS.REQUESTS}/${id}/draft-version`, {
+      method: 'POST',
       body: JSON.stringify(payload),
+      idempotencyKey,
     });
   },
 

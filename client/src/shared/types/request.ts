@@ -30,6 +30,7 @@ export interface RequestDetail {
   id: string;
   requestCode?: string | null;
   workflowVersionId: string;
+  workflowCode?: string;
   workflowName: string;
   formSchema: FormSchema;
   requesterId: string;
