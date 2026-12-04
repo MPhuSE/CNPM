@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: FlowOps API
   version: 1.0.0
-  description: Partial authentication, organization management and workflow configuration contracts.
+  description: Partial authentication, organization, contextual authorization and workflow configuration contracts. SCRUM-77 Request/Task authorization entries await service-owner integration.
 servers:
   - url: /
 components:
@@ -222,6 +222,12 @@ components:
     Forbidden:
       description: Origin, CSRF, or authorization denied
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    ContextNotFound:
+      description: Resource absent or detail hidden because the caller lacks current read permission
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    ContextConflict:
+      description: Authorized actor encountered stale state, version, revision or a competing claim
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     RateLimited:
       description: Provisional TBD09 login limit
       headers:
@@ -404,6 +410,152 @@ paths:
         '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/ApprovalGroup' } } } }
         '409': { description: Stale user version, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: Task impact adapter unavailable; transaction rolled back, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/v1/requests:
+    get:
+      summary: List requests in the caller's current authorization scope
+      description: Employee-owned requests, all submitted requests for Admin, and submitted requests with a currently eligible Approver task. Apply the same DB predicate to page and count; no historical approval grant. Request owner integration pending.
+      x-flowops-integration: pending-request-owner
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Permission-filtered request page }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      summary: Create an Employee-owned draft
+      description: Active ROLE_EMPLOYEE required, including for an Admin creating their own request. Request owner integration pending.
+      x-flowops-integration: pending-request-owner
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Created draft }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/requests/{id}:
+    get:
+      summary: Read a request visible under current policy
+      description: Employee owner may read any own request and its working copy. Admin may read requests submitted at least once, never another user's draft or working copy. Approver may read a submitted request only through a currently eligible pending task; no working copy. Out-of-scope detail is hidden as 404. Request owner integration pending.
+      x-flowops-integration: pending-request-owner
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      responses:
+        '200': { description: Redacted detail under current permission }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+  /api/v1/requests/{id}/draft:
+    patch:
+      summary: Update the Employee owner's draft
+      description: Active ROLE_EMPLOYEE and current ownership required before state/version checks. Request owner integration pending.
+      x-flowops-integration: pending-request-owner
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      responses:
+        '200': { description: Updated draft }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+        '409': { $ref: '#/components/responses/ContextConflict' }
+  /api/v1/requests/{id}/submit:
+    post:
+      summary: Submit the Employee owner's draft
+      description: Current ownership and ROLE_EMPLOYEE are checked under the shared policy guard. Request owner integration pending.
+      x-flowops-integration: pending-request-owner
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      responses:
+        '200': { description: Submitted request }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+        '409': { $ref: '#/components/responses/ContextConflict' }
+  /api/v1/requests/{id}/resubmit:
+    post:
+      summary: Resubmit the Employee owner's returned request
+      description: Current ownership and ROLE_EMPLOYEE are checked under the shared policy guard. Request owner integration pending.
+      x-flowops-integration: pending-request-owner
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      responses:
+        '200': { description: Resubmitted request }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+        '409': { $ref: '#/components/responses/ContextConflict' }
+  /api/v1/requests/{id}/cancel:
+    post:
+      summary: Cancel the Employee owner's request
+      description: Current ownership and ROLE_EMPLOYEE are checked under the shared policy guard. Request owner integration pending.
+      x-flowops-integration: pending-request-owner
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      responses:
+        '200': { description: Cancelled request }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+        '409': { $ref: '#/components/responses/ContextConflict' }
+  /api/v1/tasks:
+    get:
+      summary: List currently eligible Approver tasks
+      description: Active ROLE_APPROVER; mine requires current assignee and, for group-origin tasks, current active membership; group requires current active membership. Exclude self-approval in SQL before page/count. Approvals owner integration pending.
+      x-flowops-integration: pending-approvals-owner
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: scope, in: query, schema: { type: string, enum: [mine, group], default: mine } }
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200': { description: Permission-filtered task page }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/tasks/{id}:
+    get:
+      summary: Read a currently eligible Approver task
+      description: No Admin-only task detail or historical decision grant. Allowed actions derive from current policy. Approvals owner integration pending.
+      x-flowops-integration: pending-approvals-owner
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      responses:
+        '200': { description: Task detail under current permission }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+  /api/v1/tasks/{id}/claim:
+    post:
+      summary: Claim a task as a current eligible group member
+      description: Shared policy guard and current active ROLE_APPROVER/membership/self-approval checks precede task state/version checks. Approvals owner integration pending.
+      x-flowops-integration: pending-approvals-owner
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      responses:
+        '200': { description: Claimed task }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+        '409': { $ref: '#/components/responses/ContextConflict' }
+  /api/v1/tasks/{id}/decisions:
+    post:
+      summary: Decide an assigned task as its current eligible Approver
+      description: Shared policy guard and current active ROLE_APPROVER/assignee/group-origin membership/self-approval checks precede task state/version checks. Admin role alone does not authorize a decision. Approvals owner integration pending.
+      x-flowops-integration: pending-approvals-owner
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      responses:
+        '200': { description: Decision committed }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+        '409': { $ref: '#/components/responses/ContextConflict' }
+  /api/v1/tasks/{id}/reassign:
+    post:
+      summary: Reassign a task as current active Admin
+      description: Admin can coordinate but not claim or decide by Admin role alone. Shared policy guard rechecks current Admin role in the command transaction. Approvals owner integration pending.
+      x-flowops-integration: pending-approvals-owner
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      responses:
+        '200': { description: Task reassigned }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+        '409': { $ref: '#/components/responses/ContextConflict' }
   /api/v1/auth/login:
     post:
       summary: Login and create a session

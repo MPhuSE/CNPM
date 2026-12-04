@@ -1,6 +1,6 @@
-# FlowOps decisions — authentication and organization scopes (SCRUM-75/76)
+# FlowOps decisions — authentication, organization and authorization (SCRUM-75/76/77)
 
-This file records the auth and organization decisions used by SCRUM-75/76. It does not replace the full team decision log.
+This file records the auth, organization and contextual authorization decisions used by SCRUM-75/76/77. It does not replace the full team decision log.
 
 ## AD08 — Session-backed JWT (approved by Owner)
 
@@ -33,6 +33,19 @@ This file records the auth and organization decisions used by SCRUM-75/76. It do
 - FE owner must send mandatory user `lockVersion` on PATCH and per-changed-user `memberVersions` on group membership PATCH. The current FE adapter omits the latter; its user editor trims initial passwords and validates only six characters, conflicting with SCRUM-75 password policy.
 - V7 demo BCrypt hashes do not match README demo passwords. The production migration does not rewrite seed credentials; Owner/Leader must resolve demo fixture credentials separately.
 
+## SCRUM-77 approved contextual authorization policy
+
+- All access uses current active user, current roles and current active approval-group membership from PostgreSQL. Roles combine, but self-approval always wins. Admin may read every request that has been submitted at least once (including returned/completed requests); Admin alone cannot read another user's draft or working copy and cannot claim or decide a task. Only the Employee owner may read a working copy or run owner commands.
+- Request lists use the union of Employee-owned requests, Admin-visible submitted requests and submitted requests with a currently eligible Approver task. Task lists use current assignee or active-group membership, exclude self-approval and filter in SQL before pagination and count. A completed approval or past membership never grants access. TBD07 remains OPEN.
+- A direct assigned task needs the current assignee to be active with ROLE_APPROVER. A task originating from a group additionally needs current active membership in that group. A GROUP_OPEN task needs current active group membership and ROLE_APPROVER. Read detail outside current visibility returns 404; a forbidden command returns 403; an authorized actor losing a state/version race receives 409. Invalid authentication remains 401 under SCRUM-75.
+- Protected commands take a shared lock on the three role rows in ID order at transaction entry, then reload actor roles/membership and apply contextual policy before request/task state checks. SCRUM-76 mutations take the conflicting exclusive lock. Keep policy → receipt → request → task lock order. Contextual denials are appended to audit_logs in a separate transaction with actor, resource ID, operation and status only; no request body, password, token or revision content.
+- The shared policy and PostgreSQL tests are implemented in M1. Request and Approvals owners must wire the documented call sites and permission-filtered SQL queries; the OpenAPI authorization entries are marked pending integration. No Access Context HTTP API, JWT/session change, schema change or new role was introduced.
+
+## SCRUM-77 owner integration still pending
+
+- Request owner: `RequestService.getMyRequests/getRequestDetail/createDraft/updateDraft/submitRequest/resubmitRequest/cancelRequest` and `SpringDataRequestRepository`. Use `requestListScope` and a single SQL visibility predicate for data and count; check detail visibility before loading edit, and fetch working copy only for the Employee owner. For commands call `lockForCommand` first, then `requireEmployeeOwner` before resource state/version checks. Agree the list response/filter contract with this owner before claiming API AC.
+- Approvals owner: `TaskService.getTasks/getTaskDetail/claimTask/decideTask/reassignTask` and `SpringDataTaskRepository`. Use `taskListScope` plus SQL predicates before page/count; map current task state into `TaskContext`, call `requireTaskRead` before building detail/allowedActions; command transaction calls `lockForCommand`, then `requireClaimCandidate`, `requireDecisionAssignee` or `requireReassignAdmin` before state/version checks. TaskImpactPort remains owned by Approvals and is required for real revoke-vs-command integration tests.
+
 ## Baseline corrections from SCRUM-75
 
 - V1 omits `lock_version` from `departments` and `approval_groups`; SCRUM-76 corrected their mapping without altering the applied migration. Hibernate validation on a fresh database no longer needs a test shim.
@@ -47,4 +60,4 @@ This file records the auth and organization decisions used by SCRUM-75/76. It do
 | NFR04 | BCrypt, 15 Unicode character/72 UTF-8 byte policy, Origin/CSRF, 256-bit refresh secret hash, rate limiting | Password boundary, Origin/CSRF, cookie, 429 tests |
 | AT01 authentication portion | Invalid JWT/session, generic login failure, revocation and race checks | JWT, concurrent refresh, login/password and refresh/logout race tests |
 
-IDOR/contextual policy and business-race checks remain SCRUM-77.
+SCRUM-77 now provides shared contextual policy and lock tests; Request/Approvals endpoint integration and business-race acceptance remain with their service owners.
