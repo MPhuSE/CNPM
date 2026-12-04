@@ -24,12 +24,25 @@ export interface RequestRevisionSummary {
   submittedByName: string;
   changedFields: string[];
   restartRequired: boolean;
+  resumeStepName?: string | null;
+  formData?: Record<string, any> | null;
+}
+
+export interface RequestTimelineEvent {
+  id: string;
+  eventType: string;
+  actorName?: string | null;
+  reason?: string | null;
+  revisionNo?: number | null;
+  stepName?: string | null;
+  createdAt: string;
 }
 
 export interface RequestDetail {
   id: string;
   requestCode?: string | null;
   workflowVersionId: string;
+  workflowCode?: string;
   workflowName: string;
   formSchema: FormSchema;
   requesterId: string;

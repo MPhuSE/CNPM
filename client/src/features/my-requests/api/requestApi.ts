@@ -1,14 +1,29 @@
 import { apiClient } from '@/shared/api/client';
 import { ENDPOINTS } from '@/shared/api/endpoints';
-import { RequestDetail, RequestSummary, RequestRevisionSummary } from '@/shared/types/request';
+import {
+  RequestDetail,
+  RequestRevisionSummary,
+  RequestSummary,
+  RequestTimelineEvent,
+} from '@/shared/types/request';
 import { PageResponse } from '@/shared/api/types';
 
 export const requestApi = {
-  getMyRequests: async (params?: { page?: number; size?: number; status?: string }): Promise<PageResponse<RequestSummary>> => {
+  getMyRequests: async (params?: {
+    page?: number;
+    size?: number;
+    status?: string;
+    workflow?: string;
+    from?: string;
+    to?: string;
+  }): Promise<PageResponse<RequestSummary>> => {
     const query = new URLSearchParams();
     if (params?.page !== undefined) query.set('page', params.page.toString());
     if (params?.size !== undefined) query.set('size', params.size.toString());
     if (params?.status) query.set('status', params.status);
+    if (params?.workflow) query.set('workflow', params.workflow);
+    if (params?.from) query.set('from', params.from);
+    if (params?.to) query.set('to', params.to);
     return apiClient(`${ENDPOINTS.REQUESTS}?${query.toString()}`);
   },
 
@@ -16,17 +31,36 @@ export const requestApi = {
     return apiClient(`${ENDPOINTS.REQUESTS}/${id}`);
   },
 
-  createDraft: async (payload: { workflowVersionId: string; title: string }): Promise<RequestDetail> => {
+  createDraft: async (
+    payload: { workflowVersionId: string; title: string },
+    idempotencyKey?: string
+  ): Promise<RequestDetail> => {
     return apiClient(ENDPOINTS.REQUESTS, {
       method: 'POST',
+      body: JSON.stringify(payload),
+      idempotencyKey,
+    });
+  },
+
+  updateDraft: async (
+    id: string,
+    payload: { title?: string; formData: Record<string, any>; requestVersion: number; editVersion: number }
+  ): Promise<RequestDetail> => {
+    return apiClient(`${ENDPOINTS.REQUESTS}/${id}/draft`, {
+      method: 'PATCH',
       body: JSON.stringify(payload),
     });
   },
 
-  updateDraft: async (id: string, payload: { title?: string; formData: Record<string, any>; requestVersion: number; editVersion: number }): Promise<RequestDetail> => {
-    return apiClient(`${ENDPOINTS.REQUESTS}/${id}/draft`, {
-      method: 'PATCH',
+  migrateDraftVersion: async (
+    id: string,
+    payload: { targetVersionId: string; requestVersion: number; editVersion: number },
+    idempotencyKey?: string
+  ): Promise<RequestDetail> => {
+    return apiClient(`${ENDPOINTS.REQUESTS}/${id}/draft-version`, {
+      method: 'POST',
       body: JSON.stringify(payload),
+      idempotencyKey,
     });
   },
 
@@ -56,5 +90,20 @@ export const requestApi = {
 
   getRevisions: async (id: string): Promise<RequestRevisionSummary[]> => {
     return apiClient(`${ENDPOINTS.REQUESTS}/${id}/revisions`);
+  },
+
+  getRevisionDetail: async (id: string, revisionId: string): Promise<RequestRevisionSummary> => {
+    return apiClient(`${ENDPOINTS.REQUESTS}/${id}/revisions/${revisionId}`);
+  },
+
+  getTimeline: async (
+    id: string,
+    params?: { page?: number; size?: number }
+  ): Promise<PageResponse<RequestTimelineEvent>> => {
+    const query = new URLSearchParams();
+    if (params?.page !== undefined) query.set('page', params.page.toString());
+    if (params?.size !== undefined) query.set('size', params.size.toString());
+    const suffix = query.toString();
+    return apiClient(`${ENDPOINTS.REQUESTS}/${id}/timeline${suffix ? `?${suffix}` : ''}`);
   },
 };

@@ -1,18 +1,31 @@
-export type VersionStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
-export type AssigneeType = 'USER' | 'GROUP' | 'REQUESTER_MANAGER' | 'DEPARTMENT_MANAGER';
-export type TargetType = 'STEP' | 'END_APPROVED';
+export const VERSION_STATUSES = ['DRAFT', 'PUBLISHED', 'ARCHIVED'] as const;
+export type VersionStatus = (typeof VERSION_STATUSES)[number];
+
+export const ASSIGNEE_TYPES = ['USER', 'GROUP', 'REQUESTER_MANAGER', 'DEPARTMENT_MANAGER'] as const;
+export type AssigneeType = (typeof ASSIGNEE_TYPES)[number];
+
+export const TARGET_TYPES = ['STEP', 'END_APPROVED'] as const;
+export type TargetType = (typeof TARGET_TYPES)[number];
+
+export const WORKFLOW_FIELD_TYPES = ['text', 'number', 'vnd', 'date', 'select', 'bool', 'url'] as const;
+export type WorkflowFieldType = (typeof WORKFLOW_FIELD_TYPES)[number];
+
+export interface FormFieldOption {
+  label: string;
+  value: string;
+}
 
 export interface FormFieldSchema {
   key: string;
   label: string;
-  type: 'text' | 'number' | 'vnd' | 'date' | 'select' | 'bool' | 'url';
-  required: boolean;
-  affectsApproval: boolean;
+  type: WorkflowFieldType;
+  required?: boolean;
+  affectsApproval?: boolean;
   maxLength?: number;
   min?: number;
   integer?: boolean;
   max?: number;
-  options?: { label: string; value: string }[];
+  options?: FormFieldOption[];
 }
 
 export interface FormSchema {
@@ -71,4 +84,8 @@ export interface WorkflowSummary {
   isActive: boolean;
   activeVersionNo?: number | null;
   activeVersionId?: string | null;
+  formSchema?: FormSchema | null;
+  startStepKey?: string | null;
+  steps?: WorkflowStep[];
+  transitions?: WorkflowTransition[];
 }
