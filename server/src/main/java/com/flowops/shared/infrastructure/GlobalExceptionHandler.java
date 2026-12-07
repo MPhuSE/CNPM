@@ -18,6 +18,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import com.flowops.workflowconfig.application.WorkflowValidationException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -28,6 +29,11 @@ import java.util.stream.Collectors;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ErrorResponseDto> handleInvalidParameter(MethodArgumentTypeMismatchException ex) {
+        return ResponseEntity.badRequest().body(ErrorResponseDto.builder().code("INVALID_INPUT")
+                .message("Tham số không hợp lệ: " + ex.getName()).traceId(UUID.randomUUID().toString()).build());
+    }
 
     @ExceptionHandler(OrganizationInputException.class)
     public ResponseEntity<ErrorResponseDto> handleOrganizationInput(OrganizationInputException ex) {

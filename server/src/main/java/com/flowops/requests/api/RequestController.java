@@ -12,6 +12,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.UUID;
+
 @RestController
 @RequestMapping("/api/v1/requests")
 @Tag(name = "Requests", description = "Quản lý vòng đời hồ sơ: Tạo nháp, Gửi, Bổ sung, Hủy")
@@ -62,10 +64,11 @@ public class RequestController {
     @Operation(summary = "Gửi hồ sơ lần đầu để phê duyệt")
     public ResponseEntity<RequestDetailDto> submitRequest(
             @PathVariable Long id,
-            @RequestBody SubmitRequestDto dto
+            @RequestHeader("Idempotency-Key") UUID commandKey,
+            @Valid @RequestBody SubmitRequestDto dto
     ) {
         Long requesterId = SecurityUtils.getRequiredCurrentUserId();
-        return ResponseEntity.ok(requestService.submitRequest(id, dto, requesterId));
+        return ResponseEntity.ok(requestService.submitRequest(id, dto, requesterId, commandKey));
     }
 
     @PostMapping("/{id}/resubmit")

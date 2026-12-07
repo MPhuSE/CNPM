@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { requestApi } from '../api/requestApi';
@@ -22,6 +22,7 @@ export const RequestDetailPage: React.FC = () => {
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
+  const lastSubmit = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const { data: request, isLoading } = useQuery({
     queryKey: ['request-detail', id],
@@ -59,17 +60,19 @@ export const RequestDetailPage: React.FC = () => {
 
   const submitMutation = useMutation({
     mutationFn: () => {
-      const idempotencyKey = crypto.randomUUID();
-      return requestApi.submitRequest(
-        id!,
-        {
-          requestVersion: request!.requestVersion,
-          editVersion: request!.editVersion || 0,
-        },
-        idempotencyKey
-      );
+      const payload = {
+        requestVersion: request!.requestVersion,
+        editVersion: request!.editVersion ?? 0,
+      };
+      const fingerprint = JSON.stringify([id, payload.requestVersion, payload.editVersion]);
+      if (lastSubmit.current?.fingerprint !== fingerprint) {
+        lastSubmit.current = { fingerprint, key: crypto.randomUUID() };
+      }
+      return requestApi.submitRequest(id!, payload, lastSubmit.current.key);
     },
-    onSuccess: () => {
+    onSuccess: (submitted) => {
+      setActionError(null);
+      queryClient.setQueryData(['request-detail', id], submitted);
       queryClient.invalidateQueries({ queryKey: ['request-detail', id] });
       queryClient.invalidateQueries({ queryKey: ['my-requests'] });
     },

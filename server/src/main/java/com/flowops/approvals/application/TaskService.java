@@ -30,19 +30,26 @@ import com.flowops.shared.domain.EntityNotFoundException;
 import com.flowops.shared.domain.ForbiddenActionException;
 import com.flowops.workflowconfig.infrastructure.persistence.WorkflowStepJpaEntity;
 import com.flowops.workflowruntime.application.WorkflowEngine;
+import com.flowops.workflowruntime.application.AssignmentResolver;
+import com.flowops.workflowruntime.application.WorkflowTaskWriter;
+import com.flowops.identity.application.OrganizationPolicyLock;
 import com.flowops.workflowruntime.domain.RoutingResult;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 @Service
 public class TaskService {
-    public TaskService(SpringDataTaskRepository taskRepository, SpringDataRevisionApprovalRepository revisionApprovalRepository, SpringDataRequestRepository requestRepository, SpringDataRequestEditRepository editRepository, SpringDataUserRepository userRepository, SpringDataIncidentRepository incidentRepository, SpringDataRequestEventRepository eventRepository, SpringDataAuditLogRepository auditLogRepository, SpringDataNotificationRepository notificationRepository, WorkflowEngine workflowEngine, ObjectMapper objectMapper) {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(TaskService.class);
+    public TaskService(SpringDataTaskRepository taskRepository, SpringDataRevisionApprovalRepository revisionApprovalRepository, SpringDataRequestRepository requestRepository, SpringDataRequestEditRepository editRepository, SpringDataUserRepository userRepository, SpringDataIncidentRepository incidentRepository, SpringDataRequestEventRepository eventRepository, SpringDataAuditLogRepository auditLogRepository, SpringDataNotificationRepository notificationRepository, WorkflowEngine workflowEngine, ObjectMapper objectMapper, PlatformTransactionManager transactionManager,
+                       AssignmentResolver assignments, WorkflowTaskWriter taskWriter, OrganizationPolicyLock policyLock) {
         this.taskRepository = taskRepository;
         this.revisionApprovalRepository = revisionApprovalRepository;
         this.requestRepository = requestRepository;
@@ -54,6 +61,11 @@ public class TaskService {
         this.notificationRepository = notificationRepository;
         this.workflowEngine = workflowEngine;
         this.objectMapper = objectMapper;
+        this.assignments = assignments;
+        this.taskWriter = taskWriter;
+        this.policyLock = policyLock;
+        this.decisionTransaction = new TransactionTemplate(transactionManager);
+        this.decisionTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
 
@@ -68,26 +80,33 @@ public class TaskService {
     private final SpringDataNotificationRepository notificationRepository;
     private final WorkflowEngine workflowEngine;
     private final ObjectMapper objectMapper;
+    private final TransactionTemplate decisionTransaction;
+    private final AssignmentResolver assignments;
+    private final WorkflowTaskWriter taskWriter;
+    private final OrganizationPolicyLock policyLock;
 
     @Transactional(readOnly = true)
-    public PageResponse<TaskSummaryDto> getTasks(String scope, Long callerId, int page, int size) {
+    public PageResponse<TaskSummaryDto> getTasks(String scope, AssignmentState assignmentState, Long callerId, int page, int size) {
         UserJpaEntity caller = userRepository.findById(callerId)
                 .orElseThrow(() -> new EntityNotFoundException("Người dùng", callerId));
 
         Page<TaskJpaEntity> taskPage;
 
-        if ("group".equalsIgnoreCase(scope)) {
-            // Find groups user is member of
-            List<Long> groupIds = caller.getDepartment() != null
-                    ? List.of(1L, 2L, 3L) // fallback/demo group ids
-                    : List.of(1L, 2L, 3L);
-            taskPage = taskRepository.findGroupOpenTasks(AssignmentState.GROUP_OPEN, TaskStatus.PENDING, groupIds, PageRequest.of(page, size));
+        var pageable = PageRequest.of(page, size);
+        if (assignmentState == AssignmentState.NEEDS_ASSIGNMENT) {
+            if (!hasActiveRole(caller, "ROLE_ADMIN")) {
+                throw new ForbiddenActionException("ACCESS_DENIED", "Hàng đợi điều phối chỉ dành cho quản trị viên");
+            }
+            taskPage = taskRepository.findByAssignmentStateAndStatus(assignmentState, TaskStatus.PENDING, pageable);
+        } else if (!hasActiveRole(caller, "ROLE_APPROVER")) {
+            taskPage = Page.empty(pageable);
+        } else if ("group".equalsIgnoreCase(scope)) {
+            taskPage = taskRepository.findGroupOpenTasks(AssignmentState.GROUP_OPEN, TaskStatus.PENDING, callerId, pageable);
         } else {
-            taskPage = taskRepository.findByAssigneeIdAndStatus(callerId, TaskStatus.PENDING, PageRequest.of(page, size));
+            taskPage = taskRepository.findByAssigneeIdAndStatus(callerId, TaskStatus.PENDING, pageable);
         }
 
         List<TaskSummaryDto> dtos = taskPage.getContent().stream()
-                .filter(t -> !Objects.equals(t.getRequest().getRequester().getId(), callerId)) // Exclude self approval
                 .map(this::toSummaryDto)
                 .toList();
 
@@ -101,12 +120,21 @@ public class TaskService {
 
         List<String> allowedActions = new ArrayList<>();
         boolean isRequester = Objects.equals(task.getRequest().getRequester().getId(), callerId);
-
-        if (!isRequester && task.getStatus() == TaskStatus.PENDING) {
-            if (task.getAssignmentState() == AssignmentState.GROUP_OPEN) {
+        UserJpaEntity caller = userRepository.findById(callerId)
+                .orElseThrow(() -> new EntityNotFoundException("Người dùng", callerId));
+        boolean groupMember = task.getCandidateGroup() != null && isEligibleGroupMember(task, callerId);
+        boolean canClaim = task.getAssignmentState() == AssignmentState.GROUP_OPEN && groupMember;
+        boolean canDecide = task.getAssignmentState() == AssignmentState.ASSIGNED
+                && task.getAssignee() != null && callerId.equals(task.getAssignee().getId())
+                && assignments.isEligible(caller, task.getRequest())
+                && (task.getCandidateGroup() == null || groupMember);
+        if (!isRequester && !hasActiveRole(caller, "ROLE_ADMIN") && !canClaim && !canDecide) {
+            throw new ForbiddenActionException("ACCESS_DENIED", "Bạn không có quyền xem nhiệm vụ này");
+        }
+        if (task.getStatus() == TaskStatus.PENDING && !hasRoutingIncident(task.getRequest().getId())) {
+            if (canClaim) {
                 allowedActions.add("CLAIM");
-            } else if (task.getAssignmentState() == AssignmentState.ASSIGNED &&
-                    task.getAssignee() != null && Objects.equals(task.getAssignee().getId(), callerId)) {
+            } else if (canDecide) {
                 allowedActions.add("APPROVE");
                 allowedActions.add("REJECT");
                 if (Boolean.TRUE.equals(task.getWorkflowStep().getAllowRequestChanges())) {
@@ -143,14 +171,27 @@ public class TaskService {
                 .build();
     }
 
+    private boolean hasActiveRole(UserJpaEntity user, String roleCode) {
+        return Boolean.TRUE.equals(user.getIsActive())
+                && user.getRoles().stream().anyMatch(role -> roleCode.equals(role.getCode()));
+    }
+
+    private boolean isEligibleGroupMember(TaskJpaEntity task, Long userId) {
+        return assignments.eligibleGroupMembers(task.getCandidateGroup(), task.getRequest()).stream()
+                .anyMatch(user -> userId.equals(user.getId()));
+    }
+
     @Transactional
     public TaskDetailDto claimTask(Long taskId, ClaimTaskRequest req, Long callerId) {
-        TaskJpaEntity task = taskRepository.findById(taskId)
-                .orElseThrow(() -> new EntityNotFoundException("Tác vụ", taskId));
+        policyLock.lockShared();
+        TaskJpaEntity task = lockRequestAndTask(taskId);
 
         if (task.getStatus() != TaskStatus.PENDING) {
             throw new ConcurrencyConflictException("TASK_NOT_PENDING", "Tác vụ đã kết thúc hoặc không còn hiệu lực");
         }
+
+        requireNoRoutingIncident(task.getRequest().getId());
+        requireCurrentTaskSnapshot(task, req.getTaskVersion(), req.getRequestVersion(), req.getRevisionId());
 
         if (task.getAssignmentState() != AssignmentState.GROUP_OPEN) {
             throw new ConcurrencyConflictException("TASK_ALREADY_CLAIMED", "Tác vụ đã được nhận bởi người khác");
@@ -163,10 +204,14 @@ public class TaskService {
         UserJpaEntity caller = userRepository.findById(callerId)
                 .orElseThrow(() -> new EntityNotFoundException("Người dùng", callerId));
 
+        if (!isEligibleGroupMember(task, callerId)) {
+            throw new ForbiddenActionException("ACCESS_DENIED", "Bạn không còn quyền nhận nhiệm vụ nhóm này");
+        }
         task.setAssignee(caller);
         task.setAssignmentState(AssignmentState.ASSIGNED);
         task.setClaimedAt(Instant.now());
         task = taskRepository.save(task);
+        taskRepository.flush();
 
         // Record event
         UUID eventKey = UUID.randomUUID();
@@ -182,10 +227,19 @@ public class TaskService {
         return getTaskDetail(taskId, callerId);
     }
 
-    @Transactional
     public void decideTask(Long taskId, DecisionTaskRequest req, Long callerId) {
-        TaskJpaEntity task = taskRepository.findById(taskId)
-                .orElseThrow(() -> new EntityNotFoundException("Tác vụ", taskId));
+        try {
+            decisionTransaction.executeWithoutResult(status -> applyDecision(taskId, req, callerId));
+        } catch (RoutingFailure failure) {
+            decisionTransaction.executeWithoutResult(status -> recordRoutingFailure(taskId, failure));
+            throw failure;
+        }
+    }
+
+    private void applyDecision(Long taskId, DecisionTaskRequest req, Long callerId) {
+        policyLock.lockShared();
+        TaskJpaEntity task = lockRequestAndTask(taskId);
+        RequestJpaEntity request = task.getRequest();
 
         if (task.getStatus() != TaskStatus.PENDING) {
             throw new ConcurrencyConflictException("TASK_STALE", "Tác vụ đã kết thúc hoặc thay đổi");
@@ -196,8 +250,19 @@ public class TaskService {
             throw new ForbiddenActionException("ACCESS_DENIED", "Bạn không phải người được giao xử lý tác vụ này");
         }
 
-        RequestJpaEntity request = task.getRequest();
+        requireNoRoutingIncident(request.getId());
         UserJpaEntity caller = task.getAssignee();
+        if (!assignments.isEligible(caller, request)
+                || (task.getCandidateGroup() != null && !isEligibleGroupMember(task, callerId))) {
+            throw new ForbiddenActionException("ACCESS_DENIED", "Bạn không còn quyền duyệt nhiệm vụ này");
+        }
+        if (request.getStatus() != RequestStatus.PENDING || request.getCurrentRevision() == null
+                || !request.getCurrentRevision().getId().equals(task.getRevision().getId())) {
+            throw new ConcurrencyConflictException("TASK_STALE", "Phiên bản hồ sơ đã thay đổi");
+        }
+        requireCurrentTaskSnapshot(task, req.getTaskVersion(), req.getRequestVersion(), req.getRevisionId());
+        Long taskVersion = task.getLockVersion();
+        Long requestVersion = request.getLockVersion();
         Instant now = Instant.now();
 
         task.setStatus(TaskStatus.COMPLETED);
@@ -222,8 +287,21 @@ public class TaskService {
                 revisionApprovalRepository.save(approval);
 
                 // Workflow engine evaluation
-                RoutingResult routing = workflowEngine.evaluateNext(task.getWorkflowStep(), request, task.getRevision());
+                RoutingResult routing;
+                try {
+                    routing = workflowEngine.evaluateNext(task.getWorkflowStep(), request, task.getRevision());
+                } catch (RuntimeException ex) {
+                    log.error("Failed to evaluate routing for task {}", taskId, ex);
+                    throw new RoutingFailure("Không thể đánh giá bước tiếp theo", request.getId(),
+                            task.getRevision().getId(), request.getWorkflowVersion().getId(),
+                            task.getWorkflowStep().getId(), callerId, requestVersion, taskVersion);
+                }
 
+                if (routing.isRoutingError()) {
+                    throw new RoutingFailure(routing.getErrorMessage(), request.getId(), task.getRevision().getId(),
+                            request.getWorkflowVersion().getId(), task.getWorkflowStep().getId(), callerId,
+                            requestVersion, taskVersion);
+                }
                 if (routing.isEndApproved()) {
                     request.setStatus(RequestStatus.APPROVED);
                     request.setCompletedAt(now);
@@ -237,25 +315,9 @@ public class TaskService {
                     request.setCurrentStep(nextStep);
                     requestRepository.save(request);
 
-                    // Create next step task
-                    TaskJpaEntity nextTask = new TaskJpaEntity();
-                    nextTask.setRequest(request);
-                    nextTask.setWorkflowVersion(request.getWorkflowVersion());
-                    nextTask.setWorkflowStep(nextStep);
-                    nextTask.setRevision(task.getRevision());
-                    nextTask.setStatus(TaskStatus.PENDING);
-                    nextTask.setAssignmentState(routing.getAssignmentState() != null ? routing.getAssignmentState() : AssignmentState.NEEDS_ASSIGNMENT);
-                    nextTask.setAssignee(routing.getAssignee());
-                    nextTask.setCandidateGroup(routing.getCandidateGroup());
-                    if (nextStep.getSlaHours() != null) {
-                        nextTask.setDueAt(now.plus(nextStep.getSlaHours(), ChronoUnit.HOURS));
-                    }
-                    taskRepository.save(nextTask);
-
-                    if (routing.getAssignee() != null) {
-                        sendNotification(routing.getAssignee(), "TASK_ASSIGNED", request, nextTask,
-                                "Nhiệm vụ mới cần phê duyệt", "Bạn nhận được nhiệm vụ mới cho hồ sơ: " + request.getTitle());
-                    }
+                    // Release the unique pending-task slot before inserting the next task.
+                    taskRepository.flush();
+                    taskWriter.openTask(request, task.getRevision(), routing, eventKey, now);
                 }
             }
             case REJECT -> {
@@ -270,6 +332,9 @@ public class TaskService {
                         "Hồ sơ bị từ chối", "Hồ sơ '" + request.getTitle() + "' đã bị từ chối: " + req.getReason());
             }
             case REQUEST_CHANGES -> {
+                if (!Boolean.TRUE.equals(task.getWorkflowStep().getAllowRequestChanges())) {
+                    throw new BusinessRuleException("CHANGES_NOT_ALLOWED", "Bước duyệt không cho phép yêu cầu bổ sung");
+                }
                 if (req.getReason() == null || req.getReason().isBlank()) {
                     throw new BusinessRuleException("REASON_REQUIRED", "Lý do yêu cầu bổ sung là bắt buộc");
                 }
@@ -306,10 +371,116 @@ public class TaskService {
         eventRepository.save(event);
     }
 
+    private TaskJpaEntity lockRequestAndTask(Long taskId) {
+        Long requestId = taskRepository.findRequestId(taskId)
+                .orElseThrow(() -> new EntityNotFoundException("Tác vụ", taskId));
+        requestRepository.lockById(requestId)
+                .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
+        return taskRepository.lockById(taskId)
+                .orElseThrow(() -> new EntityNotFoundException("Tác vụ", taskId));
+    }
+
+    private void requireCurrentTaskSnapshot(TaskJpaEntity task, Long taskVersion, Long requestVersion, String revisionId) {
+        if ((taskVersion != null && !taskVersion.equals(task.getLockVersion()))
+                || (requestVersion != null && !requestVersion.equals(task.getRequest().getLockVersion()))
+                || (revisionId != null && !revisionId.equals(task.getRevision().getId().toString()))) {
+            throw new ConcurrencyConflictException("TASK_STALE", "Tác vụ hoặc phiên bản hồ sơ đã thay đổi");
+        }
+    }
+
+    private boolean hasRoutingIncident(Long requestId) {
+        return incidentRepository.existsByRequestIdAndIncidentTypeAndStatus(requestId, "ROUTING_ERROR", "OPEN");
+    }
+
+    private void requireNoRoutingIncident(Long requestId) {
+        if (hasRoutingIncident(requestId)) {
+            throw new ConcurrencyConflictException("ROUTING_ERROR_OPEN", "Hồ sơ đang có sự cố điều phối");
+        }
+    }
+
+    private void recordRoutingFailure(Long taskId, RoutingFailure failure) {
+        policyLock.lockShared();
+        RequestJpaEntity request = requestRepository.lockById(failure.requestId).orElse(null);
+        TaskJpaEntity task = taskRepository.lockById(taskId).orElse(null);
+        if (request == null || task == null || request.getStatus() != RequestStatus.PENDING
+                || task.getStatus() != TaskStatus.PENDING || !failure.requestId.equals(task.getRequest().getId())
+                || request.getCurrentRevision() == null || !failure.revisionId.equals(request.getCurrentRevision().getId())
+                || !failure.revisionId.equals(task.getRevision().getId())
+                || !failure.versionId.equals(request.getWorkflowVersion().getId())
+                || request.getCurrentStep() == null || !failure.stepId.equals(request.getCurrentStep().getId())
+                || !failure.stepId.equals(task.getWorkflowStep().getId())
+                || task.getAssignee() == null || !failure.callerId.equals(task.getAssignee().getId())
+                || !Objects.equals(failure.requestVersion, request.getLockVersion())
+                || !Objects.equals(failure.taskVersion, task.getLockVersion())
+                || hasRoutingIncident(request.getId())) return;
+
+        UUID eventKey = UUID.randomUUID();
+        WorkflowIncidentJpaEntity incident = new WorkflowIncidentJpaEntity();
+        incident.setRequest(request);
+        incident.setRevision(task.getRevision());
+        incident.setWorkflowVersion(request.getWorkflowVersion());
+        incident.setStep(task.getWorkflowStep());
+        incident.setTask(task);
+        incident.setIncidentType("ROUTING_ERROR");
+        incident.setOperationKey(eventKey);
+        incident.setErrorCode(failure.getCode());
+        incident.setDetails(objectMapper.createObjectNode().put("message", failure.getMessage()).toString());
+        incidentRepository.save(incident);
+
+        RequestEventJpaEntity event = new RequestEventJpaEntity();
+        event.setEventKey(eventKey);
+        event.setRequest(request);
+        event.setRevision(task.getRevision());
+        event.setTask(task);
+        event.setActor(task.getAssignee());
+        event.setEventType("ROUTING_ERROR");
+        event.setReason(failure.getMessage());
+        eventRepository.save(event);
+
+        AuditLogJpaEntity audit = new AuditLogJpaEntity();
+        audit.setEventKey(eventKey);
+        audit.setActor(task.getAssignee());
+        audit.setRequest(request);
+        audit.setRevisionId(task.getRevision().getId());
+        audit.setAction("ROUTING_ERROR");
+        audit.setEntityType("TASK");
+        audit.setEntityId(taskId.toString());
+        auditLogRepository.save(audit);
+
+        taskWriter.notifyAdmins(task, eventKey, "ROUTING_ERROR", "Hồ sơ gặp sự cố điều phối");
+    }
+
+    private static class RoutingFailure extends BusinessRuleException {
+        private final Long requestId;
+        private final Long revisionId;
+        private final Long versionId;
+        private final Long stepId;
+        private final Long callerId;
+        private final Long requestVersion;
+        private final Long taskVersion;
+
+        RoutingFailure(String message, Long requestId, Long revisionId, Long versionId, Long stepId,
+                       Long callerId, Long requestVersion, Long taskVersion) {
+            super("ROUTING_ERROR", message);
+            this.requestId = requestId;
+            this.revisionId = revisionId;
+            this.versionId = versionId;
+            this.stepId = stepId;
+            this.callerId = callerId;
+            this.requestVersion = requestVersion;
+            this.taskVersion = taskVersion;
+        }
+    }
+
     @Transactional
     public void reassignTask(Long taskId, ReassignTaskRequest req, Long adminUserId) {
-        TaskJpaEntity task = taskRepository.findById(taskId)
-                .orElseThrow(() -> new EntityNotFoundException("Tác vụ", taskId));
+        policyLock.lockShared();
+        TaskJpaEntity task = lockRequestAndTask(taskId);
+        requireNoRoutingIncident(task.getRequest().getId());
+        if (task.getStatus() != TaskStatus.PENDING) {
+            throw new ConcurrencyConflictException("TASK_STALE", "Tác vụ đã kết thúc hoặc thay đổi");
+        }
+        requireCurrentTaskSnapshot(task, req.getTaskVersion(), req.getRequestVersion(), null);
 
         UserJpaEntity newAssignee = userRepository.findById(Long.valueOf(req.getNewAssigneeId()))
                 .orElseThrow(() -> new EntityNotFoundException("Người dùng", req.getNewAssigneeId()));
@@ -317,13 +488,20 @@ public class TaskService {
         UserJpaEntity admin = userRepository.findById(adminUserId)
                 .orElseThrow(() -> new EntityNotFoundException("Người dùng", adminUserId));
 
+        if (!hasActiveRole(admin, "ROLE_ADMIN")) {
+            throw new ForbiddenActionException("ACCESS_DENIED", "Chỉ quản trị viên được phân công lại");
+        }
+        if (!assignments.isEligible(newAssignee, task.getRequest())
+                || (task.getCandidateGroup() != null && !isEligibleGroupMember(task, newAssignee.getId()))) {
+            throw new ForbiddenActionException("INVALID_ASSIGNEE", "Người nhận không đủ quyền duyệt nhiệm vụ này");
+        }
         UserJpaEntity oldAssignee = task.getAssignee();
         task.setAssignee(newAssignee);
         task.setAssignmentState(AssignmentState.ASSIGNED);
         taskRepository.save(task);
 
         // Close any OPEN incident for this task
-        incidentRepository.findByRequestIdAndStatus(task.getRequest().getId(), "OPEN")
+        incidentRepository.findByTaskIdAndIncidentTypeAndStatus(taskId, "ASSIGNMENT_REQUIRED", "OPEN")
                 .ifPresent(inc -> {
                     inc.setStatus("RESOLVED");
                     inc.setResolvedBy(admin);

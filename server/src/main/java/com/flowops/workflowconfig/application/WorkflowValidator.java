@@ -3,6 +3,7 @@ package com.flowops.workflowconfig.application;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.flowops.workflowconfig.api.dto.WorkflowCommands.*;
 import com.flowops.workflowconfig.domain.AssigneeType;
+import com.flowops.workflowconfig.domain.RuleOperator;
 import com.flowops.workflowconfig.domain.TargetType;
 import org.springframework.stereotype.Component;
 
@@ -15,7 +16,6 @@ public class WorkflowValidator {
     private static final Set<String> TYPES = Set.of("text", "number", "vnd", "date", "select", "bool", "url");
     private static final Set<String> FIELD_PROPERTIES = Set.of("key", "label", "type", "required",
             "affectsApproval", "min", "max", "integer", "maxLength", "options");
-    private static final Set<String> ORDERED_OPS = Set.of("GT", "GTE", "LT", "LTE");
 
     public List<Violation> validate(Draft draft, boolean ready) {
         List<Violation> errors = new ArrayList<>();
@@ -73,29 +73,51 @@ public class WorkflowValidator {
                     errors.add(new Violation("steps." + step, "Expected exactly one default transition at the lowest precedence"));
                 }
             }
-            if (errors.isEmpty()) {
-                Set<String> visited = new HashSet<>();
-                if (!acyclic(draft.startStepKey(), outgoing, visited, new HashSet<>())) {
-                    errors.add(new Violation("transitions", "Workflow contains a cycle"));
-                } else if (visited.size() != steps.size()) {
-                    errors.add(new Violation("steps", "All steps must be reachable from the start step"));
-                }
-            }
+            if (errors.isEmpty()) validateGraph(draft.startStepKey(), steps.keySet(), outgoing, errors);
         }
         return errors;
     }
 
-    private boolean acyclic(String step, Map<String, TreeMap<Integer, Transition>> outgoing,
-                            Set<String> visited, Set<String> active) {
-        if (active.contains(step)) return false;
-        if (!visited.add(step)) return true;
-        active.add(step);
-        for (Transition transition : outgoing.get(step).values()) {
-            if (transition.targetType() == TargetType.STEP
-                    && !acyclic(transition.toStepKey(), outgoing, visited, active)) return false;
+    private void validateGraph(String start, Set<String> steps, Map<String, TreeMap<Integer, Transition>> outgoing,
+                               List<Violation> errors) {
+        Map<String, Integer> incoming = new HashMap<>();
+        steps.forEach(step -> incoming.put(step, 0));
+        outgoing.values().forEach(edges -> edges.values().forEach(edge -> {
+            if (edge.targetType() == TargetType.STEP) incoming.merge(edge.toStepKey(), 1, Integer::sum);
+        }));
+
+        Deque<String> queue = new ArrayDeque<>();
+        incoming.forEach((step, count) -> {
+            if (count == 0) queue.addLast(step);
+        });
+        int sorted = 0;
+        while (!queue.isEmpty()) {
+            String step = queue.removeFirst();
+            sorted++;
+            for (Transition edge : outgoing.get(step).values()) {
+                if (edge.targetType() == TargetType.STEP
+                        && incoming.merge(edge.toStepKey(), -1, Integer::sum) == 0) {
+                    queue.addLast(edge.toStepKey());
+                }
+            }
         }
-        active.remove(step);
-        return true;
+        if (sorted != steps.size()) {
+            errors.add(new Violation("transitions", "Workflow contains a cycle"));
+        }
+
+        Set<String> reachable = new HashSet<>();
+        reachable.add(start);
+        queue.addLast(start);
+        while (!queue.isEmpty()) {
+            for (Transition edge : outgoing.get(queue.removeFirst()).values()) {
+                if (edge.targetType() == TargetType.STEP && reachable.add(edge.toStepKey())) {
+                    queue.addLast(edge.toStepKey());
+                }
+            }
+        }
+        if (reachable.size() != steps.size()) {
+            errors.add(new Violation("steps", "All steps must be reachable from the start step"));
+        }
     }
 
     private Map<String, JsonNode> fields(JsonNode schema, List<Violation> errors) {
@@ -189,17 +211,21 @@ public class WorkflowValidator {
         }
         JsonNode field = fields.get(node.path("field").asText());
         String type = field == null ? "" : field.path("type").asText();
-        String op = node.path("op").asText();
         if (node.size() != 3 || !node.path("field").isTextual() || field == null) return false;
+        RuleOperator operator;
+        try {
+            operator = RuleOperator.valueOf(node.path("op").asText());
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+        if (!operator.supports(type)) return false;
         JsonNode value = node.path("value");
-        if (op.equals("IN")) {
+        if (operator == RuleOperator.IN) {
             if (!value.isArray() || value.isEmpty()) return false;
             for (JsonNode option : value) if (!validValue(field, option)) return false;
             return true;
         }
-        return (op.equals("EQ") || op.equals("NE") || (ORDERED_OPS.contains(op)
-                && (type.equals("number") || type.equals("vnd") || type.equals("date"))))
-                && validValue(field, value);
+        return validValue(field, value);
     }
 
     private boolean validValue(JsonNode field, JsonNode value) {

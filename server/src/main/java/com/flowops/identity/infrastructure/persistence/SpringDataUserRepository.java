@@ -32,4 +32,7 @@ public interface SpringDataUserRepository extends JpaRepository<UserJpaEntity, L
     @org.springframework.data.jpa.repository.Query("select count(u) from UserJpaEntity u join u.roles r where u.isActive = true and r.code = 'ROLE_ADMIN'")
     long countActiveAdmins();
 
+    @org.springframework.data.jpa.repository.Query("select u from UserJpaEntity u join u.roles r where u.isActive = true and r.code = 'ROLE_ADMIN'")
+    java.util.List<UserJpaEntity> findActiveAdmins();
+
 }

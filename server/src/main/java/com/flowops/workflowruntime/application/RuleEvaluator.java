@@ -1,42 +1,24 @@
 package com.flowops.workflowruntime.application;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
-import java.time.LocalDate;
-import java.util.HashMap;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.flowops.workflowconfig.domain.RuleOperator;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
-import java.util.List;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.HashMap;
 import java.util.Map;
-import java.util.Objects;
 
 @Component
 public class RuleEvaluator {
-    public RuleEvaluator(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper;
-    }
-
-
     private final ObjectMapper objectMapper;
 
-    public boolean evaluate(String conditionJson, String formDataJson) {
-        if (conditionJson == null || conditionJson.isBlank() || "{}".equals(conditionJson.trim())) {
-            return true; // Default unconditional transition
-        }
-
-        try {
-            Map<String, Object> condition = objectMapper.readValue(conditionJson, new TypeReference<>() {});
-            Map<String, Object> formData = formDataJson != null && !formDataJson.isBlank()
-                    ? objectMapper.readValue(formDataJson, new TypeReference<>() {})
-                    : Map.of();
-
-            return evaluateCondition(condition, formData);
-        } catch (Exception e) {
-            return false;
-        }
+    public RuleEvaluator(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
     }
 
     public boolean evaluate(String conditionJson, String formDataJson, String schemaJson) {
@@ -44,122 +26,98 @@ public class RuleEvaluator {
         try {
             JsonNode condition = reader.readTree(conditionJson);
             if (condition.isObject() && condition.isEmpty()) return true;
+
             JsonNode data = reader.readTree(formDataJson);
+            JsonNode fields = reader.readTree(schemaJson).path("fields");
+            if (!data.isObject() || !fields.isArray()) {
+                throw new IllegalArgumentException("Expected form data object and schema fields");
+            }
             Map<String, String> types = new HashMap<>();
-            reader.readTree(schemaJson).path("fields").forEach(field ->
-                    types.put(field.path("key").asText(), field.path("type").asText()));
+            fields.forEach(field -> types.put(field.path("key").asText(), field.path("type").asText()));
             return evaluateTyped(condition, data, types);
-        } catch (Exception ex) {
+        } catch (JsonProcessingException | DateTimeParseException ex) {
             throw new IllegalArgumentException("Invalid workflow rule or form data", ex);
         }
     }
 
     private boolean evaluateTyped(JsonNode condition, JsonNode data, Map<String, String> types) {
-        if (condition.has("all") || condition.has("any")) {
-            boolean all = condition.has("all");
-            for (JsonNode child : condition.get(all ? "all" : "any")) {
-                if (evaluateTyped(child, data, types) != all) return !all;
+        if (!condition.isObject() || condition.isEmpty()) {
+            throw new IllegalArgumentException("Expected a rule object");
+        }
+        boolean all = condition.has("all");
+        if (all || condition.has("any")) {
+            JsonNode children = condition.get(all ? "all" : "any");
+            if (condition.size() != 1 || !children.isArray() || children.isEmpty()) {
+                throw new IllegalArgumentException("Invalid rule group");
             }
-            return all;
+            boolean result = all;
+            for (JsonNode child : children) {
+                boolean match = evaluateTyped(child, data, types);
+                result = all ? result && match : result || match;
+            }
+            return result;
         }
 
         String field = condition.path("field").asText();
         String type = types.get(field);
-        if (type == null) throw new IllegalArgumentException("Unknown rule field: " + field);
+        if (condition.size() != 3 || !condition.path("field").isTextual() || type == null) {
+            throw new IllegalArgumentException("Invalid rule field");
+        }
+        RuleOperator operator = RuleOperator.valueOf(condition.path("op").asText());
+        if (!operator.supports(type)) throw new IllegalArgumentException("Unsupported operator for field type");
+
         JsonNode actual = data.get(field);
-        if (actual == null || actual.isNull()) return false;
-        String op = condition.path("op").asText();
+        boolean present = actual != null && !actual.isNull();
+        if (present) validateType(type, actual);
+
         JsonNode expected = condition.path("value");
-        if (op.equals("IN")) {
+        if (operator == RuleOperator.IN) {
+            if (!expected.isArray() || expected.isEmpty()) {
+                throw new IllegalArgumentException("IN requires a nonempty array");
+            }
+            boolean match = false;
             for (JsonNode candidate : expected) {
-                if (compareTyped(type, actual, candidate) == 0) return true;
+                validateType(type, candidate);
+                if (present && compare(type, actual, candidate) == 0) match = true;
             }
-            return false;
+            return match;
         }
-        int comparison = compareTyped(type, actual, expected);
-        return switch (op) {
-            case "EQ" -> comparison == 0;
-            case "NE" -> comparison != 0;
-            case "GT" -> comparison > 0;
-            case "GTE" -> comparison >= 0;
-            case "LT" -> comparison < 0;
-            case "LTE" -> comparison <= 0;
-            default -> throw new IllegalArgumentException("Unknown rule operator: " + op);
+
+        validateType(type, expected);
+        if (!present) return false;
+        int comparison = compare(type, actual, expected);
+        return switch (operator) {
+            case EQ -> comparison == 0;
+            case NE -> comparison != 0;
+            case GT -> comparison > 0;
+            case GTE -> comparison >= 0;
+            case LT -> comparison < 0;
+            case LTE -> comparison <= 0;
+            case IN -> throw new IllegalStateException("IN is evaluated as membership");
         };
     }
 
-    private int compareTyped(String type, JsonNode actual, JsonNode expected) {
+    private void validateType(String type, JsonNode value) {
+        boolean valid = switch (type) {
+            case "number" -> value.isNumber();
+            case "vnd" -> value.isTextual() && value.textValue().matches("[0-9]+")
+                    && new BigDecimal(value.textValue()).signum() > 0;
+            case "date" -> value.isTextual() && value.textValue().matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+                    && LocalDate.parse(value.textValue()) != null;
+            case "bool" -> value.isBoolean();
+            case "text", "select", "url" -> value.isTextual();
+            default -> false;
+        };
+        if (!valid) throw new IllegalArgumentException("Invalid operand for field type " + type);
+    }
+
+    private int compare(String type, JsonNode actual, JsonNode expected) {
         return switch (type) {
-            case "number", "vnd" -> new BigDecimal(actual.asText()).compareTo(new BigDecimal(expected.asText()));
-            case "date" -> LocalDate.parse(actual.asText()).compareTo(LocalDate.parse(expected.asText()));
-            case "bool" -> {
-                if (!actual.isBoolean() || !expected.isBoolean()) throw new IllegalArgumentException("Expected boolean");
-                yield Boolean.compare(actual.booleanValue(), expected.booleanValue());
-            }
-            case "text", "select", "url" -> {
-                if (!actual.isTextual() || !expected.isTextual()) throw new IllegalArgumentException("Expected string");
-                yield actual.textValue().compareTo(expected.textValue());
-            }
-            default -> throw new IllegalArgumentException("Unknown rule field type: " + type);
+            case "number" -> actual.decimalValue().compareTo(expected.decimalValue());
+            case "vnd" -> new BigDecimal(actual.textValue()).compareTo(new BigDecimal(expected.textValue()));
+            case "date" -> actual.textValue().compareTo(expected.textValue());
+            case "bool" -> Boolean.compare(actual.booleanValue(), expected.booleanValue());
+            default -> actual.textValue().compareTo(expected.textValue());
         };
     }
-
-    @SuppressWarnings("unchecked")
-    private boolean evaluateCondition(Map<String, Object> condition, Map<String, Object> formData) {
-        if (condition.isEmpty()) return true;
-
-        // Check compound 'all' (AND)
-        if (condition.containsKey("all")) {
-            List<Map<String, Object>> subConditions = (List<Map<String, Object>>) condition.get("all");
-            return subConditions.stream().allMatch(c -> evaluateCondition(c, formData));
-        }
-
-        // Check compound 'any' (OR)
-        if (condition.containsKey("any")) {
-            List<Map<String, Object>> subConditions = (List<Map<String, Object>>) condition.get("any");
-            return subConditions.stream().anyMatch(c -> evaluateCondition(c, formData));
-        }
-
-        // Single predicate: field, op, value
-        String field = (String) condition.get("field");
-        String op = (String) condition.get("op");
-        Object targetValue = condition.get("value");
-
-        if (field == null || op == null) return true;
-
-        Object actualValue = formData.get(field);
-        if (actualValue == null) return false;
-
-        return compareValues(actualValue, op, targetValue);
-    }
-
-    private boolean compareValues(Object actual, String op, Object target) {
-        // Try numeric / monetary comparison
-        try {
-            BigDecimal actualNum = new BigDecimal(actual.toString().trim());
-            BigDecimal targetNum = new BigDecimal(target.toString().trim());
-            int cmp = actualNum.compareTo(targetNum);
-
-            return switch (op) {
-                case "EQ" -> cmp == 0;
-                case "NE" -> cmp != 0;
-                case "GT" -> cmp > 0;
-                case "GTE" -> cmp >= 0;
-                case "LT" -> cmp < 0;
-                case "LTE" -> cmp <= 0;
-                default -> false;
-            };
-        } catch (NumberFormatException ignored) {
-            // Fallback to string comparison
-            String actualStr = actual.toString();
-            String targetStr = target != null ? target.toString() : null;
-
-            return switch (op) {
-                case "EQ" -> Objects.equals(actualStr, targetStr);
-                case "NE" -> !Objects.equals(actualStr, targetStr);
-                default -> false;
-            };
-        }
-    }
-
 }

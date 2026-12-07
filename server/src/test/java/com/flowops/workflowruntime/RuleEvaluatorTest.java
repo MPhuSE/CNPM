@@ -3,15 +3,20 @@ package com.flowops.workflowruntime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.flowops.workflowruntime.application.RuleEvaluator;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class RuleEvaluatorTest {
 
     private RuleEvaluator ruleEvaluator;
+
+    private static final String SCHEMA = """
+            {"fields":[{"key":"amount","type":"vnd"},{"key":"item","type":"text"},
+                       {"key":"urgent","type":"bool"},{"key":"quantity","type":"number"}]}
+            """;
 
     @BeforeEach
     void setUp() {
@@ -19,64 +24,43 @@ class RuleEvaluatorTest {
     }
 
     @Test
-    @DisplayName("Empty condition {} evaluates to TRUE (unconditional)")
-    void testEmptyConditionEvaluatesToTrue() {
-        assertTrue(ruleEvaluator.evaluate("{}", "{\"amount\": 5000000}"));
-        assertTrue(ruleEvaluator.evaluate("", "{}"));
-        assertTrue(ruleEvaluator.evaluate(null, "{}"));
-    }
-
-    @Test
-    @DisplayName("GTE comparison on VND string amounts")
-    void testGteComparisonOnAmounts() {
-        String condition = "{\"field\": \"amount\", \"op\": \"GTE\", \"value\": \"10000000\"}";
-
-        // Less than 10M -> false
-        assertFalse(ruleEvaluator.evaluate(condition, "{\"amount\": \"9999999\"}"));
-
-        // Exactly 10M -> true
-        assertTrue(ruleEvaluator.evaluate(condition, "{\"amount\": \"10000000\"}"));
-
-        // Greater than 10M -> true
-        assertTrue(ruleEvaluator.evaluate(condition, "{\"amount\": \"10000001\"}"));
-    }
-
-    @Test
-    @DisplayName("EQ comparison on text field")
-    void testEqComparisonOnText() {
-        String condition = "{\"field\": \"accessLevel\", \"op\": \"EQ\", \"value\": \"ADMIN\"}";
-
-        assertTrue(ruleEvaluator.evaluate(condition, "{\"accessLevel\": \"ADMIN\"}"));
-        assertFalse(ruleEvaluator.evaluate(condition, "{\"accessLevel\": \"USER\"}"));
-    }
-
-    @Test
-    @DisplayName("Compound ALL (AND) conditions")
-    void testCompoundAllConditions() {
-        String condition = """
-                {
-                  "all": [
-                    {"field": "amount", "op": "GTE", "value": "10000000"},
-                    {"field": "item", "op": "EQ", "value": "MacBook"}
-                  ]
-                }
+    void supportsAndOrAndMembershipWithExactTypedComparison() {
+        String rule = """
+                {"all":[{"field":"amount","op":"GT","value":"9007199254740992999999"},
+                        {"any":[{"field":"item","op":"IN","value":["001","002"]},
+                                 {"field":"urgent","op":"EQ","value":true}]}]}
                 """;
-
-        assertTrue(ruleEvaluator.evaluate(condition, "{\"amount\": \"15000000\", \"item\": \"MacBook\"}"));
-        assertFalse(ruleEvaluator.evaluate(condition, "{\"amount\": \"5000000\", \"item\": \"MacBook\"}"));
-        assertFalse(ruleEvaluator.evaluate(condition, "{\"amount\": \"15000000\", \"item\": \"ThinkPad\"}"));
+        assertTrue(ruleEvaluator.evaluate(rule,
+                """
+                {"amount":"9007199254740993000000","item":"001","urgent":false}
+                """, SCHEMA));
+        assertFalse(ruleEvaluator.evaluate(rule,
+                """
+                {"amount":"9007199254740993000000","item":"1","urgent":false}
+                """, SCHEMA));
+        assertTrue(ruleEvaluator.evaluate(rule,
+                """
+                {"amount":"9007199254740993000000","item":"1","urgent":true}
+                """, SCHEMA));
     }
 
     @Test
-    void appliesTypedMembershipWithoutCoercingSelectCodes() {
-        String schema = """
-                {"fields":[{"key":"code","type":"select"},{"key":"amount","type":"vnd"}]}
-                """;
-        assertFalse(ruleEvaluator.evaluate(
-                "{\"field\":\"code\",\"op\":\"IN\",\"value\":[\"001\"]}",
-                "{\"code\":\"1\"}", schema));
-        assertTrue(ruleEvaluator.evaluate(
-                "{\"field\":\"amount\",\"op\":\"GT\",\"value\":\"9007199254740992999999\"}",
-                "{\"amount\":\"9007199254740993000000\"}", schema));
+    void rejectsBadTypesAndUnsupportedOperatorsEvenInsideOr() {
+        assertThrows(IllegalArgumentException.class, () -> ruleEvaluator.evaluate("""
+                {"any":[{"field":"urgent","op":"EQ","value":true},
+                         {"field":"quantity","op":"GTE","value":1}]}
+                """, """
+                {"urgent":true,"quantity":"2"}
+                """, SCHEMA));
+        assertThrows(IllegalArgumentException.class, () -> ruleEvaluator.evaluate("""
+                {"field":"quantity","op":"EVAL","value":1}
+                """, "{}", SCHEMA));
+        assertThrows(IllegalArgumentException.class, () -> ruleEvaluator.evaluate("""
+                {"field":"amount","op":"IN","value":[1]}
+                """, "{}", SCHEMA));
+        assertFalse(ruleEvaluator.evaluate("""
+                {"field":"quantity","op":"NE","value":1}
+                """, "{}", SCHEMA));
+        assertTrue(ruleEvaluator.evaluate("{}", "{}", SCHEMA));
     }
 }

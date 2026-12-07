@@ -34,3 +34,6 @@ playwright-report/
 client/playwright-report/
 test-results/
 client/test-results/
+
+# Local workflow notes
+/docs/Phu/

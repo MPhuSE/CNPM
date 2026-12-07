@@ -47,6 +47,8 @@ public class RevisionApprovalJpaEntity {
         @Column(name = "workflow_step_id")
         private Long stepId;
 
+        protected Pk() {}
+
         public Pk(Long revisionId, Long stepId) {
             this.revisionId = revisionId;
             this.stepId = stepId;
