@@ -23,6 +23,13 @@ public class OrganizationPolicyLock {
         this.users = users;
     }
 
+    public void lockForRuntime() {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Policy lock needs a transaction");
+        }
+        jdbc.queryForList("SELECT code FROM roles ORDER BY id FOR SHARE", String.class);
+    }
+
     /**
      * Lấy exclusive policy lock và kiểm tra lại quyền Admin.
      * Mọi thao tác thay đổi tổ chức phải lấy khóa này

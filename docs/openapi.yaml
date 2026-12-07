@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: FlowOps API
   version: 1.0.0
-  description: Partial authentication, organization management and workflow configuration contracts.
+  description: Authentication, organization management, workflow configuration and first submission contracts.
 servers:
   - url: /
 components:
@@ -237,6 +237,69 @@ components:
       description: Invalid workflow configuration or version status
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
 paths:
+  /api/v1/requests/{id}/submit:
+    post:
+      summary: Submit a draft for approval
+      description: Replay the original response for the same authenticated actor, key, request ID and input versions.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestVersion, editVersion]
+              properties:
+                requestVersion: { type: integer, format: int64, minimum: 0 }
+                editVersion: { type: integer, format: int64, minimum: 0 }
+      responses:
+        '200':
+          description: Submitted request detail. The request is PENDING even when no eligible assignee exists.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string }
+                  requestCode: { type: string }
+                  workflowVersionId: { type: string }
+                  workflowName: { type: string }
+                  formSchema: { type: object }
+                  requesterId: { type: string }
+                  requesterName: { type: string }
+                  title: { type: string }
+                  status: { type: string, enum: [PENDING] }
+                  currentRevisionId: { type: string }
+                  currentRevisionNo: { type: integer, enum: [1] }
+                  formData: { type: object }
+                  workingCopyData: { type: object, nullable: true }
+                  firstSubmittedAt: { type: string, format: date-time }
+                  lastSubmittedAt: { type: string, format: date-time }
+                  cancelReason: { type: string, nullable: true }
+                  requestVersion: { type: integer, format: int64 }
+                  editVersion: { type: integer, format: int64 }
+                  flags: { type: array, items: { type: string } }
+                  allowedActions: { type: array, items: { type: string } }
+        '400': { description: Missing or invalid key or input versions }
+        '401': { description: Authentication required }
+        '403': { description: The caller is not the active employee who owns the request }
+        '404': { description: Request not found }
+        '409':
+          description: Stale request or edit version, workflow closed for submissions, or key reused with different input.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422': { description: Invalid form, missing working copy or invalid start step }
   /api/v1/users:
     get:
       summary: List users (Admin)

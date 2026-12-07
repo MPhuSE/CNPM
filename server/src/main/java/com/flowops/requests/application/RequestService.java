@@ -5,20 +5,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.flowops.workflowconfig.application.WorkflowValidator;
 import com.flowops.workflowconfig.application.WorkflowValidationException;
-import com.flowops.approvals.domain.AssignmentState;
 import com.flowops.approvals.domain.TaskStatus;
 import com.flowops.approvals.infrastructure.persistence.SpringDataTaskRepository;
-import com.flowops.approvals.infrastructure.persistence.TaskJpaEntity;
 import com.flowops.audit.infrastructure.persistence.AuditLogJpaEntity;
 import com.flowops.audit.infrastructure.persistence.RequestEventJpaEntity;
 import com.flowops.audit.infrastructure.persistence.SpringDataAuditLogRepository;
 import com.flowops.audit.infrastructure.persistence.SpringDataRequestEventRepository;
 import com.flowops.identity.infrastructure.persistence.SpringDataUserRepository;
 import com.flowops.identity.infrastructure.persistence.UserJpaEntity;
-import com.flowops.notifications.infrastructure.persistence.NotificationJpaEntity;
-import com.flowops.notifications.infrastructure.persistence.SpringDataNotificationRepository;
 import com.flowops.operations.infrastructure.persistence.SpringDataIncidentRepository;
-import com.flowops.operations.infrastructure.persistence.WorkflowIncidentJpaEntity;
 import com.flowops.requests.api.dto.*;
 import com.flowops.requests.domain.RequestStatus;
 import com.flowops.requests.infrastructure.persistence.*;
@@ -30,8 +25,12 @@ import com.flowops.workflowconfig.domain.VersionStatus;
 import com.flowops.workflowconfig.infrastructure.persistence.SpringDataWorkflowVersionRepository;
 import com.flowops.workflowconfig.infrastructure.persistence.WorkflowStepJpaEntity;
 import com.flowops.workflowconfig.infrastructure.persistence.WorkflowVersionJpaEntity;
-import com.flowops.workflowruntime.application.AssignmentResolver;
-import com.flowops.workflowruntime.domain.RoutingResult;
+import com.flowops.workflowruntime.application.WorkflowEngine;
+import com.flowops.workflowruntime.application.WorkflowTaskWriter;
+import com.flowops.workflowconfig.infrastructure.persistence.SpringDataWorkflowDefinitionRepository;
+import com.flowops.operations.infrastructure.persistence.SpringDataCommandReceiptRepository;
+import com.flowops.identity.application.OrganizationPolicyLock;
+import com.flowops.shared.domain.ConcurrencyConflictException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -39,11 +38,16 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 
 @Service
 public class RequestService {
-    public RequestService(SpringDataRequestRepository requestRepository, SpringDataRequestRevisionRepository revisionRepository, SpringDataRequestEditRepository editRepository, SpringDataWorkflowVersionRepository versionRepository, SpringDataTaskRepository taskRepository, SpringDataUserRepository userRepository, SpringDataIncidentRepository incidentRepository, SpringDataRequestEventRepository eventRepository, SpringDataAuditLogRepository auditLogRepository, SpringDataNotificationRepository notificationRepository, AssignmentResolver assignmentResolver, ObjectMapper objectMapper, WorkflowValidator workflowValidator) {
+    public RequestService(SpringDataRequestRepository requestRepository, SpringDataRequestRevisionRepository revisionRepository, SpringDataRequestEditRepository editRepository, SpringDataWorkflowVersionRepository versionRepository, SpringDataTaskRepository taskRepository, SpringDataUserRepository userRepository, SpringDataIncidentRepository incidentRepository, SpringDataRequestEventRepository eventRepository, SpringDataAuditLogRepository auditLogRepository, WorkflowEngine workflowEngine, WorkflowTaskWriter taskWriter, ObjectMapper objectMapper, WorkflowValidator workflowValidator,
+                          SpringDataCommandReceiptRepository receipts, OrganizationPolicyLock policyLock,
+                          SpringDataWorkflowDefinitionRepository definitions) {
         this.requestRepository = requestRepository;
         this.revisionRepository = revisionRepository;
         this.editRepository = editRepository;
@@ -53,8 +57,11 @@ public class RequestService {
         this.incidentRepository = incidentRepository;
         this.eventRepository = eventRepository;
         this.auditLogRepository = auditLogRepository;
-        this.notificationRepository = notificationRepository;
-        this.assignmentResolver = assignmentResolver;
+        this.workflowEngine = workflowEngine;
+        this.taskWriter = taskWriter;
+        this.receipts = receipts;
+        this.policyLock = policyLock;
+        this.definitions = definitions;
         this.objectMapper = objectMapper;
         this.workflowValidator = workflowValidator;
     }
@@ -69,8 +76,12 @@ public class RequestService {
     private final SpringDataIncidentRepository incidentRepository;
     private final SpringDataRequestEventRepository eventRepository;
     private final SpringDataAuditLogRepository auditLogRepository;
-    private final SpringDataNotificationRepository notificationRepository;
-    private final AssignmentResolver assignmentResolver;
+    private final WorkflowEngine workflowEngine;
+    private final WorkflowTaskWriter taskWriter;
+    private final SpringDataCommandReceiptRepository receipts;
+    private final OrganizationPolicyLock policyLock;
+    private final SpringDataWorkflowDefinitionRepository definitions;
+    private static final String SUBMIT = "SUBMIT";
     private final ObjectMapper objectMapper;
     private final WorkflowValidator workflowValidator;
 
@@ -109,6 +120,9 @@ public class RequestService {
         if (request.getStatus() != RequestStatus.DRAFT && request.getStatus() != RequestStatus.RETURNED) {
             throw new BusinessRuleException("INVALID_STATE", "Chỉ được sửa dữ liệu khi hồ sơ ở trạng thái DRAFT hoặc RETURNED");
         }
+        if (dto.getRequestVersion() != null && !dto.getRequestVersion().equals(request.getLockVersion())) {
+            throw new ConcurrencyConflictException("REQUEST_STALE", "Hồ sơ đã thay đổi");
+        }
 
         if (dto.getTitle() != null && !dto.getTitle().isBlank()) {
             request.setTitle(dto.getTitle());
@@ -122,51 +136,84 @@ public class RequestService {
                     e.setUpdatedBy(request.getRequester());
                     return e;
                 });
+        long editVersion = edit.getLockVersion() == null ? 0L : edit.getLockVersion();
+        if (dto.getEditVersion() != null && dto.getEditVersion() != editVersion) {
+            throw new ConcurrencyConflictException("EDIT_STALE", "Dữ liệu soạn thảo đã thay đổi");
+        }
 
         JsonNode formData = dto.getFormData() == null ? objectMapper.createObjectNode() : dto.getFormData();
         validateFormData(request.getWorkflowVersion(), formData, false);
         edit.setFormData(formData.toString());
         edit.setUpdatedAt(Instant.now());
-        edit = editRepository.save(edit);
+        edit = editRepository.saveAndFlush(edit);
 
         return toDetailDto(request, edit, requesterId);
     }
 
     @Transactional
-    public RequestDetailDto submitRequest(Long requestId, SubmitRequestDto dto, Long requesterId) {
+    public RequestDetailDto submitRequest(Long requestId, SubmitRequestDto dto, Long requesterId, UUID commandKey) {
+        policyLock.lockForRuntime();
+        Long definitionId = requestRepository.findDefinitionId(requestId)
+                .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
+        var definition = definitions.lockForSubmit(definitionId)
+                .orElseThrow(() -> new EntityNotFoundException("Quy trình", definitionId));
         RequestJpaEntity request = getOwnedRequest(requestId, requesterId);
+        UserJpaEntity requester = request.getRequester();
+        if (!Boolean.TRUE.equals(requester.getIsActive()) || requester.getRoles().stream()
+                .noneMatch(role -> "ROLE_EMPLOYEE".equals(role.getCode()))) {
+            throw new ForbiddenActionException("ACCESS_DENIED", "Chỉ nhân viên đang hoạt động được gửi hồ sơ");
+        }
 
-        if (request.getStatus() != RequestStatus.DRAFT) {
-            throw new BusinessRuleException("INVALID_STATE", "Chỉ hồ sơ DRAFT mới được gửi duyệt lần đầu");
+        String hash = hashSubmit(requestId, dto);
+        boolean reserved = receipts.reserve(requesterId, SUBMIT, commandKey, hash, requestId) == 1;
+        var receipt = receipts.findByActorIdAndCommandTypeAndClientKey(requesterId, SUBMIT, commandKey)
+                .orElseThrow();
+        if (!reserved) {
+            if (!hash.equals(receipt.getPayloadHash())) {
+                throw new ConcurrencyConflictException("IDEMPOTENCY_KEY_REUSED", "Khóa gửi đã được dùng cho dữ liệu khác");
+            }
+            return readSubmitResponse(receipt.getResponseBody());
+        }
+
+        if (request.getStatus() != RequestStatus.DRAFT
+                || !Objects.equals(dto.getRequestVersion(), request.getLockVersion())) {
+            throw new ConcurrencyConflictException("REQUEST_STALE", "Hồ sơ đã thay đổi hoặc đã được gửi");
         }
 
         RequestEditJpaEntity edit = editRepository.findById(requestId)
                 .orElseThrow(() -> new BusinessRuleException("MISSING_WORKING_COPY", "Không tìm thấy dữ liệu soạn thảo"));
-
-        WorkflowVersionJpaEntity version = request.getWorkflowVersion();
-        validateFormData(version, readFormJson(edit.getFormData()), true);
-        WorkflowStepJpaEntity startStep = version.getStartStep();
-        if (startStep == null) {
-            throw new BusinessRuleException("MISSING_START_STEP", "Quy trình chưa cấu hình bước bắt đầu");
+        if (!Objects.equals(dto.getEditVersion(), edit.getLockVersion())) {
+            throw new ConcurrencyConflictException("EDIT_STALE", "Dữ liệu soạn thảo đã thay đổi");
         }
 
-        // Snapshot source org context
-        UserJpaEntity requester = request.getRequester();
+        var version = request.getWorkflowVersion();
+        if (version.getStatus() != VersionStatus.PUBLISHED || !Boolean.TRUE.equals(definition.getIsActive())) {
+            throw new ConcurrencyConflictException("WORKFLOW_VERSION_CLOSED", "Phiên bản quy trình không còn nhận hồ sơ");
+        }
+        validateFormData(version, readFormJson(edit.getFormData()), true);
+        var startStep = version.getStartStep();
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         request.setSourceDepartment(requester.getDepartment());
         request.setSourceManager(requester.getManager());
-        if (requester.getDepartment() != null) {
-            request.setSourceDepartmentManager(requester.getDepartment().getManager());
+        request.setSourceDepartmentManager(requester.getDepartment() == null ? null : requester.getDepartment().getManager());
+        var source = objectMapper.createObjectNode();
+        source.put("departmentId", request.getSourceDepartment() == null ? null : request.getSourceDepartment().getId().toString());
+        source.put("managerId", request.getSourceManager() == null ? null : request.getSourceManager().getId().toString());
+        source.put("departmentManagerId", request.getSourceDepartmentManager() == null ? null : request.getSourceDepartmentManager().getId().toString());
+        request.setSourceContext(source.toString());
+        var routing = workflowEngine.start(request, startStep);
+        if (routing.isRoutingError()) {
+            throw new BusinessRuleException("ROUTING_ERROR", routing.getErrorMessage());
         }
 
-        // Assign formal code
-        request.setRequestCode(String.format("REQ-%d-%06d", Instant.now().atZone(java.time.ZoneOffset.UTC).getYear(), request.getId()));
+        request.setRequestCode(String.format(Locale.ROOT, "REQ-%d-%06d",
+                now.atZone(java.time.ZoneOffset.UTC).getYear(), requestId));
         request.setStatus(RequestStatus.PENDING);
         request.setCurrentStep(startStep);
-        request.setFirstSubmittedAt(Instant.now());
-        request.setLastSubmittedAt(Instant.now());
+        request.setFirstSubmittedAt(now);
+        request.setLastSubmittedAt(now);
 
-        // Create Revision 1
-        RequestRevisionJpaEntity rev1 = new RequestRevisionJpaEntity();
+        var rev1 = new RequestRevisionJpaEntity();
         rev1.setRequest(request);
         rev1.setRevisionNo(1);
         rev1.setFormData(edit.getFormData());
@@ -174,47 +221,13 @@ public class RequestService {
         rev1.setRestartRequired(true);
         rev1.setResumeStep(startStep);
         rev1.setSubmittedBy(requester);
-        rev1.setSubmittedAt(Instant.now());
-        rev1 = revisionRepository.save(rev1);
-
+        rev1.setSubmittedAt(now);
+        revisionRepository.save(rev1);
         request.setCurrentRevision(rev1);
-        request = requestRepository.save(request);
 
-        // Create first Task
-        RoutingResult routing = new RoutingResult();
-        assignmentResolver.resolveAssignment(startStep, request, routing);
-
-        TaskJpaEntity task = new TaskJpaEntity();
-        task.setRequest(request);
-        task.setWorkflowVersion(version);
-        task.setWorkflowStep(startStep);
-        task.setRevision(rev1);
-        task.setStatus(TaskStatus.PENDING);
-        task.setAssignmentState(routing.getAssignmentState() != null ? routing.getAssignmentState() : AssignmentState.NEEDS_ASSIGNMENT);
-        task.setAssignee(routing.getAssignee());
-        task.setCandidateGroup(routing.getCandidateGroup());
-        if (startStep.getSlaHours() != null) {
-            task.setDueAt(Instant.now().plus(startStep.getSlaHours(), ChronoUnit.HOURS));
-        }
-        task = taskRepository.save(task);
-
-        // If needs assignment, create incident
-        if (task.getAssignmentState() == AssignmentState.NEEDS_ASSIGNMENT) {
-            WorkflowIncidentJpaEntity incident = new WorkflowIncidentJpaEntity();
-            incident.setRequest(request);
-            incident.setRevision(rev1);
-            incident.setWorkflowVersion(version);
-            incident.setStep(startStep);
-            incident.setTask(task);
-            incident.setIncidentType("ASSIGNMENT_REQUIRED");
-            incident.setStatus("OPEN");
-            incident.setOperationKey(UUID.randomUUID());
-            incident.setErrorCode("MISSING_APPROVER");
-            incidentRepository.save(incident);
-        }
-
-        // Record event and audit
         UUID eventKey = UUID.randomUUID();
+        var task = taskWriter.openTask(request, rev1, routing, eventKey, now);
+
         RequestEventJpaEntity event = new RequestEventJpaEntity();
         event.setEventKey(eventKey);
         event.setRequest(request);
@@ -234,11 +247,39 @@ public class RequestService {
         audit.setEntityId(String.valueOf(request.getId()));
         auditLogRepository.save(audit);
 
-        return toDetailDto(request, edit, requesterId);
+        editRepository.delete(edit);
+        requestRepository.flush();
+        var response = toDetailDto(request, null, requesterId);
+        receipt.setTask(task);
+        receipt.setResponseCode(200);
+        receipt.setResponseBody(objectMapper.valueToTree(response).toString());
+        receipt.setCompletedAt(now);
+        return response;
+    }
+
+    private String hashSubmit(Long requestId, SubmitRequestDto dto) {
+        // The typed command contains only these three values, in a fixed order.
+        String canonical = requestId + ":" + dto.getRequestVersion() + ":" + dto.getEditVersion();
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
+    }
+
+    private RequestDetailDto readSubmitResponse(String responseBody) {
+        try {
+            if (responseBody == null) throw new IllegalStateException("Incomplete submit receipt");
+            return objectMapper.readValue(responseBody, RequestDetailDto.class);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Invalid submit receipt", ex);
+        }
     }
 
     @Transactional
     public RequestDetailDto resubmitRequest(Long requestId, ResubmitRequestDto dto, Long requesterId) {
+        policyLock.lockForRuntime();
         RequestJpaEntity request = getOwnedRequest(requestId, requesterId);
 
         if (request.getStatus() != RequestStatus.RETURNED) {
@@ -272,23 +313,11 @@ public class RequestService {
         request.setCurrentStep(startStep);
         request = requestRepository.save(request);
 
-        // Create new Task at startStep
-        RoutingResult routing = new RoutingResult();
-        assignmentResolver.resolveAssignment(startStep, request, routing);
-
-        TaskJpaEntity task = new TaskJpaEntity();
-        task.setRequest(request);
-        task.setWorkflowVersion(version);
-        task.setWorkflowStep(startStep);
-        task.setRevision(newRev);
-        task.setStatus(TaskStatus.PENDING);
-        task.setAssignmentState(routing.getAssignmentState() != null ? routing.getAssignmentState() : AssignmentState.NEEDS_ASSIGNMENT);
-        task.setAssignee(routing.getAssignee());
-        task.setCandidateGroup(routing.getCandidateGroup());
-        if (startStep.getSlaHours() != null) {
-            task.setDueAt(Instant.now().plus(startStep.getSlaHours(), ChronoUnit.HOURS));
+        var routing = workflowEngine.start(request, startStep);
+        if (routing.isRoutingError()) {
+            throw new BusinessRuleException("ROUTING_ERROR", routing.getErrorMessage());
         }
-        task = taskRepository.save(task);
+        taskWriter.openTask(request, newRev, routing, UUID.randomUUID(), Instant.now());
 
         return toDetailDto(request, edit, requesterId);
     }
@@ -305,7 +334,8 @@ public class RequestService {
 
         request.setStatus(RequestStatus.CANCELLED);
         request.setCancelReason(dto.getReason());
-        request.setCompletedAt(Instant.now());
+        Instant cancelledAt = Instant.now();
+        request.setCompletedAt(cancelledAt);
         request = requestRepository.save(request);
 
         // Close any pending task
@@ -316,6 +346,11 @@ public class RequestService {
                     taskRepository.save(t);
                 });
 
+        incidentRepository.findAllByRequestIdAndStatus(requestId, "OPEN").forEach(incident -> {
+            incident.setStatus("CLOSED_CANCELLED");
+            incident.setClosedAt(cancelledAt);
+            incident.setResolutionReason(dto.getReason());
+        });
         return toDetailDto(request, null, requesterId);
     }
 
@@ -355,7 +390,7 @@ public class RequestService {
     }
 
     private RequestJpaEntity getOwnedRequest(Long requestId, Long requesterId) {
-        RequestJpaEntity request = requestRepository.findById(requestId)
+        RequestJpaEntity request = requestRepository.lockById(requestId)
                 .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
 
         if (!Objects.equals(request.getRequester().getId(), requesterId)) {
@@ -402,7 +437,12 @@ public class RequestService {
                 .cancelReason(req.getCancelReason())
                 .requestVersion(req.getLockVersion())
                 .editVersion(edit != null ? edit.getLockVersion() : 0L)
-                .flags(Collections.emptyList())
+                .flags(req.getStatus() == RequestStatus.PENDING
+                        ? incidentRepository.findAllByRequestIdAndStatus(req.getId(), "OPEN").stream()
+                                .map(incident -> "ASSIGNMENT_REQUIRED".equals(incident.getIncidentType())
+                                        ? "NEEDS_ASSIGNMENT" : incident.getIncidentType())
+                                .sorted().toList()
+                        : List.of())
                 .allowedActions(allowedActions)
                 .build();
     }
