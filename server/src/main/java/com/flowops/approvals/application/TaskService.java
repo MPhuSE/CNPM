@@ -183,7 +183,7 @@ public class TaskService {
 
     @Transactional
     public TaskDetailDto claimTask(Long taskId, ClaimTaskRequest req, Long callerId) {
-        policyLock.lockForRuntime();
+        policyLock.lockShared();
         TaskJpaEntity task = lockRequestAndTask(taskId);
 
         if (task.getStatus() != TaskStatus.PENDING) {
@@ -237,7 +237,7 @@ public class TaskService {
     }
 
     private void applyDecision(Long taskId, DecisionTaskRequest req, Long callerId) {
-        policyLock.lockForRuntime();
+        policyLock.lockShared();
         TaskJpaEntity task = lockRequestAndTask(taskId);
         RequestJpaEntity request = task.getRequest();
 
@@ -399,7 +399,7 @@ public class TaskService {
     }
 
     private void recordRoutingFailure(Long taskId, RoutingFailure failure) {
-        policyLock.lockForRuntime();
+        policyLock.lockShared();
         RequestJpaEntity request = requestRepository.lockById(failure.requestId).orElse(null);
         TaskJpaEntity task = taskRepository.lockById(taskId).orElse(null);
         if (request == null || task == null || request.getStatus() != RequestStatus.PENDING
@@ -474,7 +474,7 @@ public class TaskService {
 
     @Transactional
     public void reassignTask(Long taskId, ReassignTaskRequest req, Long adminUserId) {
-        policyLock.lockForRuntime();
+        policyLock.lockShared();
         TaskJpaEntity task = lockRequestAndTask(taskId);
         requireNoRoutingIncident(task.getRequest().getId());
         if (task.getStatus() != TaskStatus.PENDING) {

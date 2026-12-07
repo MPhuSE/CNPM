@@ -158,7 +158,7 @@ public class RequestService {
 
     @Transactional
     public RequestDetailDto submitRequest(Long requestId, SubmitRequestDto dto, Long requesterId, UUID commandKey) {
-        policyLock.lockForRuntime();
+        policyLock.lockShared();
         Long definitionId = requestRepository.findDefinitionId(requestId)
                 .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
         var definition = definitions.lockForRequestUse(definitionId)
@@ -285,7 +285,7 @@ public class RequestService {
 
     @Transactional
     public RequestDetailDto resubmitRequest(Long requestId, ResubmitRequestDto dto, Long requesterId) {
-        policyLock.lockForRuntime();
+        policyLock.lockShared();
         RequestJpaEntity request = getOwnedRequest(requestId, requesterId);
 
         if (request.getStatus() != RequestStatus.RETURNED) {

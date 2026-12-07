@@ -71,9 +71,15 @@ flowops/
 ### Bước 1: Khởi động Cơ sở dữ liệu (PostgreSQL 16)
 
 ```bash
-cd infra
-docker compose up -d
+# Chạy từ thư mục gốc CNPM; chỉ cần copy lần đầu.
+cp infra/.env.example infra/.env
+# Sửa FLOWOPS_JWT_SECRET trong infra/.env bằng một key riêng, ví dụ output của: openssl rand -base64 48
+# Với Docker volume đã tồn tại, giữ đúng DB name/user/password hiện có; đổi POSTGRES_PASSWORD không đổi password trong volume cũ.
+docker compose --env-file infra/.env -f infra/compose.yaml up -d
+docker compose --env-file infra/.env -f infra/compose.yaml ps
 ```
+
+`infra/.env.example` là template được commit; `infra/.env` bị Git ignore. Compose lấy cùng `SPRING_DATASOURCE_USERNAME/PASSWORD` mà backend dùng. Nếu cổng 5432 đã được PostgreSQL khác dùng, xử lý xung đột cổng trước khi khởi động; không xóa volume để reset.
 
 ### Bước 2: Khởi động Backend (Spring Boot)
 
@@ -82,9 +88,21 @@ cd server
 ./mvnw spring-boot:run
 ```
 
+Profile `dev` tự đọc `../infra/.env` khi chạy lệnh từ thư mục `server`; không cần `source` trong terminal. Nếu file thiếu, hãy copy template ở bước 1 trước khi chạy. Profile production không nạp file dev và vẫn yêu cầu biến môi trường riêng.
+
 * Backend chạy tại: `http://localhost:8080`
 * Swagger UI: `http://localhost:8080/swagger-ui/index.html`
 * Flyway migrations sẽ tự động khởi tạo 21 bảng, nạp dữ liệu V7 và áp dụng các forward migrations V8–V9.
+
+Kiểm tra DB local sau khi backend khởi động (không thay đổi dữ liệu):
+
+```bash
+docker exec flowops-postgres psql -U flowops -d flowops -c "SELECT installed_rank, version, description, success FROM flyway_schema_history ORDER BY installed_rank;"
+docker exec flowops-postgres psql -U flowops -d flowops -c "SELECT count(*) AS table_count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'flyway_schema_history';"
+curl -i http://localhost:8080/actuator/health
+```
+
+`./mvnw clean verify -Dapi.version=1.44` dùng PostgreSQL tạm của Testcontainers; nó không kiểm tra database trong Docker Compose. Để xem V8/V9 trên DB local hiện có, phải chạy backend với `infra/.env` rồi truy vấn `flyway_schema_history` như trên. Không chạy `docker compose down -v`.
 
 ### Bước 3: Khởi động Frontend (React + Tailwind CSS)
 
@@ -97,7 +115,9 @@ npm run dev
 
 ---
 
-## 4. Tài khoản Demo mặc định
+## 4. Tài khoản Demo trong V7
+
+**Lưu ý:** hash BCrypt trong V7 hiện không khớp các mật khẩu minh họa dưới đây; login thủ công bằng những mật khẩu này chưa phải phép kiểm hợp lệ. Owner/Leader cần cung cấp fixture development hoặc chốt cách bootstrap Admin trước khi kiểm thử API có đăng nhập. Không sửa V7 đã áp dụng hoặc ghi mật khẩu demo vào migration production.
 
 | Tên đăng nhập | Mật khẩu | Vai trò | Chức danh / Nhóm |
 |---|---|---|---|

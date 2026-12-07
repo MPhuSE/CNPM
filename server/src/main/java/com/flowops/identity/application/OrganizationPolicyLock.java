@@ -11,7 +11,8 @@ import java.util.Set;
 
 //Đồng bộ các transaction thay đổi quyền và dữ liệu tổ chức.
 //Kiểm tra lại quyền Admin sau khi đã lấy được khóa.
-
+//Bảo đảm quyền không bị thay đổi giữa lúc kiểm tra và thực hiện command
+// khoias quyền: shared lock, exclusive lock
 @Component
 public class OrganizationPolicyLock {
     private static final Set<String> SYSTEM_ROLES = Set.of("ROLE_ADMIN", "ROLE_EMPLOYEE", "ROLE_APPROVER");
@@ -23,31 +24,11 @@ public class OrganizationPolicyLock {
         this.users = users;
     }
 
-    public void lockForRuntime() {
-        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
-            throw new IllegalStateException("Policy lock needs a transaction");
-        }
-        jdbc.queryForList("SELECT code FROM roles ORDER BY id FOR SHARE", String.class);
-    }
-
-    /**
-     * Lấy exclusive policy lock và kiểm tra lại quyền Admin.
-     * Mọi thao tác thay đổi tổ chức phải lấy khóa này
-     * trước khi khóa các entity liên quan.
-     */
+    //Lấy exclusive lock, khóa tài khoản Admin và kiểm tra lại quyền Admin
     /** Stable exclusive policy guard; all organization mutations acquire it before entity locks. */
     public UserJpaEntity lockAndRequireAdmin(Long actorId) {
-        // Đảm bảo caller đang chạy trong transaction.
-        if (!TransactionSynchronizationManager.isActualTransactionActive())
-            throw new IllegalStateException("Policy lock needs a transaction");
-
-        // Khóa các role row theo thứ tự ID cố định
-        // để đồng bộ những transaction thay đổi quyền.
-        var rows = jdbc.queryForList("SELECT code FROM roles ORDER BY id FOR UPDATE", String.class);
-
-        // Kiểm tra danh mục role đúng với mô hình phân quyền hệ thống.
-        if (rows.size() != 3 || !SYSTEM_ROLES.equals(Set.copyOf(rows)))
-            throw new IllegalStateException("System roles must contain exactly three fixed codes");
+        requireTransaction();
+        validateRoles(jdbc.queryForList("SELECT code FROM roles ORDER BY id FOR UPDATE", String.class));
 
         // Khóa tài khoản thực hiện thao tác
         UserJpaEntity actor = users.findByIdForUpdate(actorId)
@@ -59,5 +40,23 @@ public class OrganizationPolicyLock {
             throw new ForbiddenActionException("ACCESS_DENIED", "Admin access required");
 
         return actor;
+    }
+
+    //Lấy shared lock để bảo vệ command nghiệp vụ
+    /** Hold alongside a protected command; conflicts with the exclusive organization guard. */
+    public void lockShared() {
+        requireTransaction();
+        validateRoles(jdbc.queryForList("SELECT code FROM roles ORDER BY id FOR SHARE", String.class));
+    }
+
+    //Bắt buộc phải có transaction đang hoạt động để khóa không bị giải phóng ngay sau câu SQL
+    private static void requireTransaction() {
+        if (!TransactionSynchronizationManager.isActualTransactionActive())
+            throw new IllegalStateException("Policy lock needs a transaction");
+    }
+
+    private static void validateRoles(java.util.List<String> rows) {
+        if (rows.size() != 3 || !SYSTEM_ROLES.equals(Set.copyOf(rows)))
+            throw new IllegalStateException("System roles must contain exactly three fixed codes");
     }
 }
