@@ -90,10 +90,16 @@ public class RequestService {
         UserJpaEntity requester = userRepository.findById(requesterId)
                 .orElseThrow(() -> new EntityNotFoundException("Người dùng", requesterId));
 
-        WorkflowVersionJpaEntity version = versionRepository.findById(Long.valueOf(req.getWorkflowVersionId()))
-                .orElseThrow(() -> new EntityNotFoundException("Phiên bản quy trình", req.getWorkflowVersionId()));
+        Long versionId = Long.valueOf(req.getWorkflowVersionId());
+        Long definitionId = versionRepository.findDefinitionId(versionId)
+                .orElseThrow(() -> new EntityNotFoundException("Phiên bản quy trình", versionId));
+        // Read the status after coordinating with publish/archive on the same workflow.
+        var definition = definitions.lockForRequestUse(definitionId)
+                .orElseThrow(() -> new EntityNotFoundException("Quy trình", definitionId));
+        WorkflowVersionJpaEntity version = versionRepository.findById(versionId)
+                .orElseThrow(() -> new EntityNotFoundException("Phiên bản quy trình", versionId));
 
-        if (version.getStatus() != VersionStatus.PUBLISHED || !Boolean.TRUE.equals(version.getWorkflowDefinition().getIsActive())) {
+        if (version.getStatus() != VersionStatus.PUBLISHED || !Boolean.TRUE.equals(definition.getIsActive())) {
             throw new BusinessRuleException("WORKFLOW_VERSION_CLOSED", "Chỉ có thể tạo hồ sơ từ phiên bản quy trình đã PUBLISHED");
         }
 
@@ -155,7 +161,7 @@ public class RequestService {
         policyLock.lockForRuntime();
         Long definitionId = requestRepository.findDefinitionId(requestId)
                 .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
-        var definition = definitions.lockForSubmit(definitionId)
+        var definition = definitions.lockForRequestUse(definitionId)
                 .orElseThrow(() -> new EntityNotFoundException("Quy trình", definitionId));
         RequestJpaEntity request = getOwnedRequest(requestId, requesterId);
         UserJpaEntity requester = request.getRequester();

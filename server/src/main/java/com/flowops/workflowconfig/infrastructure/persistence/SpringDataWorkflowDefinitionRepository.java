@@ -15,6 +15,6 @@ public interface SpringDataWorkflowDefinitionRepository extends JpaRepository<Wo
     Optional<WorkflowDefinitionJpaEntity> lockById(Long id);
     @Lock(LockModeType.PESSIMISTIC_READ)
     @Query("select w from WorkflowDefinitionJpaEntity w where w.id = :id")
-    Optional<WorkflowDefinitionJpaEntity> lockForSubmit(Long id);
+    Optional<WorkflowDefinitionJpaEntity> lockForRequestUse(Long id);
     Optional<WorkflowDefinitionJpaEntity> findByCode(String code);
 }

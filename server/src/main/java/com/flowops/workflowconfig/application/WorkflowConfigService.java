@@ -2,6 +2,8 @@ package com.flowops.workflowconfig.application;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.flowops.audit.infrastructure.persistence.AuditLogJpaEntity;
 import com.flowops.audit.infrastructure.persistence.SpringDataAuditLogRepository;
@@ -223,15 +225,20 @@ public class WorkflowConfigService {
         requireDraft(draft);
         rejectInvalid(validateConfig(configuration(draft), true));
         UserJpaEntity publisher = user(actorId);
-        versionRepository.findByWorkflowDefinitionIdAndStatus(draft.getWorkflowDefinition().getId(), VersionStatus.PUBLISHED)
-                .ifPresent(previous -> {
-                    previous.setStatus(VersionStatus.ARCHIVED);
-                    versionRepository.flush();
-                    writeAudit(previous, publisher, "WORKFLOW_VERSION_ARCHIVED");
-                });
+        Optional<WorkflowVersionJpaEntity> previous = versionRepository.findByWorkflowDefinitionIdAndStatus(
+                draft.getWorkflowDefinition().getId(), VersionStatus.PUBLISHED);
+        if (previous.isPresent()) {
+            previous.get().setStatus(VersionStatus.ARCHIVED);
+            // Release the partial unique index slot before writing the replacement.
+            versionRepository.flush();
+        }
+
         draft.setStatus(VersionStatus.PUBLISHED);
         draft.setPublishedBy(publisher);
         draft.setPublishedAt(Instant.now());
+        versionRepository.flush();
+
+        previous.ifPresent(version -> writeAudit(version, publisher, "WORKFLOW_VERSION_ARCHIVED"));
         writeAudit(draft, publisher, "WORKFLOW_VERSION_PUBLISHED");
     }
 
@@ -285,9 +292,9 @@ public class WorkflowConfigService {
         List<Transition> transitions = transitionRepository.findByWorkflowVersionId(version.getId()).stream()
                 .map(t -> new Transition(t.getFromStep().getStepKey(), t.getTargetType(),
                         t.getToStep() == null ? null : t.getToStep().getStepKey(),
-                        objectMapper.valueToTree(parseJson(t.getConditionExpression())),
+                        parseJson(t.getConditionExpression()),
                         t.getIsDefault(), t.getPriority())).toList();
-        return new Draft(version.getLockVersion(), objectMapper.valueToTree(parseJson(version.getFormSchema())),
+        return new Draft(version.getLockVersion(), parseJson(version.getFormSchema()),
                 version.getStartStep() == null ? null : version.getStartStep().getStepKey(),
                 version.getChangeNote(), steps, transitions);
     }
@@ -359,12 +366,12 @@ public class WorkflowConfigService {
         versionRepository.flush();
     }
 
-    private Object parseJson(String jsonStr) {
+    private JsonNode parseJson(String jsonStr) {
         if (jsonStr == null || jsonStr.isBlank()) return null;
         try {
-            return objectMapper.readValue(jsonStr, Object.class);
+            return objectMapper.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(jsonStr);
         } catch (JsonProcessingException e) {
-            return jsonStr;
+            throw new IllegalStateException("Invalid persisted workflow JSON", e);
         }
     }
 
