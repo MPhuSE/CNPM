@@ -25,6 +25,7 @@ export const ENDPOINTS = {
   TASKS: `${API_BASE}/tasks`,
 
   // Operations & Incidents
+  COORDINATION: `${API_BASE}/coordination`,
   INCIDENTS: `${API_BASE}/incidents`,
 
   // Notifications

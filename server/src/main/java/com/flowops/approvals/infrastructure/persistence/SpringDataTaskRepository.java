@@ -87,6 +87,9 @@ public interface SpringDataTaskRepository extends JpaRepository<TaskJpaEntity, L
 
     Optional<TaskJpaEntity> findByRequestIdAndStatus(Long requestId, TaskStatus status);
 
+    List<TaskJpaEntity> findByStatusAndAssignmentState(TaskStatus status, AssignmentState assignmentState);
+    List<TaskJpaEntity> findByRequestIdInAndStatus(List<Long> requestIds, TaskStatus status);
+
     long countByStatus(TaskStatus status);
     long countByAssignmentStateAndStatus(AssignmentState state, TaskStatus status);
 

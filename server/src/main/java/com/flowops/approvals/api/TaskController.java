@@ -65,15 +65,24 @@ public class TaskController {
         return ResponseEntity.ok().build();
     }
 
+    @GetMapping("/{id}/eligible-assignees")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    @Operation(summary = "Lấy danh sách ứng viên hợp lệ để phân công lại theo quy tắc DEC02 (Dành cho Admin)")
+    public ResponseEntity<EligibleAssigneesResponseDto> getEligibleAssignees(@PathVariable Long id) {
+        Long adminId = SecurityUtils.getRequiredCurrentUserId();
+        return ResponseEntity.ok(taskService.getEligibleAssignees(id, adminId));
+    }
+
     @PostMapping("/{id}/reassign")
     @PreAuthorize("hasAuthority('ROLE_ADMIN')")
     @Operation(summary = "Phân công lại người duyệt (Dành cho Admin)")
     public ResponseEntity<Void> reassignTask(
             @PathVariable Long id,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody ReassignTaskRequest req
     ) {
         Long adminId = SecurityUtils.getRequiredCurrentUserId();
-        taskService.reassignTask(id, req, adminId);
+        taskService.reassignTask(id, req, adminId, idempotencyKey);
         return ResponseEntity.ok().build();
     }
 

@@ -32,6 +32,7 @@ import com.flowops.shared.domain.BusinessRuleException;
 import com.flowops.shared.domain.ConcurrencyConflictException;
 import com.flowops.shared.domain.EntityNotFoundException;
 import com.flowops.shared.domain.ForbiddenActionException;
+import com.flowops.workflowconfig.domain.AssigneeType;
 import com.flowops.workflowconfig.infrastructure.persistence.WorkflowStepJpaEntity;
 import com.flowops.workflowruntime.application.WorkflowEngine;
 import com.flowops.workflowruntime.domain.RoutingResult;
@@ -502,37 +503,217 @@ public class TaskService {
         eventRepository.save(event);
     }
 
-    @Transactional
-    public void reassignTask(Long taskId, ReassignTaskRequest req, Long adminUserId) {
+    @Transactional(readOnly = true)
+    public EligibleAssigneesResponseDto getEligibleAssignees(Long taskId, Long adminUserId) {
+        UserJpaEntity admin = userRepository.findById(adminUserId)
+                .orElseThrow(() -> new EntityNotFoundException("Người dùng", adminUserId));
+        if (!Boolean.TRUE.equals(admin.getIsActive())) {
+            throw new ForbiddenActionException("USER_INACTIVE", "Tài khoản đã bị vô hiệu hóa");
+        }
+        if (!hasRole(admin, RoleCode.ROLE_ADMIN)) {
+            throw new ForbiddenActionException("ACCESS_DENIED", "Chỉ Quản trị viên mới có quyền xem danh sách ứng viên điều phối");
+        }
+
         TaskJpaEntity task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new EntityNotFoundException("Tác vụ", taskId));
+        RequestJpaEntity request = task.getRequest();
+        WorkflowStepJpaEntity step = task.getWorkflowStep();
+        AssigneeType assigneeType = step.getAssigneeType();
+        Long requesterId = request.getRequester() != null ? request.getRequester().getId() : null;
 
-        UserJpaEntity newAssignee = userRepository.findById(Long.valueOf(req.getNewAssigneeId()))
-                .orElseThrow(() -> new EntityNotFoundException("Người dùng", req.getNewAssigneeId()));
+        EligibleAssigneesResponseDto dto = new EligibleAssigneesResponseDto();
+        dto.setTaskId(String.valueOf(task.getId()));
+        dto.setAssigneeType(assigneeType);
+        dto.setCurrentAssigneeId(task.getAssignee() != null ? String.valueOf(task.getAssignee().getId()) : null);
+        dto.setCurrentAssigneeName(task.getAssignee() != null ? task.getAssignee().getFullName() : null);
+
+        if (assigneeType == AssigneeType.GROUP) {
+            dto.setDec02Status("ENFORCED");
+            ApprovalGroupJpaEntity group = task.getCandidateGroup() != null ? task.getCandidateGroup() : step.getAssigneeGroup();
+            if (group != null) {
+                dto.setCandidateGroupName(group.getName());
+            }
+            if (group == null || !Boolean.TRUE.equals(group.getIsActive())) {
+                dto.setDec02Note("Nhóm phê duyệt nguồn đã bị vô hiệu hóa hoặc không tồn tại.");
+                dto.setCandidates(List.of());
+            } else {
+                List<UserJpaEntity> users = groupMemberRepository.findEligibleApproversInGroup(group.getId(), requesterId);
+                dto.setCandidates(users.stream()
+                        .map(u -> new EligibleAssigneesResponseDto.CandidateDto(
+                                String.valueOf(u.getId()), u.getUsername(), u.getFullName(), u.getEmail()))
+                        .toList());
+                if (users.isEmpty()) {
+                    dto.setDec02Note("Không có thành viên đang hoạt động có vai trò ROLE_APPROVER (khác người tạo hồ sơ) trong nhóm.");
+                }
+            }
+        } else {
+            // DEC02 is OPEN for USER / REQUESTER_MANAGER / DEPARTMENT_MANAGER
+            dto.setDec02Status("OPEN");
+            dto.setDec02Note("Quy tắc DEC02 cho bước " + assigneeType.name()
+                    + " đang ở trạng thái OPEN: chưa cho phép Admin chỉ định người thay thế tùy ý ngoài người được cấu hình hợp lệ.");
+            UserJpaEntity designated = switch (assigneeType) {
+                case USER -> step.getAssigneeUser();
+                case REQUESTER_MANAGER -> request.getSourceManager() != null
+                        ? request.getSourceManager()
+                        : (request.getRequester() != null ? request.getRequester().getManager() : null);
+                case DEPARTMENT_MANAGER -> request.getSourceDepartmentManager() != null
+                        ? request.getSourceDepartmentManager()
+                        : (request.getSourceDepartment() != null ? request.getSourceDepartment().getManager() : null);
+                default -> null;
+            };
+            if (designated != null
+                    && Boolean.TRUE.equals(designated.getIsActive())
+                    && hasRole(designated, RoleCode.ROLE_APPROVER)
+                    && !Objects.equals(designated.getId(), requesterId)) {
+                dto.setCandidates(List.of(new EligibleAssigneesResponseDto.CandidateDto(
+                        String.valueOf(designated.getId()),
+                        designated.getUsername(),
+                        designated.getFullName(),
+                        designated.getEmail())));
+            } else {
+                dto.setCandidates(List.of());
+            }
+        }
+
+        return dto;
+    }
+
+    @Transactional
+    public void reassignTask(Long taskId, ReassignTaskRequest req, Long adminUserId) {
+        reassignTask(taskId, req, adminUserId, null);
+    }
+
+    @Transactional
+    public void reassignTask(Long taskId, ReassignTaskRequest req, Long adminUserId, String idempotencyKey) {
+        UUID clientKey = null;
+        String payloadHash = null;
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            try {
+                clientKey = UUID.fromString(idempotencyKey.trim());
+            } catch (IllegalArgumentException ex) {
+                throw new BusinessRuleException("INVALID_IDEMPOTENCY_KEY", "Idempotency-Key phải là UUID hợp lệ");
+            }
+            payloadHash = sha256(taskId + ":" + req.getNewAssigneeId() + ":" + req.getTaskVersion() + ":" + req.getRequestVersion() + ":" + req.getReason());
+            Optional<CommandReceiptJpaEntity> existingReceipt = commandReceiptRepository
+                    .findByActorIdAndCommandTypeAndClientKey(adminUserId, "REASSIGN_TASK", clientKey);
+            if (existingReceipt.isPresent()) {
+                CommandReceiptJpaEntity receipt = existingReceipt.get();
+                if (!Objects.equals(receipt.getPayloadHash(), payloadHash)) {
+                    throw new ConcurrencyConflictException("IDEMPOTENCY_CONFLICT", "Idempotency-Key đã được dùng cho dữ liệu khác");
+                }
+                return;
+            }
+        }
+
+        TaskJpaEntity existingTask = taskRepository.findById(taskId)
+                .orElseThrow(() -> new EntityNotFoundException("Tác vụ", taskId));
+
+        // SRS 2.0 lock order: requests -> tasks
+        RequestJpaEntity request = requestRepository.findByIdForUpdate(existingTask.getRequest().getId())
+                .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", existingTask.getRequest().getId()));
+        TaskJpaEntity task = taskRepository.findByIdForUpdate(taskId)
+                .orElseThrow(() -> new EntityNotFoundException("Tác vụ", taskId));
 
         UserJpaEntity admin = userRepository.findById(adminUserId)
                 .orElseThrow(() -> new EntityNotFoundException("Người dùng", adminUserId));
+        if (!Boolean.TRUE.equals(admin.getIsActive())) {
+            throw new ForbiddenActionException("USER_INACTIVE", "Tài khoản quản trị đã bị vô hiệu hóa");
+        }
+        if (!hasRole(admin, RoleCode.ROLE_ADMIN)) {
+            throw new ForbiddenActionException("ACCESS_DENIED", "Chỉ Quản trị viên mới có quyền phân công lại tác vụ");
+        }
 
+        if (request.getStatus() != RequestStatus.PENDING) {
+            throw new ConcurrencyConflictException("REQUEST_NOT_PENDING", "Hồ sơ không còn ở trạng thái chờ duyệt");
+        }
+        if (task.getStatus() != TaskStatus.PENDING) {
+            throw new ConcurrencyConflictException("TASK_NOT_PENDING", "Tác vụ đã kết thúc hoặc đã bị hủy");
+        }
+
+        boolean hasOpenRoutingError = incidentRepository.findAllByRequestIdAndStatus(request.getId(), "OPEN")
+                .stream()
+                .anyMatch(inc -> "ROUTING_ERROR".equals(inc.getIncidentType()));
+        if (hasOpenRoutingError) {
+            throw new ConcurrencyConflictException("ROUTING_ERROR_OPEN", "Hồ sơ đang có sự cố định tuyến (ROUTING_ERROR) cần khôi phục trước");
+        }
+
+        if (req.getTaskVersion() != null && !Objects.equals(task.getLockVersion(), req.getTaskVersion())) {
+            throw new ConcurrencyConflictException("TASK_VERSION_CONFLICT", "Tác vụ đã được cập nhật bởi người khác, vui lòng tải lại");
+        }
+        if (req.getRequestVersion() != null && !Objects.equals(request.getLockVersion(), req.getRequestVersion())) {
+            throw new ConcurrencyConflictException("REQUEST_VERSION_CONFLICT", "Hồ sơ đã thay đổi trạng thái, vui lòng tải lại");
+        }
+
+        Long newAssigneeLongId;
+        try {
+            newAssigneeLongId = Long.valueOf(req.getNewAssigneeId());
+        } catch (NumberFormatException ex) {
+            throw new BusinessRuleException("INVALID_ASSIGNEE_ID", "Mã người duyệt không hợp lệ");
+        }
+
+        UserJpaEntity newAssignee = userRepository.findById(newAssigneeLongId)
+                .orElseThrow(() -> new EntityNotFoundException("Người dùng", req.getNewAssigneeId()));
+
+        if (!Boolean.TRUE.equals(newAssignee.getIsActive())) {
+            throw new BusinessRuleException("ASSIGNEE_NOT_ELIGIBLE", "Người được chọn đã bị vô hiệu hóa (is_active = false)");
+        }
+        if (!hasRole(newAssignee, RoleCode.ROLE_APPROVER)) {
+            throw new BusinessRuleException("ASSIGNEE_NOT_ELIGIBLE", "Người được chọn không có vai trò ROLE_APPROVER");
+        }
+        if (request.getRequester() != null && Objects.equals(request.getRequester().getId(), newAssignee.getId())) {
+            throw new BusinessRuleException("SELF_APPROVAL_FORBIDDEN", "Không được phân công cho chính người tạo hồ sơ");
+        }
+
+        // Enforce DEC02 eligibility
+        WorkflowStepJpaEntity step = task.getWorkflowStep();
+        AssigneeType assigneeType = step.getAssigneeType();
+        if (assigneeType == AssigneeType.GROUP) {
+            ApprovalGroupJpaEntity group = task.getCandidateGroup() != null ? task.getCandidateGroup() : step.getAssigneeGroup();
+            if (group == null || !Boolean.TRUE.equals(group.getIsActive())
+                    || !groupMemberRepository.existsByGroupIdAndUserIdAndGroupIsActiveTrue(group.getId(), newAssignee.getId())) {
+                throw new BusinessRuleException("ASSIGNEE_NOT_ELIGIBLE", "Người được chọn không thuộc nhóm phê duyệt hợp lệ của bước này (DEC02)");
+            }
+        } else {
+            UserJpaEntity designated = switch (assigneeType) {
+                case USER -> step.getAssigneeUser();
+                case REQUESTER_MANAGER -> request.getSourceManager() != null
+                        ? request.getSourceManager()
+                        : (request.getRequester() != null ? request.getRequester().getManager() : null);
+                case DEPARTMENT_MANAGER -> request.getSourceDepartmentManager() != null
+                        ? request.getSourceDepartmentManager()
+                        : (request.getSourceDepartment() != null ? request.getSourceDepartment().getManager() : null);
+                default -> null;
+            };
+            if (designated == null || !Objects.equals(designated.getId(), newAssignee.getId())) {
+                throw new BusinessRuleException("ASSIGNEE_NOT_ELIGIBLE",
+                        "Quy tắc DEC02 cho bước " + assigneeType.name() + " đang ở trạng thái OPEN; không thể phân công người thay thế tùy ý");
+            }
+        }
+
+        // Preserve dueAt untouched!
         UserJpaEntity oldAssignee = task.getAssignee();
         task.setAssignee(newAssignee);
         task.setAssignmentState(AssignmentState.ASSIGNED);
-        taskRepository.save(task);
+        task = taskRepository.saveAndFlush(task);
 
-        // Close any OPEN incident for this task
-        incidentRepository.findByRequestIdAndStatus(task.getRequest().getId(), "OPEN")
-                .ifPresent(inc -> {
-                    inc.setStatus("RESOLVED");
-                    inc.setResolvedBy(admin);
-                    inc.setResolutionReason(req.getReason());
-                    inc.setClosedAt(Instant.now());
-                    incidentRepository.save(inc);
-                });
+        // Close only OPEN ASSIGNMENT_REQUIRED incidents for this request/task (never touch ROUTING_ERROR)
+        Instant now = Instant.now();
+        List<WorkflowIncidentJpaEntity> openIncidents = incidentRepository.findAllByRequestIdAndStatus(request.getId(), "OPEN");
+        for (WorkflowIncidentJpaEntity inc : openIncidents) {
+            if ("ASSIGNMENT_REQUIRED".equals(inc.getIncidentType())) {
+                inc.setStatus("RESOLVED");
+                inc.setResolvedBy(admin);
+                inc.setResolutionReason(req.getReason());
+                inc.setClosedAt(now);
+                incidentRepository.save(inc);
+            }
+        }
 
         // Record event
         UUID eventKey = UUID.randomUUID();
         RequestEventJpaEntity event = new RequestEventJpaEntity();
         event.setEventKey(eventKey);
-        event.setRequest(task.getRequest());
+        event.setRequest(request);
         event.setRevision(task.getRevision());
         event.setTask(task);
         event.setActor(admin);
@@ -542,8 +723,31 @@ public class TaskService {
         event.setNewAssignee(newAssignee);
         eventRepository.save(event);
 
-        sendNotification(newAssignee, "TASK_REASSIGNED", task.getRequest(), task,
-                "Bạn được phân công nhiệm vụ mới", "Admin đã phân công lại nhiệm vụ cho hồ sơ: " + task.getRequest().getTitle());
+        AuditLogJpaEntity audit = new AuditLogJpaEntity();
+        audit.setEventKey(eventKey);
+        audit.setActor(admin);
+        audit.setRequest(request);
+        audit.setRevisionId(task.getRevision().getId());
+        audit.setAction("TASK_REASSIGNED");
+        audit.setEntityType("TASK");
+        audit.setEntityId(String.valueOf(task.getId()));
+        auditLogRepository.save(audit);
+
+        if (clientKey != null) {
+            CommandReceiptJpaEntity receipt = new CommandReceiptJpaEntity();
+            receipt.setActor(admin);
+            receipt.setCommandType("REASSIGN_TASK");
+            receipt.setClientKey(clientKey);
+            receipt.setPayloadHash(payloadHash);
+            receipt.setRequest(request);
+            receipt.setTask(task);
+            receipt.setResponseCode(200);
+            receipt.setCompletedAt(now);
+            commandReceiptRepository.save(receipt);
+        }
+
+        sendNotification(newAssignee, "TASK_REASSIGNED", request, task,
+                "Bạn được phân công nhiệm vụ mới", "Admin đã phân công lại nhiệm vụ cho hồ sơ: " + request.getTitle());
     }
 
     private void sendNotification(UserJpaEntity user, String type, RequestJpaEntity request, TaskJpaEntity task, String title, String msg) {

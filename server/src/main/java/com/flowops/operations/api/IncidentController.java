@@ -1,27 +1,28 @@
 package com.flowops.operations.api;
 
+import com.flowops.operations.api.dto.IncidentDetailDto;
 import com.flowops.operations.api.dto.IncidentDto;
+import com.flowops.operations.api.dto.RecoverIncidentRequest;
 import com.flowops.operations.application.IncidentService;
 import com.flowops.shared.application.dto.PageResponse;
+import com.flowops.shared.infrastructure.SecurityUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/v1/incidents")
 @Tag(name = "Incidents", description = "Quản lý sự cố vận hành hệ thống (Dành cho Admin)")
 public class IncidentController {
+
+    private final IncidentService incidentService;
+
     public IncidentController(IncidentService incidentService) {
         this.incidentService = incidentService;
     }
-
-
-    private final IncidentService incidentService;
 
     @GetMapping
     @PreAuthorize("hasAuthority('ROLE_ADMIN')")
@@ -34,4 +35,23 @@ public class IncidentController {
         return ResponseEntity.ok(incidentService.getIncidents(status, page, size));
     }
 
+    @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    @Operation(summary = "Xem chi tiết sự cố vận hành và dấu vết lỗi an toàn (Dành cho Admin)")
+    public ResponseEntity<IncidentDetailDto> getIncidentDetail(@PathVariable Long id) {
+        Long adminId = SecurityUtils.getRequiredCurrentUserId();
+        return ResponseEntity.ok(incidentService.getIncidentDetail(id, adminId));
+    }
+
+    @PostMapping("/{id}/recover")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    @Operation(summary = "Khôi phục sự cố vận hành trên phiên bản quy trình đã ghim (Dành cho Admin)")
+    public ResponseEntity<IncidentDetailDto> recoverIncident(
+            @PathVariable Long id,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody RecoverIncidentRequest req
+    ) {
+        Long adminId = SecurityUtils.getRequiredCurrentUserId();
+        return ResponseEntity.ok(incidentService.recoverIncident(id, req, adminId, idempotencyKey));
+    }
 }

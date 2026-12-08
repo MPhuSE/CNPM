@@ -153,3 +153,136 @@ paths:
       responses:
         '200': { description: Current user, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/coordination:
+    get:
+      summary: Admin unified coordination queue (1 row per request, independent filters)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: requestStatus
+          in: query
+          schema: { type: string, enum: [DRAFT, PENDING, RETURNED, APPROVED, REJECTED, CANCELLED] }
+        - name: flag
+          in: query
+          schema: { type: string, enum: [NEEDS_ASSIGNMENT, ROUTING_ERROR] }
+        - name: overdue
+          in: query
+          schema: { type: boolean }
+        - name: page
+          in: query
+          schema: { type: integer, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        '200': { description: Page of CoordinationItemDto }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/tasks/{id}/eligible-assignees:
+    get:
+      summary: Get eligible assignee candidates for task reassignment per DEC02 (ROLE_ADMIN)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: EligibleAssigneesResponseDto }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Task not found }
+  /api/v1/tasks/{id}/reassign:
+    post:
+      summary: Reassign task to an eligible approver preserving dueAt (ROLE_ADMIN)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [newAssigneeId, reason]
+              properties:
+                newAssigneeId: { type: string }
+                reason: { type: string }
+                taskVersion: { type: integer }
+                requestVersion: { type: integer }
+      responses:
+        '200': { description: Task reassigned }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Task or user not found }
+        '409': { description: Optimistic lock conflict or ROUTING_ERROR open }
+        '422': { description: Assignee not eligible per DEC02 or self-approval }
+  /api/v1/incidents:
+    get:
+      summary: List workflow incidents (ROLE_ADMIN)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [OPEN, RESOLVED, CLOSED_CANCELLED] }
+        - name: page
+          in: query
+          schema: { type: integer, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        '200': { description: Page of IncidentDto }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/incidents/{id}:
+    get:
+      summary: Get incident detail and safe trace (ROLE_ADMIN)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: IncidentDetailDto }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Incident not found }
+  /api/v1/incidents/{id}/recover:
+    post:
+      summary: Recover open incident on pinned workflow version without auto-approve (ROLE_ADMIN)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+                requestVersion: { type: integer }
+                taskVersion: { type: integer }
+      responses:
+        '200': { description: Incident recovered and closed as RESOLVED }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Incident not found }
+        '409': { description: Incident already closed or version conflict }
+        '422': { description: Recovery condition not met on pinned workflow version }
