@@ -1,6 +1,7 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../providers/AuthProvider';
+import { useUnreadNotificationCount } from '@/features/notifications/hooks/useNotifications';
 import {
   FileText,
   Inbox,
@@ -24,6 +25,7 @@ interface NavItem {
 
 export const Sidebar: React.FC = () => {
   const { hasRole } = useAuth();
+  const { data: unreadCount = 0 } = useUnreadNotificationCount();
 
   const employeeNav: NavItem[] = [
     { to: '/my-requests', label: 'Hồ sơ của tôi', icon: <FileText className="w-4 h-4" /> },
@@ -85,15 +87,22 @@ export const Sidebar: React.FC = () => {
             to="/notifications"
             className={({ isActive }) =>
               cn(
-                'flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-lg transition-colors',
+                'flex items-center justify-between gap-3 px-3 py-2 text-sm font-medium rounded-lg transition-colors',
                 isActive
                   ? 'bg-indigo-50 text-indigo-700 font-semibold'
                   : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
               )
             }
           >
-            <Bell className="w-4 h-4" />
-            <span>Thông báo</span>
+            <span className="flex items-center gap-3">
+              <Bell className="w-4 h-4" />
+              <span>Thông báo</span>
+            </span>
+            {unreadCount > 0 && (
+              <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-rose-100 text-rose-700">
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </span>
+            )}
           </NavLink>
         </div>
       </div>

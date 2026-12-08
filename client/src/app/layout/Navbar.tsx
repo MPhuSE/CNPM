@@ -1,11 +1,13 @@
 import React from 'react';
 import { useAuth } from '../providers/AuthProvider';
-import { Bell, LogOut, User } from 'lucide-react';
+import { useUnreadNotificationCount } from '@/features/notifications/hooks/useNotifications';
+import { Bell, LogOut } from 'lucide-react';
 import { Badge } from '@/shared/ui/Badge';
 import { Link } from 'react-router-dom';
 
 export const Navbar: React.FC = () => {
   const { user, logout } = useAuth();
+  const { data: unreadCount = 0 } = useUnreadNotificationCount();
 
   return (
     <header className="h-16 bg-white border-b border-gray-200 px-6 flex items-center justify-between sticky top-0 z-30">
@@ -20,13 +22,22 @@ export const Navbar: React.FC = () => {
       </div>
 
       <div className="flex items-center gap-4">
-        {/* Notification bell */}
+        {/* Notification bell with principal-scoped unread badge */}
         <Link
           to="/notifications"
           className="p-2 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-lg relative transition-colors"
-          title="Thông báo"
+          title={unreadCount > 0 ? `Thông báo (${unreadCount} chưa đọc)` : 'Thông báo'}
+          aria-label={unreadCount > 0 ? `Thông báo, ${unreadCount} chưa đọc` : 'Thông báo'}
         >
           <Bell className="w-5 h-5" />
+          {unreadCount > 0 && (
+            <span
+              data-testid="navbar-unread-badge"
+              className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center leading-none shadow-sm"
+            >
+              {unreadCount > 99 ? '99+' : unreadCount}
+            </span>
+          )}
         </Link>
 
         {/* User profile dropdown info */}

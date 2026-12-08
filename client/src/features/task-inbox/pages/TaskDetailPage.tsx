@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { taskApi } from '../api/taskApi';
+import { useAuth } from '@/app/providers/AuthProvider';
+import { queryKeys } from '@/shared/api/queryKeys';
 import { Card } from '@/shared/ui/Card';
 import { Button } from '@/shared/ui/Button';
 import { Badge } from '@/shared/ui/Badge';
@@ -18,6 +20,8 @@ export const TaskDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const principalId = user?.id ?? null;
 
   const [decisionModalOpen, setDecisionModalOpen] = useState(false);
   const [selectedAction, setSelectedAction] = useState<TaskAction | null>(null);
@@ -32,10 +36,11 @@ export const TaskDetailPage: React.FC = () => {
     }
   };
 
-  const { data: task, isLoading } = useQuery({
-    queryKey: ['task-detail', id],
+  const { data: task, isLoading, isError, error } = useQuery({
+    queryKey: queryKeys.tasks.detail(principalId, id),
     queryFn: () => taskApi.getTaskDetail(id!),
-    enabled: !!id,
+    enabled: !!id && !!principalId,
+    retry: false,
   });
 
   const claimMutation = useMutation({
@@ -52,7 +57,7 @@ export const TaskDetailPage: React.FC = () => {
       );
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['task-detail', id] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.tasks.detail(principalId, id) });
       queryClient.invalidateQueries({ queryKey: ['task-inbox'] });
     },
     onError: (err: any) => {
@@ -96,8 +101,32 @@ export const TaskDetailPage: React.FC = () => {
     },
   });
 
-  if (isLoading || !task) {
+  if (isLoading) {
     return <LoadingSpinner label="Đang tải chi tiết nhiệm vụ..." />;
+  }
+
+  if (isError || !task) {
+    const errStatus = (error as any)?.status;
+    return (
+      <div className="max-w-2xl mx-auto py-10 space-y-4">
+        <Alert
+          variant={errStatus === 403 || errStatus === 404 ? 'warning' : 'error'}
+          title={
+            errStatus === 403 || errStatus === 404
+              ? 'Không thể mở nhiệm vụ (Stale Deep Link / Hết quyền truy cập)'
+              : 'Không thể tải chi tiết nhiệm vụ'
+          }
+        >
+          {errStatus === 403 || errStatus === 404
+            ? 'Nhiệm vụ này đã được xử lý, phân công lại, hoặc bạn không còn quyền Approver / thành viên nhóm hợp lệ theo chính sách hiện tại.'
+            : (error as any)?.message || 'Đã xảy ra lỗi khi tải nhiệm vụ.'}
+        </Alert>
+        <Button variant="outline" size="sm" onClick={() => navigate('/inbox')}>
+          <ArrowLeft className="w-4 h-4 mr-1.5" />
+          Về hộp thư duyệt
+        </Button>
+      </div>
+    );
   }
 
   const meta = getTaskStatusMeta(task.status, task.assignmentState);
