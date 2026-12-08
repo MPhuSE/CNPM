@@ -1,6 +1,7 @@
 import React from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { MainLayout } from '../layout/MainLayout';
+import { RequireRole } from './RequireRole';
 import { LoginPage } from '@/features/auth/pages/LoginPage';
 import { MyRequestsPage } from '@/features/my-requests/pages/MyRequestsPage';
 import { CreateRequestPage } from '@/features/my-requests/pages/CreateRequestPage';
@@ -14,17 +15,11 @@ import { OrganizationPage } from '@/features/organization/pages/OrganizationPage
 import { AuditLogsPage } from '@/features/audit/pages/AuditLogsPage';
 import { DashboardPage } from '@/features/dashboard/pages/DashboardPage';
 import { NotificationsPage } from '@/features/notifications/pages/NotificationsPage';
-import { RoleGuard } from '@/shared/guards/RoleGuard';
-import { ForbiddenPage } from '@/shared/pages/ForbiddenPage';
 
 export const router = createBrowserRouter([
   {
     path: '/login',
     element: <LoginPage />,
-  },
-  {
-    path: '/403',
-    element: <ForbiddenPage />,
   },
   {
     path: '/',
@@ -56,53 +51,53 @@ export const router = createBrowserRouter([
         path: 'inbox/:id',
         element: <TaskDetailPage />,
       },
-      // Admin zone - Được bảo vệ nghiêm ngặt bằng RoleGuard (Admin only)
+      // Admin zone
       {
         path: 'dashboard',
         element: (
-          <RoleGuard allowedRoles={['ROLE_ADMIN']}>
+          <RequireRole allowedRoles={['ROLE_ADMIN']}>
             <DashboardPage />
-          </RoleGuard>
+          </RequireRole>
         ),
       },
       {
         path: 'coordination',
         element: (
-          <RoleGuard allowedRoles={['ROLE_ADMIN']}>
+          <RequireRole allowedRoles={['ROLE_ADMIN']}>
             <CoordinationPage />
-          </RoleGuard>
+          </RequireRole>
         ),
       },
       {
         path: 'workflows',
         element: (
-          <RoleGuard allowedRoles={['ROLE_ADMIN']}>
+          <RequireRole allowedRoles={['ROLE_ADMIN']}>
             <WorkflowListPage />
-          </RoleGuard>
+          </RequireRole>
         ),
       },
       {
         path: 'workflows/:id',
         element: (
-          <RoleGuard allowedRoles={['ROLE_ADMIN']}>
+          <RequireRole allowedRoles={['ROLE_ADMIN']}>
             <WorkflowEditorPage />
-          </RoleGuard>
+          </RequireRole>
         ),
       },
       {
         path: 'organization',
         element: (
-          <RoleGuard allowedRoles={['ROLE_ADMIN']}>
+          <RequireRole allowedRoles={['ROLE_ADMIN']}>
             <OrganizationPage />
-          </RoleGuard>
+          </RequireRole>
         ),
       },
       {
         path: 'audit',
         element: (
-          <RoleGuard allowedRoles={['ROLE_ADMIN']}>
+          <RequireRole allowedRoles={['ROLE_ADMIN']}>
             <AuditLogsPage />
-          </RoleGuard>
+          </RequireRole>
         ),
       },
       // Common

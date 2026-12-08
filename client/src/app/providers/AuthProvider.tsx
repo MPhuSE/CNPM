@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { CurrentUser, RoleCode } from '@/shared/types/auth';
 import { authApi } from '@/features/auth/api/authApi';
 import { tokenStorage } from '@/shared/api/client';
@@ -10,6 +10,8 @@ interface AuthContextValue {
   isLoading: boolean;
   login: (credentials: { username: string; password: string }) => Promise<void>;
   logout: () => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  refreshUser: () => Promise<void>;
   hasRole: (role: RoleCode) => boolean;
 }
 
@@ -21,25 +23,60 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     // Check initial session
+    const logoutEpoch = tokenStorage.getLogoutEpoch();
     authApi
       .getCurrentUser()
-      .then((u) => setUser(u))
-      .catch(() => setUser(null))
+      .then((u) => { if (tokenStorage.getLogoutEpoch() === logoutEpoch) setUser(u); })
+      .catch(() => { if (tokenStorage.getLogoutEpoch() === logoutEpoch) setUser(null); })
       .finally(() => setIsLoading(false));
   }, []);
 
   const login = async (credentials: { username: string; password: string }) => {
+    queryClient.clear(); // Clear any previous account data before login
     const res = await authApi.login(credentials);
     setUser(res.user);
     queryClient.clear(); // Reset query cache on new login
   };
 
   const logout = async () => {
-    await authApi.logout();
-    tokenStorage.setToken(null);
+    try {
+      await authApi.logout();
+    } finally {
+      tokenStorage.setToken(null);
+      setUser(null);
+      queryClient.clear();
+    }
+  };
+
+  const changePassword = async (currentPassword: string, newPassword: string) => {
+    await authApi.changePassword(currentPassword, newPassword);
     setUser(null);
     queryClient.clear();
   };
+
+  const refreshUser = useCallback(async () => {
+    const logoutEpoch = tokenStorage.getLogoutEpoch();
+    try {
+      const fresh = await authApi.getCurrentUser();
+      if (tokenStorage.getLogoutEpoch() !== logoutEpoch) return;
+      setUser((prev) => {
+        const rolesChanged =
+          !prev ||
+          prev.id !== fresh.id ||
+          prev.roles.join(',') !== fresh.roles.join(',');
+        if (rolesChanged) {
+          queryClient.clear();
+        }
+        return fresh;
+      });
+    } catch {
+      if (tokenStorage.getLogoutEpoch() === logoutEpoch) {
+        tokenStorage.setToken(null);
+        setUser(null);
+        queryClient.clear();
+      }
+    }
+  }, []);
 
   const hasRole = (role: RoleCode) => {
     return !!user?.roles?.includes(role);
@@ -53,6 +90,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         login,
         logout,
+        changePassword,
+        refreshUser,
         hasRole,
       }}
     >
