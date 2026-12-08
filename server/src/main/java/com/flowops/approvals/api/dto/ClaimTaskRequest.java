@@ -1,8 +1,16 @@
 package com.flowops.approvals.api.dto;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+
 public class ClaimTaskRequest {
+    @NotNull(message = "taskVersion là bắt buộc")
     private Long taskVersion;
+
+    @NotNull(message = "requestVersion là bắt buộc")
     private Long requestVersion;
+
+    @NotBlank(message = "revisionId là bắt buộc")
     private String revisionId;
 
     public ClaimTaskRequest() {}

@@ -10,14 +10,18 @@ import com.flowops.audit.infrastructure.persistence.AuditLogJpaEntity;
 import com.flowops.audit.infrastructure.persistence.RequestEventJpaEntity;
 import com.flowops.audit.infrastructure.persistence.SpringDataAuditLogRepository;
 import com.flowops.audit.infrastructure.persistence.SpringDataRequestEventRepository;
+import com.flowops.identity.domain.RoleCode;
 import com.flowops.identity.infrastructure.persistence.SpringDataUserRepository;
 import com.flowops.identity.infrastructure.persistence.UserJpaEntity;
 import com.flowops.notifications.infrastructure.persistence.NotificationJpaEntity;
 import com.flowops.notifications.infrastructure.persistence.SpringDataNotificationRepository;
+import com.flowops.operations.infrastructure.persistence.CommandReceiptJpaEntity;
+import com.flowops.operations.infrastructure.persistence.SpringDataCommandReceiptRepository;
 import com.flowops.operations.infrastructure.persistence.SpringDataIncidentRepository;
 import com.flowops.operations.infrastructure.persistence.WorkflowIncidentJpaEntity;
 import com.flowops.organization.infrastructure.persistence.ApprovalGroupJpaEntity;
 import com.flowops.organization.infrastructure.persistence.ApprovalGroupMemberJpaEntity;
+import com.flowops.organization.infrastructure.persistence.SpringDataApprovalGroupMemberRepository;
 import com.flowops.requests.domain.RequestStatus;
 import com.flowops.requests.infrastructure.persistence.RequestEditJpaEntity;
 import com.flowops.requests.infrastructure.persistence.RequestJpaEntity;
@@ -36,19 +40,37 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 @Service
 public class TaskService {
-    public TaskService(SpringDataTaskRepository taskRepository, SpringDataRevisionApprovalRepository revisionApprovalRepository, SpringDataRequestRepository requestRepository, SpringDataRequestEditRepository editRepository, SpringDataUserRepository userRepository, SpringDataIncidentRepository incidentRepository, SpringDataRequestEventRepository eventRepository, SpringDataAuditLogRepository auditLogRepository, SpringDataNotificationRepository notificationRepository, WorkflowEngine workflowEngine, ObjectMapper objectMapper) {
+    public TaskService(
+            SpringDataTaskRepository taskRepository,
+            SpringDataRevisionApprovalRepository revisionApprovalRepository,
+            SpringDataRequestRepository requestRepository,
+            SpringDataRequestEditRepository editRepository,
+            SpringDataUserRepository userRepository,
+            SpringDataApprovalGroupMemberRepository groupMemberRepository,
+            SpringDataIncidentRepository incidentRepository,
+            SpringDataCommandReceiptRepository commandReceiptRepository,
+            SpringDataRequestEventRepository eventRepository,
+            SpringDataAuditLogRepository auditLogRepository,
+            SpringDataNotificationRepository notificationRepository,
+            WorkflowEngine workflowEngine,
+            ObjectMapper objectMapper
+    ) {
         this.taskRepository = taskRepository;
         this.revisionApprovalRepository = revisionApprovalRepository;
         this.requestRepository = requestRepository;
         this.editRepository = editRepository;
         this.userRepository = userRepository;
+        this.groupMemberRepository = groupMemberRepository;
         this.incidentRepository = incidentRepository;
+        this.commandReceiptRepository = commandReceiptRepository;
         this.eventRepository = eventRepository;
         this.auditLogRepository = auditLogRepository;
         this.notificationRepository = notificationRepository;
@@ -62,7 +84,9 @@ public class TaskService {
     private final SpringDataRequestRepository requestRepository;
     private final SpringDataRequestEditRepository editRepository;
     private final SpringDataUserRepository userRepository;
+    private final SpringDataApprovalGroupMemberRepository groupMemberRepository;
     private final SpringDataIncidentRepository incidentRepository;
+    private final SpringDataCommandReceiptRepository commandReceiptRepository;
     private final SpringDataRequestEventRepository eventRepository;
     private final SpringDataAuditLogRepository auditLogRepository;
     private final SpringDataNotificationRepository notificationRepository;
@@ -70,24 +94,66 @@ public class TaskService {
     private final ObjectMapper objectMapper;
 
     @Transactional(readOnly = true)
-    public PageResponse<TaskSummaryDto> getTasks(String scope, Long callerId, int page, int size) {
+    public PageResponse<TaskSummaryDto> getTasks(
+            String scope,
+            AssignmentState assignmentState,
+            Boolean overdue,
+            Long callerId,
+            int page,
+            int size
+    ) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(100, Math.max(1, size));
+
         UserJpaEntity caller = userRepository.findById(callerId)
                 .orElseThrow(() -> new EntityNotFoundException("Người dùng", callerId));
+        if (!Boolean.TRUE.equals(caller.getIsActive())) {
+            throw new ForbiddenActionException("USER_INACTIVE", "Tài khoản đã bị vô hiệu hóa");
+        }
 
+        Instant now = Instant.now();
         Page<TaskJpaEntity> taskPage;
 
-        if ("group".equalsIgnoreCase(scope)) {
-            // Find groups user is member of
-            List<Long> groupIds = caller.getDepartment() != null
-                    ? List.of(1L, 2L, 3L) // fallback/demo group ids
-                    : List.of(1L, 2L, 3L);
-            taskPage = taskRepository.findGroupOpenTasks(AssignmentState.GROUP_OPEN, TaskStatus.PENDING, groupIds, PageRequest.of(page, size));
+        if (assignmentState == AssignmentState.NEEDS_ASSIGNMENT) {
+            if (!hasRole(caller, RoleCode.ROLE_ADMIN)) {
+                throw new ForbiddenActionException("ACCESS_DENIED", "Chỉ Quản trị viên mới có quyền xem hàng đợi cần phân công");
+            }
+            taskPage = taskRepository.findByAssignmentStateAndStatusFiltered(
+                    AssignmentState.NEEDS_ASSIGNMENT,
+                    TaskStatus.PENDING,
+                    overdue,
+                    now,
+                    PageRequest.of(safePage, safeSize)
+            );
+        } else if ("group".equalsIgnoreCase(scope)) {
+            if (!hasRole(caller, RoleCode.ROLE_APPROVER)) {
+                return PageResponse.of(List.of(), safePage, safeSize, 0);
+            }
+            List<Long> groupIds = groupMemberRepository.findActiveGroupIdsByUserId(callerId);
+            if (groupIds.isEmpty()) {
+                return PageResponse.of(List.of(), safePage, safeSize, 0);
+            }
+            taskPage = taskRepository.findGroupOpenInboxTasks(
+                    AssignmentState.GROUP_OPEN,
+                    TaskStatus.PENDING,
+                    groupIds,
+                    callerId,
+                    overdue,
+                    now,
+                    PageRequest.of(safePage, safeSize)
+            );
         } else {
-            taskPage = taskRepository.findByAssigneeIdAndStatus(callerId, TaskStatus.PENDING, PageRequest.of(page, size));
+            taskPage = taskRepository.findPersonalInboxTasks(
+                    callerId,
+                    AssignmentState.ASSIGNED,
+                    TaskStatus.PENDING,
+                    overdue,
+                    now,
+                    PageRequest.of(safePage, safeSize)
+            );
         }
 
         List<TaskSummaryDto> dtos = taskPage.getContent().stream()
-                .filter(t -> !Objects.equals(t.getRequest().getRequester().getId(), callerId)) // Exclude self approval
                 .map(this::toSummaryDto)
                 .toList();
 
@@ -98,25 +164,73 @@ public class TaskService {
     public TaskDetailDto getTaskDetail(Long taskId, Long callerId) {
         TaskJpaEntity task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new EntityNotFoundException("Tác vụ", taskId));
+        UserJpaEntity caller = userRepository.findById(callerId)
+                .orElseThrow(() -> new EntityNotFoundException("Người dùng", callerId));
+
+        if (!Boolean.TRUE.equals(caller.getIsActive())) {
+            throw new ForbiddenActionException("NO_ACCESS", "Tài khoản đã bị vô hiệu hóa");
+        }
+
+        boolean isRequester = Objects.equals(task.getRequest().getRequester().getId(), callerId);
+        boolean isAssignee = task.getAssignee() != null && Objects.equals(task.getAssignee().getId(), callerId);
+        boolean hasApproverRole = hasRole(caller, RoleCode.ROLE_APPROVER);
+        boolean isAdmin = hasRole(caller, RoleCode.ROLE_ADMIN);
+        boolean isActiveGroupMember = task.getCandidateGroup() != null
+                && Boolean.TRUE.equals(task.getCandidateGroup().getIsActive())
+                && groupMemberRepository.existsByGroupIdAndUserIdAndGroupIsActiveTrue(task.getCandidateGroup().getId(), callerId);
+
+        boolean isEligibleGroupViewer = task.getAssignmentState() == AssignmentState.GROUP_OPEN
+                && !isRequester
+                && hasApproverRole
+                && isActiveGroupMember;
+
+        if (!(isAssignee || isEligibleGroupViewer || isAdmin)) {
+            throw new ForbiddenActionException("NO_ACCESS", "Bạn không có quyền truy cập tác vụ này");
+        }
+
+        boolean hasOpenRoutingError = incidentRepository.findByRequestIdAndStatus(task.getRequest().getId(), "OPEN")
+                .filter(inc -> "ROUTING_ERROR".equals(inc.getIncidentType()))
+                .isPresent();
 
         List<String> allowedActions = new ArrayList<>();
-        boolean isRequester = Objects.equals(task.getRequest().getRequester().getId(), callerId);
+        String actionLockReason = null;
 
-        if (!isRequester && task.getStatus() == TaskStatus.PENDING) {
-            if (task.getAssignmentState() == AssignmentState.GROUP_OPEN) {
+        if (task.getStatus() != TaskStatus.PENDING) {
+            actionLockReason = "Tác vụ đã kết thúc (" + task.getStatus() + "), không thể thao tác thêm.";
+        } else if (hasOpenRoutingError) {
+            actionLockReason = "Hồ sơ đang có sự cố định tuyến (ROUTING_ERROR), tạm khóa thao tác cho đến khi Admin khắc phục.";
+        } else if (isRequester) {
+            actionLockReason = "Người tạo hồ sơ không được phép nhận hoặc phê duyệt hồ sơ của chính mình.";
+        } else if (task.getAssignmentState() == AssignmentState.NEEDS_ASSIGNMENT) {
+            actionLockReason = "Tác vụ đang ở trạng thái NEEDS_ASSIGNMENT (chờ Admin điều phối người duyệt hợp lệ).";
+        } else if (task.getAssignmentState() == AssignmentState.GROUP_OPEN) {
+            if (isEligibleGroupViewer) {
                 allowedActions.add("CLAIM");
-            } else if (task.getAssignmentState() == AssignmentState.ASSIGNED &&
-                    task.getAssignee() != null && Objects.equals(task.getAssignee().getId(), callerId)) {
-                allowedActions.add("APPROVE");
-                allowedActions.add("REJECT");
-                if (Boolean.TRUE.equals(task.getWorkflowStep().getAllowRequestChanges())) {
-                    allowedActions.add("REQUEST_CHANGES");
+                actionLockReason = "Tác vụ đang mở cho nhóm (GROUP_OPEN). Vui lòng nhận việc (Claim) trước khi ra quyết định.";
+            } else {
+                actionLockReason = "Bạn không thuộc nhóm phê duyệt hoặc không đủ quyền để nhận tác vụ này.";
+            }
+        } else if (task.getAssignmentState() == AssignmentState.ASSIGNED) {
+            if (isAssignee) {
+                if (!hasApproverRole) {
+                    actionLockReason = "Tài khoản hiện không còn vai trò phê duyệt (ROLE_APPROVER) hợp lệ.";
+                } else {
+                    allowedActions.add("APPROVE");
+                    allowedActions.add("REJECT");
+                    if (Boolean.TRUE.equals(task.getWorkflowStep().getAllowRequestChanges())) {
+                        allowedActions.add("REQUEST_CHANGES");
+                    }
                 }
+            } else {
+                actionLockReason = "Tác vụ đã được nhận xử lý bởi "
+                        + (task.getAssignee() != null ? task.getAssignee().getFullName() : "người khác")
+                        + ".";
             }
         }
         allowedActions.add("VIEW");
 
         Object parsedFormData = parseJson(task.getRevision().getFormData());
+        Object parsedFormSchema = parseJson(task.getWorkflowVersion().getFormSchema());
 
         return TaskDetailDto.builder()
                 .id(String.valueOf(task.getId()))
@@ -138,46 +252,128 @@ public class TaskService {
                 .taskVersion(task.getLockVersion())
                 .requestVersion(task.getRequest().getLockVersion())
                 .formData(parsedFormData)
+                .formSchema(parsedFormSchema)
                 .allowRequestChanges(task.getWorkflowStep().getAllowRequestChanges())
                 .allowedActions(allowedActions)
+                .actionLockReason(actionLockReason)
                 .build();
     }
 
     @Transactional
-    public TaskDetailDto claimTask(Long taskId, ClaimTaskRequest req, Long callerId) {
-        TaskJpaEntity task = taskRepository.findById(taskId)
+    public TaskDetailDto claimTask(Long taskId, ClaimTaskRequest req, Long callerId, String idempotencyKey) {
+        UUID clientKey = null;
+        String payloadHash = null;
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            try {
+                clientKey = UUID.fromString(idempotencyKey.trim());
+            } catch (IllegalArgumentException ex) {
+                throw new BusinessRuleException("INVALID_IDEMPOTENCY_KEY", "Idempotency-Key phải là UUID hợp lệ");
+            }
+            payloadHash = sha256(taskId + ":" + req.getTaskVersion() + ":" + req.getRequestVersion() + ":" + req.getRevisionId());
+            Optional<CommandReceiptJpaEntity> existingReceipt = commandReceiptRepository
+                    .findByActorIdAndCommandTypeAndClientKey(callerId, "CLAIM_TASK", clientKey);
+            if (existingReceipt.isPresent()) {
+                CommandReceiptJpaEntity receipt = existingReceipt.get();
+                if (!Objects.equals(receipt.getPayloadHash(), payloadHash)) {
+                    throw new ConcurrencyConflictException("IDEMPOTENCY_CONFLICT", "Idempotency-Key đã được dùng cho dữ liệu khác");
+                }
+                return getTaskDetail(taskId, callerId);
+            }
+        }
+
+        TaskJpaEntity existingTask = taskRepository.findById(taskId)
                 .orElseThrow(() -> new EntityNotFoundException("Tác vụ", taskId));
+
+        // SRS 2.0 lock order: requests -> tasks
+        RequestJpaEntity request = requestRepository.findByIdForUpdate(existingTask.getRequest().getId())
+                .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", existingTask.getRequest().getId()));
+        TaskJpaEntity task = taskRepository.findByIdForUpdate(taskId)
+                .orElseThrow(() -> new EntityNotFoundException("Tác vụ", taskId));
+
+        UserJpaEntity caller = userRepository.findById(callerId)
+                .orElseThrow(() -> new EntityNotFoundException("Người dùng", callerId));
+        if (!Boolean.TRUE.equals(caller.getIsActive())) {
+            throw new ForbiddenActionException("USER_INACTIVE", "Tài khoản của bạn đã bị vô hiệu hóa");
+        }
+        if (Objects.equals(request.getRequester().getId(), callerId)) {
+            throw new ForbiddenActionException("SELF_APPROVAL_FORBIDDEN", "Người tạo hồ sơ không được phép nhận nhiệm vụ phê duyệt");
+        }
+        if (!hasRole(caller, RoleCode.ROLE_APPROVER)) {
+            throw new ForbiddenActionException("APPROVER_ROLE_REQUIRED", "Bạn không có vai trò phê duyệt (ROLE_APPROVER)");
+        }
 
         if (task.getStatus() != TaskStatus.PENDING) {
             throw new ConcurrencyConflictException("TASK_NOT_PENDING", "Tác vụ đã kết thúc hoặc không còn hiệu lực");
         }
-
-        if (task.getAssignmentState() != AssignmentState.GROUP_OPEN) {
+        if (task.getAssignmentState() == AssignmentState.ASSIGNED) {
             throw new ConcurrencyConflictException("TASK_ALREADY_CLAIMED", "Tác vụ đã được nhận bởi người khác");
         }
-
-        if (Objects.equals(task.getRequest().getRequester().getId(), callerId)) {
-            throw new ForbiddenActionException("SELF_APPROVAL_FORBIDDEN", "Người tạo hồ sơ không được phép nhận nhiệm vụ phê duyệt");
+        if (task.getAssignmentState() != AssignmentState.GROUP_OPEN) {
+            throw new ConcurrencyConflictException("TASK_NOT_CLAIMABLE", "Tác vụ hiện không ở trạng thái chờ nhận việc (GROUP_OPEN)");
         }
 
-        UserJpaEntity caller = userRepository.findById(callerId)
-                .orElseThrow(() -> new EntityNotFoundException("Người dùng", callerId));
+        if (task.getCandidateGroup() == null
+                || !Boolean.TRUE.equals(task.getCandidateGroup().getIsActive())
+                || !groupMemberRepository.existsByGroupIdAndUserIdAndGroupIsActiveTrue(task.getCandidateGroup().getId(), callerId)) {
+            throw new ForbiddenActionException("NOT_GROUP_MEMBER", "Bạn không phải thành viên đang hoạt động của nhóm phê duyệt");
+        }
 
+        boolean hasOpenRoutingError = incidentRepository.findByRequestIdAndStatus(request.getId(), "OPEN")
+                .filter(inc -> "ROUTING_ERROR".equals(inc.getIncidentType()))
+                .isPresent();
+        if (hasOpenRoutingError) {
+            throw new ConcurrencyConflictException("ROUTING_ERROR_OPEN", "Hồ sơ đang có sự cố định tuyến chưa được khắc phục");
+        }
+
+        if (!Objects.equals(String.valueOf(task.getRevision().getId()), req.getRevisionId())) {
+            throw new ConcurrencyConflictException("REVISION_MISMATCH", "Phiên bản nội dung hồ sơ đã thay đổi, vui lòng tải lại");
+        }
+        if (!Objects.equals(task.getLockVersion(), req.getTaskVersion())) {
+            throw new ConcurrencyConflictException("TASK_VERSION_CONFLICT", "Tác vụ đã được cập nhật bởi người khác, vui lòng tải lại");
+        }
+        if (!Objects.equals(request.getLockVersion(), req.getRequestVersion())) {
+            throw new ConcurrencyConflictException("REQUEST_VERSION_CONFLICT", "Hồ sơ đã thay đổi trạng thái, vui lòng tải lại");
+        }
+
+        // Preserve dueAt untouched!
         task.setAssignee(caller);
         task.setAssignmentState(AssignmentState.ASSIGNED);
         task.setClaimedAt(Instant.now());
-        task = taskRepository.save(task);
+        task = taskRepository.saveAndFlush(task);
 
-        // Record event
         UUID eventKey = UUID.randomUUID();
         RequestEventJpaEntity event = new RequestEventJpaEntity();
         event.setEventKey(eventKey);
-        event.setRequest(task.getRequest());
+        event.setRequest(request);
         event.setRevision(task.getRevision());
         event.setTask(task);
         event.setActor(caller);
         event.setEventType("CLAIMED");
+        event.setNewAssignee(caller);
         eventRepository.save(event);
+
+        AuditLogJpaEntity audit = new AuditLogJpaEntity();
+        audit.setEventKey(eventKey);
+        audit.setActor(caller);
+        audit.setRequest(request);
+        audit.setRevisionId(task.getRevision().getId());
+        audit.setAction("TASK_CLAIMED");
+        audit.setEntityType("TASK");
+        audit.setEntityId(String.valueOf(task.getId()));
+        auditLogRepository.save(audit);
+
+        if (clientKey != null) {
+            CommandReceiptJpaEntity receipt = new CommandReceiptJpaEntity();
+            receipt.setActor(caller);
+            receipt.setCommandType("CLAIM_TASK");
+            receipt.setClientKey(clientKey);
+            receipt.setPayloadHash(payloadHash);
+            receipt.setRequest(request);
+            receipt.setTask(task);
+            receipt.setResponseCode(200);
+            receipt.setCompletedAt(Instant.now());
+            commandReceiptRepository.save(receipt);
+        }
 
         return getTaskDetail(taskId, callerId);
     }
@@ -391,6 +587,26 @@ public class TaskService {
             return objectMapper.readValue(json, Object.class);
         } catch (Exception e) {
             return json;
+        }
+    }
+
+    private boolean hasRole(UserJpaEntity user, RoleCode roleCode) {
+        return user.getRoles().stream().anyMatch(r -> roleCode.name().equals(r.getCode()));
+    }
+
+    private String sha256(String input) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(input.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                String h = Integer.toHexString(0xff & b);
+                if (h.length() == 1) hex.append('0');
+                hex.append(h);
+            }
+            return hex.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException("Cannot compute SHA-256", e);
         }
     }
 
