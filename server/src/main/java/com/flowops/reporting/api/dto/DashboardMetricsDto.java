@@ -1,5 +1,7 @@
 package com.flowops.reporting.api.dto;
 
+import java.time.Instant;
+
 public class DashboardMetricsDto {
     private long totalSubmittedRequests;
     private long pendingRequests;
@@ -8,9 +10,14 @@ public class DashboardMetricsDto {
     private long returnedRequests;
     private long cancelledRequests;
     private long pendingTasks;
+    private long dueSoonTasks;
     private long overdueTasks;
     private long needsAssignmentTasks;
     private long openIncidents;
+    private long routingErrorIncidents;
+    private long assignmentRequiredIncidents;
+    private Instant referenceTime;
+    private AppliedFiltersDto appliedFilters;
 
     public DashboardMetricsDto() {}
 
@@ -28,27 +35,44 @@ public class DashboardMetricsDto {
     public void setCancelledRequests(long cancelledRequests) { this.cancelledRequests = cancelledRequests; }
     public long getPendingTasks() { return pendingTasks; }
     public void setPendingTasks(long pendingTasks) { this.pendingTasks = pendingTasks; }
+    public long getDueSoonTasks() { return dueSoonTasks; }
+    public void setDueSoonTasks(long dueSoonTasks) { this.dueSoonTasks = dueSoonTasks; }
     public long getOverdueTasks() { return overdueTasks; }
     public void setOverdueTasks(long overdueTasks) { this.overdueTasks = overdueTasks; }
     public long getNeedsAssignmentTasks() { return needsAssignmentTasks; }
     public void setNeedsAssignmentTasks(long needsAssignmentTasks) { this.needsAssignmentTasks = needsAssignmentTasks; }
     public long getOpenIncidents() { return openIncidents; }
     public void setOpenIncidents(long openIncidents) { this.openIncidents = openIncidents; }
+    public long getRoutingErrorIncidents() { return routingErrorIncidents; }
+    public void setRoutingErrorIncidents(long routingErrorIncidents) { this.routingErrorIncidents = routingErrorIncidents; }
+    public long getAssignmentRequiredIncidents() { return assignmentRequiredIncidents; }
+    public void setAssignmentRequiredIncidents(long assignmentRequiredIncidents) { this.assignmentRequiredIncidents = assignmentRequiredIncidents; }
+    public Instant getReferenceTime() { return referenceTime; }
+    public void setReferenceTime(Instant referenceTime) { this.referenceTime = referenceTime; }
+    public AppliedFiltersDto getAppliedFilters() { return appliedFilters; }
+    public void setAppliedFilters(AppliedFiltersDto appliedFilters) { this.appliedFilters = appliedFilters; }
 
-    public static Builder builder() { return new Builder(); }
+    public static class AppliedFiltersDto {
+        private String fromDate;
+        private String toDate;
+        private Instant fromUtc;
+        private Instant toExclusiveUtc;
+        private String workflowId;
+        private String timezone = "Asia/Ho_Chi_Minh";
 
-    public static class Builder {
-        private final DashboardMetricsDto dto = new DashboardMetricsDto();
-        public Builder totalSubmittedRequests(long v) { dto.setTotalSubmittedRequests(v); return this; }
-        public Builder pendingRequests(long v) { dto.setPendingRequests(v); return this; }
-        public Builder approvedRequests(long v) { dto.setApprovedRequests(v); return this; }
-        public Builder rejectedRequests(long v) { dto.setRejectedRequests(v); return this; }
-        public Builder returnedRequests(long v) { dto.setReturnedRequests(v); return this; }
-        public Builder cancelledRequests(long v) { dto.setCancelledRequests(v); return this; }
-        public Builder pendingTasks(long v) { dto.setPendingTasks(v); return this; }
-        public Builder overdueTasks(long v) { dto.setOverdueTasks(v); return this; }
-        public Builder needsAssignmentTasks(long v) { dto.setNeedsAssignmentTasks(v); return this; }
-        public Builder openIncidents(long v) { dto.setOpenIncidents(v); return this; }
-        public DashboardMetricsDto build() { return dto; }
+        public AppliedFiltersDto() {}
+
+        public String getFromDate() { return fromDate; }
+        public void setFromDate(String fromDate) { this.fromDate = fromDate; }
+        public String getToDate() { return toDate; }
+        public void setToDate(String toDate) { this.toDate = toDate; }
+        public Instant getFromUtc() { return fromUtc; }
+        public void setFromUtc(Instant fromUtc) { this.fromUtc = fromUtc; }
+        public Instant getToExclusiveUtc() { return toExclusiveUtc; }
+        public void setToExclusiveUtc(Instant toExclusiveUtc) { this.toExclusiveUtc = toExclusiveUtc; }
+        public String getWorkflowId() { return workflowId; }
+        public void setWorkflowId(String workflowId) { this.workflowId = workflowId; }
+        public String getTimezone() { return timezone; }
+        public void setTimezone(String timezone) { this.timezone = timezone; }
     }
 }

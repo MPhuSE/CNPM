@@ -286,3 +286,58 @@ paths:
         '404': { description: Incident not found }
         '409': { description: Incident already closed or version conflict }
         '422': { description: Recovery condition not met on pinned workflow version }
+  /api/v1/dashboard:
+    get:
+      summary: Admin dashboard metrics with UTC+7 date range and workflow filter (ROLE_ADMIN)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: fromDate
+          in: query
+          schema: { type: string, format: date, description: 'UTC+7 start date (inclusive)' }
+        - name: toDate
+          in: query
+          schema: { type: string, format: date, description: 'UTC+7 end date (inclusive)' }
+        - name: workflowId
+          in: query
+          schema: { type: integer }
+        - name: asOf
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        '200': { description: DashboardMetricsDto }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: Invalid date range }
+  /api/v1/dashboard/drill-down:
+    get:
+      summary: Admin dashboard drill-down list matching metric count and filters (ROLE_ADMIN)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: metric
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [TOTAL_SUBMITTED, PENDING_REQUESTS, APPROVED_REQUESTS, REJECTED_REQUESTS, RETURNED_REQUESTS, CANCELLED_REQUESTS, PENDING_TASKS, DUE_SOON_TASKS, OVERDUE_TASKS, NEEDS_ASSIGNMENT_TASKS, OPEN_INCIDENTS, ROUTING_ERROR_INCIDENTS]
+        - name: fromDate
+          in: query
+          schema: { type: string, format: date }
+        - name: toDate
+          in: query
+          schema: { type: string, format: date }
+        - name: workflowId
+          in: query
+          schema: { type: integer }
+        - name: asOf
+          in: query
+          schema: { type: string, format: date-time }
+        - name: page
+          in: query
+          schema: { type: integer, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        '200': { description: Page of DashboardDrillDownItemDto }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
