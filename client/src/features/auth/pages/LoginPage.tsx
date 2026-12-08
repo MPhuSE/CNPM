@@ -48,7 +48,9 @@ export const LoginPage: React.FC = () => {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <Input
+            id="login-username"
             label="Tên đăng nhập"
+            autoComplete="username"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             required
@@ -56,8 +58,10 @@ export const LoginPage: React.FC = () => {
           />
 
           <Input
+            id="login-password"
             label="Mật khẩu"
             type="password"
+            autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required

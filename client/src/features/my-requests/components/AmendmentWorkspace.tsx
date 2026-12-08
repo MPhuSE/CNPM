@@ -236,7 +236,7 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setShowOnlyChanged((prev) => !prev)}
-            className="text-xs font-medium text-indigo-600 hover:text-indigo-800 inline-flex items-center gap-1"
+            className="text-xs font-medium text-indigo-600 hover:text-indigo-800 inline-flex items-center gap-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded px-1 py-0.5"
           >
             <FileDiff className="w-3.5 h-3.5" />
             {showOnlyChanged ? 'Hiện tất cả trường' : 'Chỉ hiện trường thay đổi'}
@@ -248,72 +248,129 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
             Chưa có trường nào thay đổi so với {baseRevisionLabel}.
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-gray-200 text-xs">
-              <thead className="bg-gray-50">
-                <tr>
-                  <th className="px-3 py-2 text-left font-semibold text-gray-600">Trường dữ liệu</th>
-                  <th className="px-3 py-2 text-left font-semibold text-gray-600">Phân loại policy</th>
-                  <th className="px-3 py-2 text-left font-semibold text-gray-600">Giá trị gốc ({baseRevisionLabel})</th>
-                  <th className="px-3 py-2 text-left font-semibold text-gray-600">Working copy mới</th>
-                  <th className="px-3 py-2 text-left font-semibold text-gray-600">Trạng thái</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100 bg-white">
-                {visibleDiffs.map((item) => (
-                  <tr
-                    key={item.key}
-                    className={
-                      item.changed
-                        ? item.affectsApproval
-                          ? 'bg-amber-50/60'
-                          : 'bg-blue-50/50'
-                        : ''
-                    }
-                  >
-                    <td className="px-3 py-2.5 font-medium text-gray-900">
-                      <div>{item.label}</div>
+          <>
+            {/* Mobile Diff Cards (< md / 360px) */}
+            <div className="md:hidden space-y-2.5" data-testid="amendment-diff-mobile">
+              {visibleDiffs.map((item) => (
+                <div
+                  key={item.key}
+                  className={`p-3 rounded-xl border text-xs space-y-1.5 ${
+                    item.changed
+                      ? item.affectsApproval
+                        ? 'bg-amber-50/70 border-amber-200'
+                        : 'bg-blue-50/60 border-blue-200'
+                      : 'bg-gray-50/50 border-gray-200'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-semibold text-gray-900">{item.label}</div>
                       <div className="text-[11px] font-mono text-gray-400">{item.key}</div>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      {item.affectsApproval ? (
-                        <Badge color="amber" size="sm">
-                          Material (Restart)
-                        </Badge>
+                    </div>
+                    {item.affectsApproval ? (
+                      <Badge color="amber" size="sm">
+                        Material
+                      </Badge>
+                    ) : (
+                      <Badge color="blue" size="sm">
+                        Non-material
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="text-gray-600 break-words">
+                    <span className="font-medium">Gốc ({baseRevisionLabel}): </span>
+                    {formatFieldValueForDiff(item.fieldSchema, item.baseValue)}
+                  </div>
+                  <div className="text-gray-900 font-medium break-words">
+                    <span className="text-gray-600 font-normal">Working copy: </span>
+                    {formatFieldValueForDiff(item.fieldSchema, item.workingValue)}
+                  </div>
+                  <div className="pt-0.5 font-semibold">
+                    {item.changed ? (
+                      item.affectsApproval ? (
+                        <span className="text-amber-700 inline-flex items-center gap-1">
+                          <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                          Đổi (Dự kiến duyệt lại)
+                        </span>
                       ) : (
-                        <Badge color="blue" size="sm">
-                          Non-material [TBD-OPEN]
-                        </Badge>
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5 text-gray-600 break-all">
-                      {formatFieldValueForDiff(item.fieldSchema, item.baseValue)}
-                    </td>
-                    <td className="px-3 py-2.5 text-gray-900 font-medium break-all">
-                      <span className="inline-flex items-center gap-1">
-                        {item.changed && <ArrowRight className="w-3 h-3 text-indigo-500 shrink-0" />}
-                        {formatFieldValueForDiff(item.fieldSchema, item.workingValue)}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      {item.changed ? (
-                        item.affectsApproval ? (
-                          <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
-                            <AlertTriangle className="w-3.5 h-3.5" />
-                            Đổi (Duyệt lại)
-                          </span>
-                        ) : (
-                          <span className="font-semibold text-blue-700">Đổi (Nhẹ)</span>
-                        )
-                      ) : (
-                        <span className="text-gray-400">Không đổi</span>
-                      )}
-                    </td>
+                        <span className="text-blue-700">Đổi (Nhẹ · [TBD-OPEN])</span>
+                      )
+                    ) : (
+                      <span className="text-gray-400 font-normal">Không đổi</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Diff Table (>= md / 1366px) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="min-w-full divide-y divide-gray-200 text-xs">
+                <thead className="bg-gray-50">
+                  <tr>
+                    <th className="px-3 py-2 text-left font-semibold text-gray-600">Trường dữ liệu</th>
+                    <th className="px-3 py-2 text-left font-semibold text-gray-600">Phân loại policy</th>
+                    <th className="px-3 py-2 text-left font-semibold text-gray-600">Giá trị gốc ({baseRevisionLabel})</th>
+                    <th className="px-3 py-2 text-left font-semibold text-gray-600">Working copy mới</th>
+                    <th className="px-3 py-2 text-left font-semibold text-gray-600">Trạng thái</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-gray-100 bg-white">
+                  {visibleDiffs.map((item) => (
+                    <tr
+                      key={item.key}
+                      className={
+                        item.changed
+                          ? item.affectsApproval
+                            ? 'bg-amber-50/60'
+                            : 'bg-blue-50/50'
+                          : ''
+                      }
+                    >
+                      <td className="px-3 py-2.5 font-medium text-gray-900">
+                        <div>{item.label}</div>
+                        <div className="text-[11px] font-mono text-gray-400">{item.key}</div>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {item.affectsApproval ? (
+                          <Badge color="amber" size="sm">
+                            Material (Restart)
+                          </Badge>
+                        ) : (
+                          <Badge color="blue" size="sm">
+                            Non-material [TBD-OPEN]
+                          </Badge>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-gray-600 break-all">
+                        {formatFieldValueForDiff(item.fieldSchema, item.baseValue)}
+                      </td>
+                      <td className="px-3 py-2.5 text-gray-900 font-medium break-all">
+                        <span className="inline-flex items-center gap-1">
+                          {item.changed && <ArrowRight className="w-3 h-3 text-indigo-500 shrink-0" />}
+                          {formatFieldValueForDiff(item.fieldSchema, item.workingValue)}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {item.changed ? (
+                          item.affectsApproval ? (
+                            <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              Đổi (Duyệt lại)
+                            </span>
+                          ) : (
+                            <span className="font-semibold text-blue-700">Đổi (Nhẹ)</span>
+                          )
+                        ) : (
+                          <span className="text-gray-400">Không đổi</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
 
         {/* Restart / Continue Policy Decision Card */}

@@ -145,6 +145,16 @@ export async function verifyNotificationDeepLink(
     };
   } catch (err: any) {
     const status = err?.status;
+    if (err?.isNetworkError || err?.code === 'NETWORK_ERROR' || status === 0) {
+      return {
+        allowed: false,
+        targetPath: null,
+        reasonCode: 'VERIFICATION_FAILED',
+        httpStatus: 0,
+        message:
+          'Mất kết nối mạng: không thể xác minh quyền hiện tại từ máy chủ. Vui lòng kiểm tra kết nối và thử lại.',
+      };
+    }
     if (status === 401) {
       return {
         allowed: false,

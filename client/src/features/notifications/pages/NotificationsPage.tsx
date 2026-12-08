@@ -22,7 +22,7 @@ import { Badge } from '@/shared/ui/Badge';
 import { Alert } from '@/shared/ui/Alert';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
 import { formatDateTime } from '@/shared/utils/formatters';
-import { Bell, Check, ExternalLink, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { Bell, Check, ExternalLink, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
 
 type FilterTab = 'ALL' | 'UNREAD';
 
@@ -77,7 +77,7 @@ export const NotificationsPage: React.FC = () => {
   }, [principalId]);
 
   const { data: unreadCount = 0 } = useUnreadNotificationCount();
-  const { data: notifications, isLoading, isError, error } = useNotificationList({
+  const { data: notifications, isLoading, isError, error, refetch } = useNotificationList({
     unread: filterTab === 'UNREAD' ? true : undefined,
     page,
     size: pageSize,
@@ -224,8 +224,14 @@ export const NotificationsPage: React.FC = () => {
         {isLoading ? (
           <LoadingSpinner label="Đang tải thông báo..." />
         ) : isError ? (
-          <Alert variant="error">
-            {(error as any)?.message || 'Không thể tải danh sách thông báo.'}
+          <Alert variant="error" title="Không thể tải thông báo">
+            <div className="space-y-2">
+              <p>{(error as any)?.message || 'Không thể tải danh sách thông báo.'}</p>
+              <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>
+                <RefreshCw className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />
+                Thử tải lại
+              </Button>
+            </div>
           </Alert>
         ) : visibleItems.length === 0 ? (
           <div className="text-center py-12 text-gray-500 flex flex-col items-center gap-2">

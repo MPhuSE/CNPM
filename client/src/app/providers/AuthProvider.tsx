@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { CurrentUser, RoleCode } from '@/shared/types/auth';
 import { authApi } from '@/features/auth/api/authApi';
 import { tokenStorage } from '@/shared/api/client';
@@ -17,62 +17,89 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+function clearClientAuthCaches() {
+  void queryClient.cancelQueries();
+  queryClient.clear();
+  try {
+    sessionStorage.clear();
+  } catch {
+    // Ignore storage restriction errors
+  }
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    // Check initial session
+    const unsubscribe = tokenStorage.subscribeSessionCleared(() => {
+      setUser(null);
+      clearClientAuthCaches();
+    });
+
     const logoutEpoch = tokenStorage.getLogoutEpoch();
     authApi
       .getCurrentUser()
-      .then((u) => { if (tokenStorage.getLogoutEpoch() === logoutEpoch) setUser(u); })
-      .catch(() => { if (tokenStorage.getLogoutEpoch() === logoutEpoch) setUser(null); })
+      .then((u) => {
+        if (tokenStorage.getLogoutEpoch() === logoutEpoch) {
+          setUser(u);
+        }
+      })
+      .catch(() => {
+        if (tokenStorage.getLogoutEpoch() === logoutEpoch) {
+          setUser(null);
+          clearClientAuthCaches();
+        }
+      })
       .finally(() => setIsLoading(false));
+
+    return unsubscribe;
   }, []);
 
   const login = async (credentials: { username: string; password: string }) => {
+    clearClientAuthCaches();
     const res = await authApi.login(credentials);
+    clearClientAuthCaches();
     setUser(res.user);
-    queryClient.clear(); // Reset query cache on new login
   };
 
   const logout = async () => {
+    clearClientAuthCaches();
     try {
       await authApi.logout();
     } finally {
       tokenStorage.setToken(null);
       setUser(null);
-      queryClient.clear();
+      clearClientAuthCaches();
     }
   };
 
   const changePassword = async (currentPassword: string, newPassword: string) => {
     await authApi.changePassword(currentPassword, newPassword);
     setUser(null);
-    queryClient.clear();
+    clearClientAuthCaches();
   };
 
-  const refreshCurrentUser = async (): Promise<CurrentUser | null> => {
+  const refreshCurrentUser = useCallback(async (): Promise<CurrentUser | null> => {
     const logoutEpoch = tokenStorage.getLogoutEpoch();
     try {
       const freshUser = await authApi.getCurrentUser();
       if (tokenStorage.getLogoutEpoch() !== logoutEpoch) return null;
       setUser((prev) => {
         if (prev && prev.id !== freshUser.id) {
-          queryClient.clear();
+          clearClientAuthCaches();
         }
         return freshUser;
       });
       return freshUser;
-    } catch {
-      if (tokenStorage.getLogoutEpoch() === logoutEpoch) {
+    } catch (err: any) {
+      if (tokenStorage.getLogoutEpoch() === logoutEpoch && (err?.status === 401 || err?.status === 403)) {
         setUser(null);
-        queryClient.clear();
+        clearClientAuthCaches();
       }
       return null;
     }
-  };
+  }, []);
 
   const hasRole = (role: RoleCode) => {
     return !!user?.roles?.includes(role);

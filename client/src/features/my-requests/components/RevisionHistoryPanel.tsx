@@ -86,8 +86,9 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
               <button
                 key={rev.id}
                 type="button"
+                aria-pressed={isSelected}
                 onClick={() => setSelectedRevisionId(rev.id)}
-                className={`w-full text-left p-3 rounded-xl border transition-colors ${
+                className={`w-full text-left p-3 rounded-xl border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                   isSelected
                     ? 'bg-indigo-50/70 border-indigo-300 ring-1 ring-indigo-200'
                     : 'bg-gray-50 border-gray-200 hover:bg-gray-100/70'

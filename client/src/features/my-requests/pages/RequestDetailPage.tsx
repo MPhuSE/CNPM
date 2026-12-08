@@ -14,14 +14,16 @@ import {
 } from '../components/ConflictRecoveryBanner';
 import { useAuth } from '@/app/providers/AuthProvider';
 import { queryKeys } from '@/shared/api/queryKeys';
+import { isNetworkApiError } from '@/shared/api/client';
 import { isTerminalRequestStatus, RequestDetail } from '@/shared/types/request';
 import { Card } from '@/shared/ui/Card';
+import { Input } from '@/shared/ui/Input';
 import { Button } from '@/shared/ui/Button';
 import { Badge } from '@/shared/ui/Badge';
 import { Alert } from '@/shared/ui/Alert';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
 import { formatDateTime, getRequestStatusMeta } from '@/shared/utils/formatters';
-import { ArrowLeft, Save, Send } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Save, Send } from 'lucide-react';
 
 export const RequestDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -30,24 +32,31 @@ export const RequestDetailPage: React.FC = () => {
   const { user } = useAuth();
   const principalId = user?.id ?? null;
 
+  const [draftTitle, setDraftTitle] = useState('');
   const [formData, setFormData] = useState<Record<string, any>>({});
   const [hasLocalEdits, setHasLocalEdits] = useState(false);
   const [amendmentReason, setAmendmentReason] = useState('');
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<{
+    message: string;
+    isNetwork: boolean;
+    operation?: ConflictOperation;
+  } | null>(null);
   const [conflictState, setConflictState] = useState<ConflictRecoveryState | null>(null);
 
   const lastSubmit = useRef<{ fingerprint: string; key: string } | null>(null);
   const lastResubmit = useRef<{ fingerprint: string; key: string } | null>(null);
   const lastCancel = useRef<{ fingerprint: string; key: string } | null>(null);
+  const lastAttemptedVersions = useRef<{ requestVersion: number; editVersion?: number } | null>(null);
 
   const {
     data: request,
     isLoading,
     isError,
     error: requestError,
+    refetch: refetchRequest,
   } = useQuery({
     queryKey: queryKeys.requests.detail(principalId, id),
     queryFn: () => requestApi.getRequestDetail(id!),
@@ -73,7 +82,8 @@ export const RequestDetailPage: React.FC = () => {
     retry: false,
   });
 
-  const baseRevisionId = workingCopy?.baseRevisionId ?? request?.baseRevisionId ?? request?.currentRevisionId ?? null;
+  const baseRevisionId =
+    workingCopy?.baseRevisionId ?? request?.baseRevisionId ?? request?.currentRevisionId ?? null;
 
   const { data: baseRevisionDetail } = useQuery({
     queryKey: queryKeys.requests.revisionDetail(principalId, id, baseRevisionId ?? undefined),
@@ -88,14 +98,17 @@ export const RequestDetailPage: React.FC = () => {
     setConflictState(null);
     setActionError(null);
     setFormErrors({});
+    setDraftTitle('');
     setAmendmentReason('');
     setCancelReason('');
     setCancelModalOpen(false);
+    lastAttemptedVersions.current = null;
   }, [id, principalId]);
 
-  // Sync formData from server ONLY when user does NOT have unsaved edits or an active 409 conflict
+  // Sync draftTitle & formData from server ONLY when user does NOT have unsaved edits or an active 409 conflict
   useEffect(() => {
     if (!request || hasLocalEdits || conflictState) return;
+    setDraftTitle(request.title || '');
     if (request.status === 'RETURNED' && workingCopy?.formData) {
       setFormData(workingCopy.formData);
     } else {
@@ -182,11 +195,22 @@ export const RequestDetailPage: React.FC = () => {
     };
   };
 
+  const recordMutationError = (operation: ConflictOperation, err: any, fallbackMessage: string) => {
+    setActionError({
+      message: err?.message || fallbackMessage,
+      isNetwork: isNetworkApiError(err),
+      operation,
+    });
+  };
+
   // Save draft (DRAFT)
   const updateDraftMutation = useMutation({
     mutationFn: (override?: RequestDetail | null) => {
       const { requestVersion, editVersion } = getEffectiveVersions(override);
+      lastAttemptedVersions.current = { requestVersion, editVersion };
+      const trimmedTitle = draftTitle.trim();
       return requestApi.updateDraft(id!, {
+        ...(trimmedTitle ? { title: trimmedTitle } : {}),
         formData: sanitizePayloadFormData(),
         requestVersion,
         editVersion,
@@ -203,11 +227,12 @@ export const RequestDetailPage: React.FC = () => {
     onError: async (err: any) => {
       mapValidationErrors(err);
       if (err?.status === 409) {
-        const { requestVersion, editVersion } = getEffectiveVersions(conflictState?.latestServerDetail);
-        await handle409Conflict('SAVE_DRAFT', err, requestVersion, editVersion);
+        const versions =
+          lastAttemptedVersions.current ?? getEffectiveVersions(conflictState?.latestServerDetail);
+        await handle409Conflict('SAVE_DRAFT', err, versions.requestVersion, versions.editVersion);
         return;
       }
-      setActionError(err?.message || 'Lỗi khi lưu bản nháp');
+      recordMutationError('SAVE_DRAFT', err, 'Lỗi khi lưu bản nháp');
     },
   });
 
@@ -215,6 +240,7 @@ export const RequestDetailPage: React.FC = () => {
   const updateEditMutation = useMutation({
     mutationFn: async (override?: RequestDetail | null) => {
       const { requestVersion, editVersion } = getEffectiveVersions(override);
+      lastAttemptedVersions.current = { requestVersion, editVersion };
       return requestApi.updateEdit(id!, {
         formData: sanitizePayloadFormData(),
         requestVersion,
@@ -232,18 +258,44 @@ export const RequestDetailPage: React.FC = () => {
     onError: async (err: any) => {
       mapValidationErrors(err);
       if (err?.status === 409) {
-        const { requestVersion, editVersion } = getEffectiveVersions(conflictState?.latestServerDetail);
-        await handle409Conflict('SAVE_EDIT', err, requestVersion, editVersion, amendmentReason.trim() || undefined);
+        const versions =
+          lastAttemptedVersions.current ?? getEffectiveVersions(conflictState?.latestServerDetail);
+        await handle409Conflict(
+          'SAVE_EDIT',
+          err,
+          versions.requestVersion,
+          versions.editVersion,
+          amendmentReason.trim() || undefined
+        );
         return;
       }
-      setActionError(err?.message || 'Lỗi khi lưu dữ liệu bổ sung');
+      recordMutationError('SAVE_EDIT', err, 'Lỗi khi lưu dữ liệu bổ sung');
     },
   });
 
   // First submit (DRAFT -> PENDING)
   const submitMutation = useMutation({
-    mutationFn: (override?: RequestDetail | null) => {
-      const { requestVersion, editVersion } = getEffectiveVersions(override);
+    mutationFn: async (override?: RequestDetail | null) => {
+      let currentSnapshot = override ?? request!;
+      let { requestVersion, editVersion } = getEffectiveVersions(currentSnapshot);
+
+      if (hasLocalEdits) {
+        lastAttemptedVersions.current = { requestVersion, editVersion };
+        const trimmedTitle = draftTitle.trim();
+        const saved = await requestApi.updateDraft(id!, {
+          ...(trimmedTitle ? { title: trimmedTitle } : {}),
+          formData: sanitizePayloadFormData(),
+          requestVersion,
+          editVersion,
+        });
+        queryClient.setQueryData(queryKeys.requests.detail(principalId, id), saved);
+        setHasLocalEdits(false);
+        currentSnapshot = saved;
+        requestVersion = saved.requestVersion;
+        editVersion = saved.editVersion ?? editVersion + 1;
+      }
+
+      lastAttemptedVersions.current = { requestVersion, editVersion };
       const payload = { requestVersion, editVersion };
       const fingerprint = JSON.stringify([id, payload.requestVersion, payload.editVersion]);
       if (lastSubmit.current?.fingerprint !== fingerprint) {
@@ -262,33 +314,41 @@ export const RequestDetailPage: React.FC = () => {
     onError: async (err: any) => {
       mapValidationErrors(err);
       if (err?.status === 409) {
-        const { requestVersion, editVersion } = getEffectiveVersions(conflictState?.latestServerDetail);
-        await handle409Conflict('SUBMIT', err, requestVersion, editVersion);
+        const versions =
+          lastAttemptedVersions.current ?? getEffectiveVersions(conflictState?.latestServerDetail);
+        await handle409Conflict('SUBMIT', err, versions.requestVersion, versions.editVersion);
         return;
       }
-      setActionError(err?.message || 'Lỗi khi gửi hồ sơ');
+      recordMutationError('SUBMIT', err, 'Lỗi khi gửi hồ sơ');
     },
   });
 
   // Resubmit after amendment (RETURNED -> PENDING)
-  // Note: saves working copy changes first when local edits are present so backend validates the latest formData.
   const resubmitMutation = useMutation({
     mutationFn: async (override?: RequestDetail | null) => {
       let currentSnapshot = override ?? request!;
-      let { requestVersion, editVersion, baseRevisionId: resolvedBaseRevId } = getEffectiveVersions(currentSnapshot);
+      let {
+        requestVersion,
+        editVersion,
+        baseRevisionId: resolvedBaseRevId,
+      } = getEffectiveVersions(currentSnapshot);
 
       if (hasLocalEdits) {
+        lastAttemptedVersions.current = { requestVersion, editVersion };
         const saved = await requestApi.updateEdit(id!, {
           formData: sanitizePayloadFormData(),
           requestVersion,
           editVersion,
         });
+        queryClient.setQueryData(queryKeys.requests.detail(principalId, id), saved);
+        setHasLocalEdits(false);
         currentSnapshot = saved;
         requestVersion = saved.requestVersion;
         editVersion = saved.editVersion ?? editVersion + 1;
         resolvedBaseRevId = saved.baseRevisionId ?? saved.currentRevisionId ?? resolvedBaseRevId;
       }
 
+      lastAttemptedVersions.current = { requestVersion, editVersion };
       const trimmedReason = amendmentReason.trim();
       const payload = {
         requestVersion,
@@ -320,17 +380,18 @@ export const RequestDetailPage: React.FC = () => {
     onError: async (err: any) => {
       mapValidationErrors(err);
       if (err?.status === 409) {
-        const { requestVersion, editVersion } = getEffectiveVersions(conflictState?.latestServerDetail);
+        const versions =
+          lastAttemptedVersions.current ?? getEffectiveVersions(conflictState?.latestServerDetail);
         await handle409Conflict(
           'RESUBMIT',
           err,
-          requestVersion,
-          editVersion,
+          versions.requestVersion,
+          versions.editVersion,
           amendmentReason.trim() || undefined
         );
         return;
       }
-      setActionError(err?.message || 'Lỗi khi gửi lại hồ sơ');
+      recordMutationError('RESUBMIT', err, 'Lỗi khi gửi lại hồ sơ');
     },
   });
 
@@ -338,6 +399,7 @@ export const RequestDetailPage: React.FC = () => {
   const cancelMutation = useMutation({
     mutationFn: (override?: RequestDetail | null) => {
       const target = override ?? request!;
+      lastAttemptedVersions.current = { requestVersion: target.requestVersion };
       const trimmedReason = cancelReason.trim();
       const payload = {
         requestVersion: target.requestVersion,
@@ -359,34 +421,38 @@ export const RequestDetailPage: React.FC = () => {
     },
     onError: async (err: any) => {
       if (err?.status === 409) {
-        const { requestVersion } = getEffectiveVersions(conflictState?.latestServerDetail);
-        await handle409Conflict('CANCEL', err, requestVersion, undefined, cancelReason.trim());
+        const versions =
+          lastAttemptedVersions.current ?? getEffectiveVersions(conflictState?.latestServerDetail);
+        await handle409Conflict('CANCEL', err, versions.requestVersion, undefined, cancelReason.trim());
         return;
       }
-      setActionError(err?.message || 'Lỗi khi hủy hồ sơ');
+      recordMutationError('CANCEL', err, 'Lỗi khi hủy hồ sơ');
     },
   });
 
-  const handleConfirmConflictRetry = () => {
-    if (!conflictState) return;
-    const latest = conflictState.latestServerDetail ?? request;
-    switch (conflictState.operation) {
+  const executeOperation = (op?: ConflictOperation, override?: RequestDetail | null) => {
+    switch (op) {
       case 'SAVE_DRAFT':
-        updateDraftMutation.mutate(latest);
+        updateDraftMutation.mutate(override);
         break;
       case 'SAVE_EDIT':
-        updateEditMutation.mutate(latest);
+        updateEditMutation.mutate(override);
         break;
       case 'SUBMIT':
-        submitMutation.mutate(latest);
+        submitMutation.mutate(override);
         break;
       case 'RESUBMIT':
-        resubmitMutation.mutate(latest);
+        resubmitMutation.mutate(override);
         break;
       case 'CANCEL':
-        cancelMutation.mutate(latest);
+        cancelMutation.mutate(override);
         break;
     }
+  };
+
+  const handleConfirmConflictRetry = () => {
+    if (!conflictState) return;
+    executeOperation(conflictState.operation, conflictState.latestServerDetail ?? request);
   };
 
   const handleDiscardLocalChanges = async () => {
@@ -405,24 +471,37 @@ export const RequestDetailPage: React.FC = () => {
 
   if (isError || !request) {
     const errStatus = (requestError as any)?.status;
+    const isNetErr = isNetworkApiError(requestError);
     return (
-      <div className="max-w-2xl mx-auto py-10 space-y-4">
+      <div className="max-w-2xl mx-auto py-8 sm:py-10 space-y-4">
         <Alert
           variant={errStatus === 403 || errStatus === 404 ? 'warning' : 'error'}
           title={
-            errStatus === 403 || errStatus === 404
+            isNetErr
+              ? 'Mất kết nối mạng khi tải hồ sơ'
+              : errStatus === 403 || errStatus === 404
               ? 'Không có quyền truy cập hoặc liên kết không còn hiệu lực'
               : 'Không thể tải chi tiết hồ sơ'
           }
         >
-          {errStatus === 403 || errStatus === 404
+          {isNetErr
+            ? (requestError as any)?.message
+            : errStatus === 403 || errStatus === 404
             ? 'Hồ sơ này không tồn tại hoặc quyền truy cập hiện tại của bạn đã thay đổi. Lịch sử thông báo hoặc đường dẫn cũ không cấp quyền truy cập.'
             : (requestError as any)?.message || 'Đã xảy ra lỗi khi tải thông tin hồ sơ.'}
         </Alert>
-        <Button variant="outline" size="sm" onClick={() => navigate('/my-requests')}>
-          <ArrowLeft className="w-4 h-4 mr-1.5" />
-          Về danh sách hồ sơ
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {isNetErr && (
+            <Button variant="primary" size="sm" onClick={() => refetchRequest()}>
+              <RefreshCw className="w-4 h-4 mr-1.5" aria-hidden="true" />
+              Thử tải lại
+            </Button>
+          )}
+          <Button variant="outline" size="sm" onClick={() => navigate('/my-requests')}>
+            <ArrowLeft className="w-4 h-4 mr-1.5" aria-hidden="true" />
+            Về danh sách hồ sơ
+          </Button>
+        </div>
       </div>
     );
   }
@@ -432,11 +511,10 @@ export const RequestDetailPage: React.FC = () => {
   const canEdit = !isTerminal && Boolean(request.allowedActions?.includes('EDIT'));
   const canSubmit = request.status === 'DRAFT' && Boolean(request.allowedActions?.includes('SUBMIT'));
   const canResubmit = request.status === 'RETURNED' && Boolean(request.allowedActions?.includes('RESUBMIT'));
-  // AC 2.1: Terminal states MUST never display cancel action
   const canCancel = !isTerminal && Boolean(request.allowedActions?.includes('CANCEL'));
   const hasConflict = conflictState !== null;
 
-  const isRetryingConflict =
+  const isMutating =
     updateDraftMutation.isPending ||
     updateEditMutation.isPending ||
     submitMutation.isPending ||
@@ -444,12 +522,12 @@ export const RequestDetailPage: React.FC = () => {
     cancelMutation.isPending;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-3 flex-wrap">
-            <h1 className="text-2xl font-bold text-gray-900">{request.title}</h1>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="text-xl sm:text-2xl font-bold text-gray-900 break-words">{request.title}</h1>
             <Badge color={meta.color}>{meta.label}</Badge>
             {request.currentRevisionNo ? (
               <Badge color="indigo" size="sm">
@@ -457,13 +535,13 @@ export const RequestDetailPage: React.FC = () => {
               </Badge>
             ) : null}
           </div>
-          <p className="text-xs text-gray-500 mt-1 font-mono">
+          <p className="text-xs text-gray-500 mt-1 font-mono break-words">
             Mã: {request.requestCode || 'CHƯA_CẤP'} · Quy trình: {request.workflowName} · Người tạo:{' '}
             {request.requesterName} · v{request.requestVersion}
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           {canCancel && (
             <Button
               variant="danger"
@@ -486,7 +564,7 @@ export const RequestDetailPage: React.FC = () => {
               onClick={() => updateDraftMutation.mutate(undefined)}
               isLoading={updateDraftMutation.isPending}
             >
-              <Save className="w-4 h-4 mr-1.5" />
+              <Save className="w-4 h-4 mr-1.5" aria-hidden="true" />
               Lưu nháp
             </Button>
           )}
@@ -498,7 +576,7 @@ export const RequestDetailPage: React.FC = () => {
               onClick={() => submitMutation.mutate(undefined)}
               isLoading={submitMutation.isPending}
             >
-              <Send className="w-4 h-4 mr-1.5" />
+              <Send className="w-4 h-4 mr-1.5" aria-hidden="true" />
               Gửi phê duyệt
             </Button>
           )}
@@ -509,19 +587,39 @@ export const RequestDetailPage: React.FC = () => {
       {conflictState && (
         <ConflictRecoveryBanner
           conflict={conflictState}
-          isRetrying={isRetryingConflict}
+          isRetrying={isMutating}
           onConfirmRetry={handleConfirmConflictRetry}
           onDiscardLocalChanges={handleDiscardLocalChanges}
         />
       )}
 
+      {/* Network / Action Error Banner with Retry & Input Preservation */}
       {actionError && !conflictState && (
-        <Alert variant="error">{actionError}</Alert>
+        <Alert
+          variant="error"
+          title={actionError.isNetwork ? 'Mất kết nối mạng (Dữ liệu đang nhập được giữ nguyên)' : undefined}
+        >
+          <div className="space-y-2">
+            <p>{actionError.message}</p>
+            {actionError.isNetwork && actionError.operation && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                isLoading={isMutating}
+                onClick={() => executeOperation(actionError.operation, undefined)}
+              >
+                <RefreshCw className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />
+                Thử gửi lại thao tác vừa rồi
+              </Button>
+            )}
+          </div>
+        </Alert>
       )}
 
       {/* Main Content */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
+        <div className="lg:col-span-2 space-y-6 min-w-0">
           {request.status === 'RETURNED' ? (
             <AmendmentWorkspace
               request={request}
@@ -548,13 +646,28 @@ export const RequestDetailPage: React.FC = () => {
                   : `Dữ liệu biểu mẫu đã gửi (Revision #${request.currentRevisionNo || 1} · Chỉ đọc)`
               }
             >
-              <DynamicFormRenderer
-                schema={request.formSchema}
-                values={formData}
-                onChange={handleFieldChange}
-                readOnly={!canEdit || request.status !== 'DRAFT'}
-                errors={formErrors}
-              />
+              <div className="space-y-4">
+                {request.status === 'DRAFT' && canEdit && (
+                  <Input
+                    id="draft-request-title"
+                    label="Tiêu đề hồ sơ"
+                    required
+                    maxLength={250}
+                    value={draftTitle}
+                    onChange={(e) => {
+                      setHasLocalEdits(true);
+                      setDraftTitle(e.target.value);
+                    }}
+                  />
+                )}
+                <DynamicFormRenderer
+                  schema={request.formSchema}
+                  values={formData}
+                  onChange={handleFieldChange}
+                  readOnly={!canEdit || request.status !== 'DRAFT'}
+                  errors={formErrors}
+                />
+              </div>
             </Card>
           )}
 
@@ -579,7 +692,7 @@ export const RequestDetailPage: React.FC = () => {
         </div>
 
         {/* Right Sidebar Info */}
-        <div className="space-y-6">
+        <div className="space-y-6 min-w-0">
           <Card title="Thông tin quy trình">
             <div className="space-y-3 text-sm">
               <div>
@@ -621,7 +734,7 @@ export const RequestDetailPage: React.FC = () => {
               {request.cancelReason && (
                 <div>
                   <span className="text-xs text-rose-500 font-semibold">Lý do hủy:</span>
-                  <div className="text-rose-700 bg-rose-50 p-2 rounded text-xs mt-1">
+                  <div className="text-rose-700 bg-rose-50 p-2 rounded text-xs mt-1 break-words">
                     {request.cancelReason}
                   </div>
                 </div>
@@ -635,7 +748,7 @@ export const RequestDetailPage: React.FC = () => {
                 • Các revision đã gửi được lưu bất biến và luôn ở chế độ <strong>readonly</strong>.
               </p>
               <p>
-                • Khi server trả xung đột <strong>409</strong>, hệ thống giữ nguyên dữ liệu bạn đang nhập và yêu cầu xác nhận lại theo version mới nhất.
+                • Khi server trả xung đột <strong>409</strong> hoặc mất kết nối mạng, hệ thống giữ nguyên dữ liệu bạn đang nhập và yêu cầu xác nhận/thử lại.
               </p>
               <p>
                 • Quyền thao tác (<code>allowedActions</code>) và quyết định <code>restart / continue</code> được tính toán ở server.
@@ -655,7 +768,7 @@ export const RequestDetailPage: React.FC = () => {
         onClose={() => setCancelModalOpen(false)}
         onConfirm={() => cancelMutation.mutate(undefined)}
         isSubmitting={cancelMutation.isPending}
-        errorMessage={actionError}
+        errorMessage={actionError?.message ?? null}
       />
     </div>
   );
