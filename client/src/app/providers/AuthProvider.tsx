@@ -11,6 +11,7 @@ interface AuthContextValue {
   login: (credentials: { username: string; password: string }) => Promise<void>;
   logout: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  refreshCurrentUser: () => Promise<CurrentUser | null>;
   hasRole: (role: RoleCode) => boolean;
 }
 
@@ -52,6 +53,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     queryClient.clear();
   };
 
+  const refreshCurrentUser = async (): Promise<CurrentUser | null> => {
+    const logoutEpoch = tokenStorage.getLogoutEpoch();
+    try {
+      const freshUser = await authApi.getCurrentUser();
+      if (tokenStorage.getLogoutEpoch() !== logoutEpoch) return null;
+      setUser((prev) => {
+        if (prev && prev.id !== freshUser.id) {
+          queryClient.clear();
+        }
+        return freshUser;
+      });
+      return freshUser;
+    } catch {
+      if (tokenStorage.getLogoutEpoch() === logoutEpoch) {
+        setUser(null);
+        queryClient.clear();
+      }
+      return null;
+    }
+  };
+
   const hasRole = (role: RoleCode) => {
     return !!user?.roles?.includes(role);
   };
@@ -65,6 +87,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         login,
         logout,
         changePassword,
+        refreshCurrentUser,
         hasRole,
       }}
     >
