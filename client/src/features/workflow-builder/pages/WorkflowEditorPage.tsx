@@ -10,7 +10,7 @@ import { Alert } from '@/shared/ui/Alert';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
 import { ArrowLeft, Copy, Plus, Save, Trash2 } from 'lucide-react';
 
-export type AssignmentType = 'USER' | 'ROLE' | 'DEPARTMENT' | 'DYNAMIC';
+export type AssignmentType = 'USER' | 'GROUP' | 'DEPARTMENT_MANAGER' | 'REQUESTER_MANAGER';
 export type JoinMode = 'AND' | 'OR';
 export type BranchTargetType = 'STEP' | 'END';
 
@@ -60,7 +60,7 @@ function createEmptyBranch(index = 0): WorkflowBranchItem {
   return {
     id: createClientId('br'),
     name: index === 0 ? 'Mặc định' : `Nhánh ${index + 1}`,
-    conditionExpr: index === 0 ? '' : 'approved == true',
+    conditionExpr: index === 0 ? '' : '{"field":"approved","op":"EQ","value":true}',
     priority: index + 1,
     isDefault: index === 0,
     targetType: 'END',
@@ -73,7 +73,7 @@ function createEmptyStep(index = 0): WorkflowStepItem {
     id: createClientId('st'),
     stepKey: `STEP_${index + 1}`,
     name: `Bước ${index + 1}`,
-    assignmentType: 'ROLE',
+    assignmentType: 'GROUP',
     assignmentTarget: '',
     slaHours: 24,
     joinMode: 'AND',
@@ -84,14 +84,14 @@ function createEmptyStep(index = 0): WorkflowStepItem {
 function normalizeSteps(rawSteps: any): WorkflowStepItem[] {
   if (!Array.isArray(rawSteps)) return [];
 
-  const validAssignments: AssignmentType[] = ['USER', 'ROLE', 'DEPARTMENT', 'DYNAMIC'];
+  const validAssignments: AssignmentType[] = ['USER', 'GROUP', 'DEPARTMENT_MANAGER', 'REQUESTER_MANAGER'];
   const validJoins: JoinMode[] = ['AND', 'OR'];
   const validTargets: BranchTargetType[] = ['STEP', 'END'];
 
   return rawSteps.map((st: any, sIdx: number) => {
     const assignmentType: AssignmentType = validAssignments.includes(st?.assignmentType)
       ? st.assignmentType
-      : 'ROLE';
+      : 'GROUP';
     const joinMode: JoinMode = validJoins.includes(st?.joinMode) ? st.joinMode : 'AND';
     const rawBranches = Array.isArray(st?.branches) ? st.branches : [];
 
@@ -181,13 +181,23 @@ function buildFormFromVersion(
     } catch {
       formattedSchema = ver.formSchemaJson;
     }
+  } else if (ver?.formSchema) {
+    formattedSchema = JSON.stringify(ver.formSchema, null, 2);
   } else if (ver?.schema) {
     formattedSchema = JSON.stringify(ver.schema, null, 2);
     parsedSteps = normalizeSteps(ver.schema?.steps);
   }
 
   if (Array.isArray(ver?.steps) && ver.steps.length > 0) {
-    parsedSteps = normalizeSteps(ver.steps);
+    parsedSteps = normalizeSteps(ver.steps.map((step: any) => ({
+      ...step,
+      name: step.stepName,
+      assignmentType: step.assigneeType,
+      assignmentTarget: step.assigneeUserId ?? step.assigneeGroupId,
+      branches: (ver.transitions ?? []).filter((edge: any) => edge.fromStepKey === step.stepKey)
+        .map((edge: any) => ({ ...edge, conditionExpr: edge.isDefault ? '' : JSON.stringify(edge.conditionExpression),
+          targetType: edge.targetType === 'END_APPROVED' ? 'END' : edge.targetType, targetStepKey: edge.toStepKey })),
+    })));
     formattedSchema = syncStepsIntoSchemaJson(formattedSchema, parsedSteps);
   }
 
@@ -363,6 +373,7 @@ export const WorkflowEditorPage: React.FC = () => {
     mutationFn: (versionId: string) =>
       apiClient(`${ENDPOINTS.WORKFLOW_VERSIONS}/${versionId}/publish`, {
         method: 'POST',
+        body: JSON.stringify({ lockVersion: activeVersion?.lockVersion }),
       }),
     onSuccess: () => {
       setError(null);
@@ -387,28 +398,32 @@ export const WorkflowEditorPage: React.FC = () => {
       return apiClient(`${ENDPOINTS.WORKFLOW_VERSIONS}/${activeVersion.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
-          name: payload.name.trim(),
-          category: payload.category.trim() || 'General',
+          lockVersion: activeVersion.lockVersion,
+          formSchema: JSON.parse(payload.formSchemaJson),
+          startStepKey: payload.steps.some((step) => step.stepKey === activeVersion.startStepKey)
+            ? activeVersion.startStepKey : payload.steps[0]?.stepKey.trim(),
           changeNote: payload.changeNote,
-          formSchemaJson: normalizedJson,
-          steps: payload.steps.map((st) => ({
-            stepKey: st.stepKey.trim(),
-            name: st.name.trim(),
-            assignmentType: st.assignmentType,
-            assignmentTarget: st.assignmentTarget.trim(),
-            slaHours: Number(st.slaHours) || 0,
-            joinMode: st.joinMode,
-            branches: st.branches.map((br) => ({
-              name: br.name.trim(),
-              conditionExpr: br.conditionExpr.trim(),
-              priority: Number(br.priority) || 1,
-              isDefault: Boolean(br.isDefault),
-              targetType: br.targetType,
-              targetStepKey: br.targetType === 'STEP' ? br.targetStepKey.trim() : null,
-            })),
-          })),
-          affectsApproval: payload.affectsApproval,
-          nonmaterialEnabled: dec01Confirmed ? payload.nonmaterialEnabled : false,
+          steps: payload.steps.map((step, index) => {
+            const previous = activeVersion.steps?.find((entry: any) => String(entry.id) === step.id);
+            return {
+              stepKey: step.stepKey.trim(),
+              stepName: step.name.trim(),
+              displayOrder: index + 1,
+              assigneeType: step.assignmentType,
+              assigneeUserId: step.assignmentType === 'USER' ? step.assignmentTarget.trim() || null : null,
+              assigneeGroupId: step.assignmentType === 'GROUP' ? step.assignmentTarget.trim() || null : null,
+              slaHours: Number(step.slaHours) || null,
+              allowRequestChanges: previous?.allowRequestChanges ?? true,
+            };
+          }),
+          transitions: payload.steps.flatMap((step) => step.branches.map((edge) => ({
+            fromStepKey: step.stepKey.trim(),
+            targetType: edge.targetType === 'END' ? 'END_APPROVED' : 'STEP',
+            toStepKey: edge.targetType === 'STEP' ? edge.targetStepKey.trim() : null,
+            conditionExpression: edge.isDefault ? {} : JSON.parse(edge.conditionExpr),
+            isDefault: edge.isDefault,
+            priority: Number(edge.priority) || 1,
+          }))),
         }),
       });
     },
@@ -436,12 +451,10 @@ export const WorkflowEditorPage: React.FC = () => {
   const cloneDraftMutation = useMutation({
     mutationFn: async (sourceVersion: any) => {
       setCloningVersionId(sourceVersion.id);
-      return apiClient(`${ENDPOINTS.WORKFLOWS}/${id}/versions/clone`, {
+      return apiClient(`${ENDPOINTS.WORKFLOWS}/${id}/versions`, {
         method: 'POST',
         body: JSON.stringify({
-          sourceVersionId: sourceVersion.id,
-          status: 'DRAFT',
-          nonmaterialEnabled: false,
+          cloneFromVersionId: sourceVersion.id,
         }),
       });
     },
@@ -880,10 +893,10 @@ export const WorkflowEditorPage: React.FC = () => {
                                   }
                                   className="w-full rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm disabled:bg-gray-100"
                                 >
-                                  <option value="ROLE">ROLE</option>
+                                  <option value="GROUP">GROUP</option>
                                   <option value="USER">USER</option>
-                                  <option value="DEPARTMENT">DEPARTMENT</option>
-                                  <option value="DYNAMIC">DYNAMIC</option>
+                                  <option value="DEPARTMENT_MANAGER">DEPARTMENT_MANAGER</option>
+                                  <option value="REQUESTER_MANAGER">REQUESTER_MANAGER</option>
                                 </select>
                               </div>
 

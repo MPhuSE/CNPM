@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useCommandKey } from '@/shared/api/useCommandKey';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -37,6 +38,7 @@ export const ReassignTaskModal: React.FC<ReassignTaskModalProps> = ({
   onSuccessMessage,
 }) => {
   const queryClient = useQueryClient();
+  const reassignKey = useCommandKey();
   const [apiError, setApiError] = useState<string | null>(null);
 
   const {
@@ -72,12 +74,13 @@ export const ReassignTaskModal: React.FC<ReassignTaskModalProps> = ({
   const reassignMutation = useMutation({
     mutationFn: (values: ReassignFormValues) => {
       if (!item?.taskId) throw new Error('Không tìm thấy mã tác vụ');
-      return coordinationApi.reassignTask(item.taskId, {
+      const payload = {
         newAssigneeId: values.newAssigneeId,
         reason: values.reason.trim(),
         taskVersion: item.taskVersion,
         requestVersion: item.requestVersion,
-      });
+      };
+      return coordinationApi.reassignTask(item.taskId, payload, reassignKey(item.taskId, payload));
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['coordination-queue'] });

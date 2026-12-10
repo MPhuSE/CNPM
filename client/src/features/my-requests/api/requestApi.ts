@@ -2,9 +2,11 @@ import { apiClient } from '@/shared/api/client';
 import { ENDPOINTS } from '@/shared/api/endpoints';
 import {
   RequestDetail,
+  RequestRevisionDetail,
   RequestRevisionSummary,
   RequestSummary,
   RequestTimelineEvent,
+  RequestWorkingCopy,
 } from '@/shared/types/request';
 import { PageResponse } from '@/shared/api/types';
 
@@ -24,21 +26,19 @@ export const requestApi = {
     if (params?.workflow) query.set('workflow', params.workflow);
     if (params?.from) query.set('from', params.from);
     if (params?.to) query.set('to', params.to);
-    return apiClient(`${ENDPOINTS.REQUESTS}?${query.toString()}`);
+    const suffix = query.toString();
+    return apiClient(`${ENDPOINTS.REQUESTS}${suffix ? `?${suffix}` : ''}`);
   },
 
   getRequestDetail: async (id: string): Promise<RequestDetail> => {
     return apiClient(`${ENDPOINTS.REQUESTS}/${id}`);
   },
 
-  createDraft: async (
-    payload: { workflowVersionId: string; title: string },
-    idempotencyKey?: string
-  ): Promise<RequestDetail> => {
+  createDraft: async (payload: { workflowVersionId: string; title: string }, idempotencyKey?: string): Promise<RequestDetail> => {
     return apiClient(ENDPOINTS.REQUESTS, {
       method: 'POST',
-      body: JSON.stringify(payload),
       idempotencyKey,
+      body: JSON.stringify(payload),
     });
   },
 
@@ -47,6 +47,23 @@ export const requestApi = {
     payload: { title?: string; formData: Record<string, any>; requestVersion: number; editVersion: number }
   ): Promise<RequestDetail> => {
     return apiClient(`${ENDPOINTS.REQUESTS}/${id}/draft`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /**
+   * Working copy endpoints for RETURNED requests (OpenAPI / Team Design §e).
+   */
+  getEdit: async (id: string): Promise<RequestWorkingCopy> => {
+    return apiClient(`${ENDPOINTS.REQUESTS}/${id}/edit`);
+  },
+
+  updateEdit: async (
+    id: string,
+    payload: { formData: Record<string, any>; requestVersion: number; editVersion: number }
+  ): Promise<RequestDetail> => {
+    return apiClient(`${ENDPOINTS.REQUESTS}/${id}/edit`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     });
@@ -64,7 +81,11 @@ export const requestApi = {
     });
   },
 
-  submitRequest: async (id: string, payload: { requestVersion: number; editVersion: number }, idempotencyKey: string): Promise<RequestDetail> => {
+  submitRequest: async (
+    id: string,
+    payload: { requestVersion: number; editVersion: number },
+    idempotencyKey: string
+  ): Promise<RequestDetail> => {
     return apiClient(`${ENDPOINTS.REQUESTS}/${id}/submit`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -72,7 +93,11 @@ export const requestApi = {
     });
   },
 
-  resubmitRequest: async (id: string, payload: { requestVersion: number; editVersion: number; baseRevisionId: string }, idempotencyKey: string): Promise<RequestDetail> => {
+  resubmitRequest: async (
+    id: string,
+    payload: { requestVersion: number; editVersion: number; baseRevisionId: string; reason?: string },
+    idempotencyKey: string
+  ): Promise<RequestDetail> => {
     return apiClient(`${ENDPOINTS.REQUESTS}/${id}/resubmit`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -80,7 +105,11 @@ export const requestApi = {
     });
   },
 
-  cancelRequest: async (id: string, payload: { requestVersion: number; reason: string }, idempotencyKey: string): Promise<RequestDetail> => {
+  cancelRequest: async (
+    id: string,
+    payload: { requestVersion: number; reason: string },
+    idempotencyKey: string
+  ): Promise<RequestDetail> => {
     return apiClient(`${ENDPOINTS.REQUESTS}/${id}/cancel`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -92,17 +121,18 @@ export const requestApi = {
     return apiClient(`${ENDPOINTS.REQUESTS}/${id}/revisions`);
   },
 
-  getRevisionDetail: async (id: string, revisionId: string): Promise<RequestRevisionSummary> => {
+  getRevisionDetail: async (id: string, revisionId: string): Promise<RequestRevisionDetail> => {
     return apiClient(`${ENDPOINTS.REQUESTS}/${id}/revisions/${revisionId}`);
   },
 
   getTimeline: async (
     id: string,
-    params?: { page?: number; size?: number }
+    params?: { page?: number; size?: number; revisionId?: string }
   ): Promise<PageResponse<RequestTimelineEvent>> => {
     const query = new URLSearchParams();
     if (params?.page !== undefined) query.set('page', params.page.toString());
     if (params?.size !== undefined) query.set('size', params.size.toString());
+    if (params?.revisionId) query.set('revisionId', params.revisionId);
     const suffix = query.toString();
     return apiClient(`${ENDPOINTS.REQUESTS}/${id}/timeline${suffix ? `?${suffix}` : ''}`);
   },

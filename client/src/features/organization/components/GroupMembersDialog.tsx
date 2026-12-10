@@ -41,7 +41,7 @@ export const GroupMembersDialog: React.FC<GroupMembersDialogProps> = ({
   });
 
   const addMutation = useMutation({
-    mutationFn: (userId: number) => organizationApi.addGroupMember(group!.id, userId),
+    mutationFn: (userId: string) => organizationApi.addGroupMember(group!.id, userId),
     onSuccess: () => {
       setSelectedUserId('');
       setActionError(null);
@@ -76,7 +76,7 @@ export const GroupMembersDialog: React.FC<GroupMembersDialogProps> = ({
   const candidateOptions = [
     { value: '', label: '— Chọn người dùng để thêm —' },
     ...users
-      .filter((u) => !memberIds.has(u.id))
+      .filter((u) => u.isActive && u.roles.includes('ROLE_APPROVER') && !memberIds.has(u.id))
       .map((u) => ({
         value: u.id,
         label: `${u.fullName} (@${u.username})${u.isActive ? '' : ' [Vô hiệu hóa]'}`,
@@ -90,7 +90,7 @@ export const GroupMembersDialog: React.FC<GroupMembersDialogProps> = ({
       return;
     }
     setActionError(null);
-    addMutation.mutate(Number(selectedUserId));
+    addMutation.mutate(selectedUserId);
   };
 
   return (

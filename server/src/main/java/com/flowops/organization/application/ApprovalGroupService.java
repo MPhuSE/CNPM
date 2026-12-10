@@ -52,6 +52,12 @@ public class ApprovalGroupService {
         );
     }
 
+    @Transactional(readOnly = true)
+    public ApprovalGroupDto getApprovalGroup(Long id) {
+        return toDto(approvalGroupRepository.findById(id)
+                .orElseThrow(() -> new EntityNotFoundException("Nhóm duyệt", id)));
+    }
+
     @Transactional
     public ApprovalGroupDto create(JsonNode body, Long actorId) {
         OrganizationInput.fields(body, "code", "name", "isActive");

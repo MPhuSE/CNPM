@@ -81,6 +81,17 @@ public class WorkflowConfigService {
     }
 
     @Transactional(readOnly = true)
+    public DefinitionDetail getDefinitionDetail(Long definitionId) {
+        var definition = definitionRepository.findById(definitionId)
+                .orElseThrow(() -> new EntityNotFoundException("Quy trình", definitionId));
+        return new DefinitionDetail(definitionId.toString(), definition.getCode(), definition.getName(),
+                versionRepository.findByWorkflowDefinitionIdOrderByVersionNoDesc(definitionId).stream()
+                        .map(version -> getVersionDetail(version.getId())).toList());
+    }
+
+    public record DefinitionDetail(String id, String code, String name, List<WorkflowVersionDetailDto> versions) {}
+
+    @Transactional(readOnly = true)
     public WorkflowVersionDetailDto getVersionDetail(Long versionId) {
         WorkflowVersionJpaEntity version = versionRepository.findById(versionId)
                 .orElseThrow(() -> new EntityNotFoundException("Phiên bản quy trình", versionId));

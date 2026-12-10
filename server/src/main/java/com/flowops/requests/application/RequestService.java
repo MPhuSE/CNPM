@@ -15,6 +15,7 @@ import com.flowops.identity.infrastructure.persistence.SpringDataUserRepository;
 import com.flowops.identity.infrastructure.persistence.UserJpaEntity;
 import com.flowops.operations.infrastructure.persistence.SpringDataIncidentRepository;
 import com.flowops.requests.api.dto.*;
+import com.flowops.identity.domain.RoleCode;
 import com.flowops.requests.domain.RequestStatus;
 import com.flowops.requests.infrastructure.persistence.*;
 import com.flowops.shared.application.dto.PageResponse;
@@ -30,7 +31,6 @@ import com.flowops.workflowruntime.application.WorkflowTaskWriter;
 import com.flowops.workflowconfig.infrastructure.persistence.SpringDataWorkflowDefinitionRepository;
 import com.flowops.operations.application.CommandReceipts;
 import com.flowops.organization.application.ContextualAuthorizationPolicy;
-import com.flowops.identity.application.OrganizationPolicyLock;
 import com.flowops.shared.domain.ConcurrencyConflictException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -44,7 +44,7 @@ import java.util.*;
 @Service
 public class RequestService {
     public RequestService(SpringDataRequestRepository requestRepository, SpringDataRequestRevisionRepository revisionRepository, SpringDataRequestEditRepository editRepository, SpringDataWorkflowVersionRepository versionRepository, SpringDataTaskRepository taskRepository, SpringDataUserRepository userRepository, SpringDataIncidentRepository incidentRepository, SpringDataRequestEventRepository eventRepository, SpringDataAuditLogRepository auditLogRepository, WorkflowEngine workflowEngine, WorkflowTaskWriter taskWriter, ObjectMapper objectMapper, WorkflowValidator workflowValidator,
-                          CommandReceipts receipts, OrganizationPolicyLock policyLock,
+                          CommandReceipts receipts,
                           SpringDataWorkflowDefinitionRepository definitions, ContextualAuthorizationPolicy authorization) {
         this.requestRepository = requestRepository;
         this.revisionRepository = revisionRepository;
@@ -58,7 +58,6 @@ public class RequestService {
         this.workflowEngine = workflowEngine;
         this.taskWriter = taskWriter;
         this.receipts = receipts;
-        this.policyLock = policyLock;
         this.definitions = definitions;
         this.authorization = authorization;
         this.objectMapper = objectMapper;
@@ -78,7 +77,6 @@ public class RequestService {
     private final WorkflowEngine workflowEngine;
     private final WorkflowTaskWriter taskWriter;
     private final CommandReceipts receipts;
-    private final OrganizationPolicyLock policyLock;
     private final SpringDataWorkflowDefinitionRepository definitions;
     private final ContextualAuthorizationPolicy authorization;
     private final ObjectMapper objectMapper;
@@ -86,10 +84,20 @@ public class RequestService {
 
     @Transactional
     public RequestDetailDto createDraft(CreateDraftRequest req, Long requesterId) {
-        UserJpaEntity requester = userRepository.findById(requesterId)
-                .orElseThrow(() -> new EntityNotFoundException("Người dùng", requesterId));
+        return createDraft(req, requesterId, null);
+    }
 
+    @Transactional
+    public RequestDetailDto createDraft(CreateDraftRequest req, Long requesterId, UUID key) {
+        var actor = authorization.lockForCommand(requesterId);
+        if (!actor.has(RoleCode.ROLE_EMPLOYEE)) {
+            throw new ForbiddenActionException("ACCESS_DENIED", "Chỉ nhân viên được tạo hồ sơ");
+        }
+        var requester = userRepository.getReferenceById(requesterId);
         Long versionId = Long.valueOf(req.getWorkflowVersionId());
+        var receipt = key == null ? null : receipts.begin(requesterId, "CREATE_DRAFT", key, versionId, req.getTitle());
+        if (receipt != null && receipt.replay()) return receipts.response(receipt, RequestDetailDto.class);
+
         Long definitionId = versionRepository.findDefinitionId(versionId)
                 .orElseThrow(() -> new EntityNotFoundException("Phiên bản quy trình", versionId));
         // Read the status after coordinating with publish/archive on the same workflow.
@@ -115,12 +123,16 @@ public class RequestService {
         edit.setUpdatedBy(requester);
         edit = editRepository.save(edit);
 
-        return toDetailDto(request, edit, requesterId);
+        var result = toDetailDto(request, edit, requesterId);
+        if (receipt != null) receipts.complete(receipt, request, null, 201, result);
+        return result;
     }
 
     @Transactional
     public RequestDetailDto updateDraft(Long requestId, UpdateDraftDto dto, Long requesterId) {
+        var actor = authorization.lockForCommand(requesterId);
         RequestJpaEntity request = getOwnedRequest(requestId, requesterId);
+        authorization.requireEmployeeOwner(actor, requestId, request.getRequester().getId());
 
         if (request.getStatus() != RequestStatus.DRAFT && request.getStatus() != RequestStatus.RETURNED) {
             throw new BusinessRuleException("INVALID_STATE", "Chỉ được sửa dữ liệu khi hồ sơ ở trạng thái DRAFT hoặc RETURNED");
@@ -249,17 +261,29 @@ public class RequestService {
     }
 
     @Transactional
-    public RequestDetailDto resubmitRequest(Long requestId, ResubmitRequestDto dto, Long requesterId) {
-        policyLock.lockShared();
-        RequestJpaEntity request = getOwnedRequest(requestId, requesterId);
-
-        if (request.getStatus() != RequestStatus.RETURNED) {
-            throw new BusinessRuleException("INVALID_STATE", "Chỉ hồ sơ RETURNED mới được gửi lại");
+    public RequestDetailDto resubmitRequest(Long requestId, ResubmitRequestDto dto, Long requesterId, UUID key) {
+        var actor = authorization.lockForCommand(requesterId);
+        var receipt = receipts.begin(requesterId, "RESUBMIT", key, requestId, dto.getRequestVersion(),
+                dto.getEditVersion(), dto.getBaseRevisionId());
+        var request = getOwnedRequest(requestId, requesterId);
+        authorization.requireEmployeeOwner(actor, requestId, request.getRequester().getId());
+        if (receipt.replay()) return receipts.response(receipt, RequestDetailDto.class);
+        if (request.getStatus() != RequestStatus.RETURNED || !Objects.equals(dto.getRequestVersion(), request.getLockVersion())
+                || request.getCurrentRevision() == null || !request.getCurrentRevision().getId().toString().equals(dto.getBaseRevisionId())) {
+            throw new ConcurrencyConflictException("REQUEST_STALE", "Hồ sơ bổ sung đã thay đổi");
         }
-
-        RequestEditJpaEntity edit = editRepository.findById(requestId)
-                .orElseThrow(() -> new BusinessRuleException("MISSING_WORKING_COPY", "Không tìm thấy dữ liệu soạn thảo"));
-
+        var edit = editRepository.findById(requestId)
+                .orElseThrow(() -> new ConcurrencyConflictException("EDIT_STALE", "Không còn bản soạn thảo"));
+        if (!Objects.equals(dto.getEditVersion(), edit.getLockVersion())) {
+            throw new ConcurrencyConflictException("EDIT_STALE", "Dữ liệu bổ sung đã thay đổi");
+        }
+        var before = readFormJson(request.getCurrentRevision().getFormData());
+        var after = readFormJson(edit.getFormData());
+        var fields = new TreeSet<String>();
+        before.fieldNames().forEachRemaining(fields::add);
+        after.fieldNames().forEachRemaining(fields::add);
+        var changed = objectMapper.createArrayNode();
+        fields.stream().filter(field -> !Objects.equals(before.get(field), after.get(field))).forEach(changed::add);
         WorkflowVersionJpaEntity version = request.getWorkflowVersion();
         validateFormData(version, readFormJson(edit.getFormData()), true);
         WorkflowStepJpaEntity startStep = version.getStartStep();
@@ -271,7 +295,7 @@ public class RequestService {
         newRev.setRequest(request);
         newRev.setRevisionNo(nextRevNo);
         newRev.setFormData(edit.getFormData());
-        newRev.setChangedFields("[]");
+        newRev.setChangedFields(changed.toString());
         newRev.setRestartRequired(true);
         newRev.setResumeStep(startStep);
         newRev.setSubmittedBy(request.getRequester());
@@ -288,9 +312,30 @@ public class RequestService {
         if (routing.isRoutingError()) {
             throw new BusinessRuleException("ROUTING_ERROR", routing.getErrorMessage());
         }
-        taskWriter.openTask(request, newRev, routing, UUID.randomUUID(), Instant.now());
-
-        return toDetailDto(request, edit, requesterId);
+        UUID eventKey = UUID.randomUUID();
+        var task = taskWriter.openTask(request, newRev, routing, eventKey, Instant.now());
+        var event = new RequestEventJpaEntity();
+        event.setEventKey(eventKey);
+        event.setRequest(request);
+        event.setRevision(newRev);
+        event.setTask(task);
+        event.setActor(request.getRequester());
+        event.setEventType("RESUBMITTED");
+        eventRepository.save(event);
+        var audit = new AuditLogJpaEntity();
+        audit.setEventKey(eventKey);
+        audit.setRequest(request);
+        audit.setRevisionId(newRev.getId());
+        audit.setActor(request.getRequester());
+        audit.setAction("REQUEST_RESUBMITTED");
+        audit.setEntityType("REQUEST");
+        audit.setEntityId(requestId.toString());
+        auditLogRepository.save(audit);
+        editRepository.delete(edit);
+        requestRepository.flush();
+        var response = toDetailDto(request, null, requesterId);
+        receipts.complete(receipt, request, task, 200, response);
+        return response;
     }
 
     @Transactional
@@ -354,10 +399,14 @@ public class RequestService {
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<RequestSummaryDto> getMyRequests(Long requesterId, RequestStatus status, int page, int size) {
-        Page<RequestJpaEntity> requestPage = status == null
-                ? requestRepository.findByRequesterId(requesterId, PageRequest.of(page, size))
-                : requestRepository.findByRequesterIdAndStatus(requesterId, status, PageRequest.of(page, size));
+    public PageResponse<RequestSummaryDto> getMyRequests(Long requesterId, RequestStatus status, String workflow,
+                                                          java.time.LocalDate from, java.time.LocalDate to,
+                                                          int page, int size) {
+        var zone = java.time.ZoneId.of("Asia/Bangkok");
+        Page<RequestJpaEntity> requestPage = requestRepository.findOwned(requesterId, status, workflow,
+                from == null ? null : from.atStartOfDay(zone).toInstant(),
+                to == null ? null : to.plusDays(1).atStartOfDay(zone).toInstant(),
+                PageRequest.of(Math.max(0, page), Math.clamp(size, 1, 100)));
 
         List<RequestSummaryDto> dtos = requestPage.getContent().stream()
                 .map(r -> RequestSummaryDto.builder()
@@ -381,11 +430,129 @@ public class RequestService {
 
     @Transactional(readOnly = true)
     public RequestDetailDto getRequestDetail(Long requestId, Long requesterId) {
-        RequestJpaEntity request = requestRepository.findById(requestId)
-                .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
-
-        RequestEditJpaEntity edit = editRepository.findById(requestId).orElse(null);
+        var request = getReadableRequest(requestId, requesterId);
+        var edit = Objects.equals(request.getRequester().getId(), requesterId)
+                && authorization.currentActor(requesterId).has(RoleCode.ROLE_EMPLOYEE)
+                ? editRepository.findById(requestId).orElse(null) : null;
         return toDetailDto(request, edit, requesterId);
+    }
+
+    @Transactional
+    public RequestDetailDto migrateDraft(Long requestId, DraftVersionCommand command, Long requesterId, UUID key) {
+        var actor = authorization.lockForCommand(requesterId);
+        var receipt = key == null ? null : receipts.begin(requesterId, "MIGRATE_DRAFT", key, requestId,
+                command.targetVersionId(), command.requestVersion(), command.editVersion());
+        Long definitionId = requestRepository.findDefinitionId(requestId)
+                .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
+        var definition = definitions.lockForRequestUse(definitionId).orElseThrow();
+        var request = getOwnedRequest(requestId, requesterId);
+        authorization.requireEmployeeOwner(actor, requestId, request.getRequester().getId());
+        if (receipt != null && receipt.replay()) return receipts.response(receipt, RequestDetailDto.class);
+        var edit = editRepository.findById(requestId)
+                .orElseThrow(() -> new ConcurrencyConflictException("EDIT_STALE", "Không còn bản soạn thảo"));
+        if (request.getStatus() != RequestStatus.DRAFT || request.getFirstSubmittedAt() != null
+                || !command.requestVersion().equals(request.getLockVersion())
+                || !command.editVersion().equals(edit.getLockVersion())) {
+            throw new ConcurrencyConflictException("REQUEST_STALE", "Hồ sơ hoặc dữ liệu soạn thảo đã thay đổi");
+        }
+        var target = versionRepository.findById(command.targetVersionId())
+                .orElseThrow(() -> new EntityNotFoundException("Phiên bản quy trình", command.targetVersionId()));
+        if (!target.getWorkflowDefinition().getId().equals(definitionId)
+                || target.getStatus() != VersionStatus.PUBLISHED || !Boolean.TRUE.equals(definition.getIsActive())) {
+            throw new ConcurrencyConflictException("WORKFLOW_VERSION_CLOSED", "Phiên bản đích không còn nhận hồ sơ");
+        }
+        request.setWorkflowVersion(target);
+        requestRepository.flush();
+        var result = toDetailDto(request, edit, requesterId);
+        if (receipt != null) receipts.complete(receipt, request, null, 200, result);
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> getWorkingCopy(Long id, Long callerId) {
+        var request = getReadableRequest(id, callerId);
+        if (!Objects.equals(request.getRequester().getId(), callerId)
+                || !authorization.currentActor(callerId).has(RoleCode.ROLE_EMPLOYEE)) {
+            throw new EntityNotFoundException("Bản nháp", id);
+        }
+        var edit = editRepository.findById(id).orElseThrow(() -> new EntityNotFoundException("Bản nháp", id));
+        var result = new LinkedHashMap<String, Object>();
+        result.put("requestId", id.toString());
+        result.put("formData", readFormJson(edit.getFormData()));
+        result.put("requestVersion", request.getLockVersion());
+        result.put("editVersion", edit.getLockVersion());
+        result.put("updatedAt", edit.getUpdatedAt());
+        if (edit.getBaseRevision() != null) {
+            result.put("baseRevisionId", edit.getBaseRevision().getId().toString());
+            result.put("baseRevisionNo", edit.getBaseRevision().getRevisionNo());
+        }
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public Object getRevisions(Long id, Long revisionId, Long callerId) {
+        var request = getReadableRequest(id, callerId);
+        if (revisionId == null) return revisionRepository.findByRequestIdOrderByRevisionNoDesc(id).stream()
+                .map(revision -> revisionView(revision, false)).toList();
+        var revision = revisionRepository.findById(revisionId)
+                .filter(row -> id.equals(row.getRequest().getId()))
+                .orElseThrow(() -> new EntityNotFoundException("Revision", revisionId));
+        var result = revisionView(revision, true);
+        result.put("formSchema", readFormJson(request.getWorkflowVersion().getFormSchema()));
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<Map<String, Object>> getTimeline(Long id, Long revisionId, Long callerId, int page, int size) {
+        getReadableRequest(id, callerId);
+        var pageable = PageRequest.of(Math.max(0, page), Math.clamp(size, 1, 100));
+        var events = revisionId == null ? eventRepository.findByRequestIdOrderByCreatedAtDesc(id, pageable)
+                : eventRepository.findByRequestIdAndRevisionIdOrderByCreatedAtDesc(id, revisionId, pageable);
+        return PageResponse.from(events.map(event -> {
+            var result = new LinkedHashMap<String, Object>();
+            result.put("id", event.getId().toString());
+            result.put("eventKey", event.getEventKey());
+            result.put("requestId", id.toString());
+            result.put("eventType", event.getEventType());
+            result.put("createdAt", event.getCreatedAt());
+            result.put("reason", event.getReason());
+            result.put("details", Map.of());
+            if (event.getActor() != null) result.put("actorName", event.getActor().getFullName());
+            if (event.getRevision() != null) {
+                result.put("revisionId", event.getRevision().getId().toString());
+                result.put("revisionNo", event.getRevision().getRevisionNo());
+            }
+            if (event.getTask() != null) result.put("stepName", event.getTask().getWorkflowStep().getStepName());
+            return result;
+        }));
+    }
+
+    private Map<String, Object> revisionView(RequestRevisionJpaEntity revision, boolean includeForm) {
+        var result = new LinkedHashMap<String, Object>();
+        result.put("id", revision.getId().toString());
+        result.put("requestId", revision.getRequest().getId().toString());
+        result.put("revisionNo", revision.getRevisionNo());
+        result.put("submittedAt", revision.getSubmittedAt());
+        result.put("submittedByName", revision.getSubmittedBy().getFullName());
+        result.put("changedFields", readFormJson(revision.getChangedFields()));
+        result.put("restartRequired", revision.getRestartRequired());
+        result.put("resumeStepName", revision.getResumeStep().getStepName());
+        if (includeForm) result.put("formData", readFormJson(revision.getFormData()));
+        return result;
+    }
+
+    private RequestJpaEntity getReadableRequest(Long id, Long callerId) {
+        var caller = authorization.currentActor(callerId);
+        var request = requestRepository.findById(id).orElseThrow(() -> new EntityNotFoundException("Hồ sơ", id));
+        var task = taskRepository.findByRequestIdAndStatus(id, TaskStatus.PENDING).orElse(null);
+        var context = task == null ? null : new ContextualAuthorizationPolicy.TaskContext(
+                request.getRequester().getId(), task.getAssignee() == null ? null : task.getAssignee().getId(),
+                task.getCandidateGroup() == null ? null : task.getCandidateGroup().getId(),
+                task.getAssignmentState() == com.flowops.approvals.domain.AssignmentState.ASSIGNED,
+                task.getAssignmentState() == com.flowops.approvals.domain.AssignmentState.GROUP_OPEN, true);
+        authorization.requireRequestRead(caller, id, new ContextualAuthorizationPolicy.RequestContext(
+                request.getRequester().getId(), request.getFirstSubmittedAt() != null, context));
+        return request;
     }
 
     private RequestJpaEntity getOwnedRequest(Long requestId, Long requesterId) {

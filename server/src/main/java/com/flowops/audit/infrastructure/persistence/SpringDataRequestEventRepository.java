@@ -11,4 +11,5 @@ import java.util.List;
 public interface SpringDataRequestEventRepository extends JpaRepository<RequestEventJpaEntity, Long> {
     List<RequestEventJpaEntity> findByRequestIdOrderByCreatedAtAsc(Long requestId);
     Page<RequestEventJpaEntity> findByRequestIdOrderByCreatedAtDesc(Long requestId, Pageable pageable);
+    Page<RequestEventJpaEntity> findByRequestIdAndRevisionIdOrderByCreatedAtDesc(Long requestId, Long revisionId, Pageable pageable);
 }

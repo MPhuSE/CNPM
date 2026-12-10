@@ -80,14 +80,14 @@ export const organizationApi = {
 
   updateUser: (id: string, payload: UpdateUserPayload): Promise<OrgUser> =>
     apiClient<OrgUser>(`${ENDPOINTS.USERS}/${id}`, {
-      method: 'PUT',
+      method: 'PATCH',
       body: JSON.stringify(payload),
     }),
 
-  updateUserStatus: (id: string, isActive: boolean): Promise<OrgUser> =>
-    apiClient<OrgUser>(`${ENDPOINTS.USERS}/${id}/status`, {
+  updateUserStatus: (id: string, isActive: boolean, lockVersion: number): Promise<OrgUser> =>
+    apiClient<OrgUser>(`${ENDPOINTS.USERS}/${id}`, {
       method: 'PATCH',
-      body: JSON.stringify({ isActive }),
+      body: JSON.stringify({ isActive, lockVersion }),
     }),
 
   // Departments
@@ -109,12 +109,12 @@ export const organizationApi = {
 
   updateDepartment: (id: string, payload: UpdateDepartmentPayload): Promise<OrgDepartment> =>
     apiClient<OrgDepartment>(`${ENDPOINTS.DEPARTMENTS}/${id}`, {
-      method: 'PUT',
+      method: 'PATCH',
       body: JSON.stringify(payload),
     }),
 
   updateDepartmentStatus: (id: string, isActive: boolean): Promise<OrgDepartment> =>
-    apiClient<OrgDepartment>(`${ENDPOINTS.DEPARTMENTS}/${id}/status`, {
+    apiClient<OrgDepartment>(`${ENDPOINTS.DEPARTMENTS}/${id}`, {
       method: 'PATCH',
       body: JSON.stringify({ isActive }),
     }),
@@ -138,27 +138,34 @@ export const organizationApi = {
 
   updateApprovalGroup: (id: string, payload: UpdateApprovalGroupPayload): Promise<OrgApprovalGroup> =>
     apiClient<OrgApprovalGroup>(`${ENDPOINTS.APPROVAL_GROUPS}/${id}`, {
-      method: 'PUT',
+      method: 'PATCH',
       body: JSON.stringify(payload),
     }),
 
   updateApprovalGroupStatus: (id: string, isActive: boolean): Promise<OrgApprovalGroup> =>
-    apiClient<OrgApprovalGroup>(`${ENDPOINTS.APPROVAL_GROUPS}/${id}/status`, {
+    apiClient<OrgApprovalGroup>(`${ENDPOINTS.APPROVAL_GROUPS}/${id}`, {
       method: 'PATCH',
       body: JSON.stringify({ isActive }),
     }),
 
-  getGroupMembers: (groupId: string): Promise<GroupMember[]> =>
-    apiClient<GroupMember[]>(`${ENDPOINTS.APPROVAL_GROUPS}/${groupId}/members`),
+  getGroupMembers: async (groupId: string): Promise<GroupMember[]> =>
+    (await apiClient<OrgApprovalGroup>(`${ENDPOINTS.APPROVAL_GROUPS}/${groupId}`)).members,
 
-  addGroupMember: (groupId: string, userId: number): Promise<OrgApprovalGroup> =>
-    apiClient<OrgApprovalGroup>(`${ENDPOINTS.APPROVAL_GROUPS}/${groupId}/members`, {
-      method: 'POST',
-      body: JSON.stringify({ userId }),
-    }),
+  addGroupMember: (groupId: string, userId: string): Promise<OrgApprovalGroup> =>
+    updateGroupMembership(groupId, userId, true),
 
   removeGroupMember: (groupId: string, userId: string): Promise<OrgApprovalGroup> =>
-    apiClient<OrgApprovalGroup>(`${ENDPOINTS.APPROVAL_GROUPS}/${groupId}/members/${userId}`, {
-      method: 'DELETE',
-    }),
+    updateGroupMembership(groupId, userId, false),
 };
+
+async function updateGroupMembership(groupId: string, userId: string, add: boolean) {
+  const path = `${ENDPOINTS.APPROVAL_GROUPS}/${groupId}`;
+  const [group, user] = await Promise.all([apiClient<OrgApprovalGroup>(path), apiClient<OrgUser>(`${ENDPOINTS.USERS}/${userId}`)]);
+  const members = new Set(group.members.map((member) => member.id));
+  if (add) members.add(userId);
+  else members.delete(userId);
+  return apiClient<OrgApprovalGroup>(path, {
+    method: 'PATCH',
+    body: JSON.stringify({ memberIds: [...members], memberVersions: { [userId]: user.lockVersion } }),
+  });
+}

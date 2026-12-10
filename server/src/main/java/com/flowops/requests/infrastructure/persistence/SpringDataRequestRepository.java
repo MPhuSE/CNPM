@@ -10,6 +10,7 @@ import jakarta.persistence.LockModeType;
 import org.springframework.stereotype.Repository;
 
 import java.util.Optional;
+import java.time.Instant;
 
 @Repository
 public interface SpringDataRequestRepository extends JpaRepository<RequestJpaEntity, Long> {
@@ -21,6 +22,16 @@ public interface SpringDataRequestRepository extends JpaRepository<RequestJpaEnt
 
     Page<RequestJpaEntity> findByRequesterId(Long requesterId, Pageable pageable);
     Page<RequestJpaEntity> findByRequesterIdAndStatus(Long requesterId, RequestStatus status, Pageable pageable);
+    @Query("""
+            select r from RequestJpaEntity r
+            where r.requester.id = :owner
+              and (:status is null or r.status = :status)
+              and (:workflow is null or r.workflowVersion.workflowDefinition.code = :workflow)
+              and (cast(:from as timestamp) is null or coalesce(r.firstSubmittedAt,r.createdAt) >= :from)
+              and (cast(:until as timestamp) is null or coalesce(r.firstSubmittedAt,r.createdAt) < :until)
+            order by r.createdAt desc, r.id desc
+            """)
+    Page<RequestJpaEntity> findOwned(Long owner, RequestStatus status, String workflow, Instant from, Instant until, Pageable pageable);
     Optional<RequestJpaEntity> findByRequestCode(String requestCode);
     long countByStatus(RequestStatus status);
     long countByFirstSubmittedAtIsNotNull();

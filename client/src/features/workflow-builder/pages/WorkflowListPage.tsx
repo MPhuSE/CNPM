@@ -60,15 +60,14 @@ export const WorkflowListPage: React.FC = () => {
   }, [workflows, searchText]);
 
   const createWorkflowMutation = useMutation({
-    mutationFn: async () =>
-      apiClient<any>(ENDPOINTS.WORKFLOWS, {
+    mutationFn: async () => {
+      const created = await apiClient<{ id: string }>(ENDPOINTS.WORKFLOWS, {
         method: 'POST',
-        body: JSON.stringify({
-          code: creatingCode.trim(),
-          name: creatingName.trim(),
-          category: creatingCategory.trim() || 'General',
-        }),
-      }),
+        body: JSON.stringify({ code: creatingCode.trim(), name: creatingName.trim() }),
+      });
+      await apiClient(`${ENDPOINTS.WORKFLOWS}/${created.id}/versions`, { method: 'POST', body: '{}' });
+      return created;
+    },
     onSuccess: (created: any) => {
       setError(null);
       setNotice('Đã tạo quy trình mới với bản nháp (DRAFT).');

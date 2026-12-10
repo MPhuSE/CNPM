@@ -13,6 +13,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.UUID;
+import java.time.LocalDate;
 
 @RestController
 @RequestMapping("/api/v1/requests")
@@ -29,11 +30,14 @@ public class RequestController {
     @Operation(summary = "Lấy danh sách hồ sơ của người dùng hiện tại")
     public ResponseEntity<PageResponse<RequestSummaryDto>> getMyRequests(
             @RequestParam(required = false) RequestStatus status,
+            @RequestParam(required = false) String workflow,
+            @RequestParam(required = false) LocalDate from,
+            @RequestParam(required = false) LocalDate to,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
         Long requesterId = SecurityUtils.getRequiredCurrentUserId();
-        return ResponseEntity.ok(requestService.getMyRequests(requesterId, status, page, size));
+        return ResponseEntity.ok(requestService.getMyRequests(requesterId, status, workflow, from, to, page, size));
     }
 
     @GetMapping("/{id}")
@@ -45,12 +49,13 @@ public class RequestController {
 
     @PostMapping
     @Operation(summary = "Tạo bản nháp hồ sơ mới (DRAFT)")
-    public ResponseEntity<RequestDetailDto> createDraft(@Valid @RequestBody CreateDraftRequest request) {
+    public ResponseEntity<RequestDetailDto> createDraft(@Valid @RequestBody CreateDraftRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) UUID key) {
         Long requesterId = SecurityUtils.getRequiredCurrentUserId();
-        return ResponseEntity.status(HttpStatus.CREATED).body(requestService.createDraft(request, requesterId));
+        return ResponseEntity.status(HttpStatus.CREATED).body(requestService.createDraft(request, requesterId, key));
     }
 
-    @PatchMapping("/{id}/draft")
+    @PatchMapping({"/{id}/draft", "/{id}/edit"})
     @Operation(summary = "Cập nhật bản nháp hồ sơ")
     public ResponseEntity<RequestDetailDto> updateDraft(
             @PathVariable Long id,
@@ -58,6 +63,28 @@ public class RequestController {
     ) {
         Long requesterId = SecurityUtils.getRequiredCurrentUserId();
         return ResponseEntity.ok(requestService.updateDraft(id, dto, requesterId));
+    }
+
+    @GetMapping("/{id}/edit")
+    public Object getWorkingCopy(@PathVariable Long id) {
+        return requestService.getWorkingCopy(id, SecurityUtils.getRequiredCurrentUserId());
+    }
+
+    @GetMapping({"/{id}/revisions", "/{id}/revisions/{revisionId}"})
+    public Object getRevisions(@PathVariable Long id, @PathVariable(required = false) Long revisionId) {
+        return requestService.getRevisions(id, revisionId, SecurityUtils.getRequiredCurrentUserId());
+    }
+
+    @GetMapping("/{id}/timeline")
+    public Object getTimeline(@PathVariable Long id, @RequestParam(required = false) Long revisionId,
+                              @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        return requestService.getTimeline(id, revisionId, SecurityUtils.getRequiredCurrentUserId(), page, size);
+    }
+
+    @PostMapping("/{id}/draft-version")
+    public RequestDetailDto migrateDraft(@PathVariable Long id, @Valid @RequestBody DraftVersionCommand command,
+                                        @RequestHeader(value = "Idempotency-Key", required = false) UUID key) {
+        return requestService.migrateDraft(id, command, SecurityUtils.getRequiredCurrentUserId(), key);
     }
 
     @PostMapping("/{id}/submit")
@@ -75,10 +102,11 @@ public class RequestController {
     @Operation(summary = "Gửi lại hồ sơ sau khi bổ sung (RETURNED -> PENDING)")
     public ResponseEntity<RequestDetailDto> resubmitRequest(
             @PathVariable Long id,
+            @RequestHeader("Idempotency-Key") UUID key,
             @RequestBody ResubmitRequestDto dto
     ) {
         Long requesterId = SecurityUtils.getRequiredCurrentUserId();
-        return ResponseEntity.ok(requestService.resubmitRequest(id, dto, requesterId));
+        return ResponseEntity.ok(requestService.resubmitRequest(id, dto, requesterId, key));
     }
 
     @PostMapping("/{id}/cancel")

@@ -35,10 +35,10 @@ export const coordinationApi = {
     return apiClient<EligibleAssigneesResponse>(`${ENDPOINTS.TASKS}/${taskId}/eligible-assignees`);
   },
 
-  reassignTask: (taskId: string, payload: ReassignTaskPayload): Promise<void> => {
+  reassignTask: (taskId: string, payload: ReassignTaskPayload, idempotencyKey: string): Promise<void> => {
     return apiClient<void>(`${ENDPOINTS.TASKS}/${taskId}/reassign`, {
       method: 'POST',
-      idempotencyKey: crypto.randomUUID(),
+      idempotencyKey,
       body: JSON.stringify(payload),
     });
   },

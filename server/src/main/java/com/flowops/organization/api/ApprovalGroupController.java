@@ -40,6 +40,12 @@ public class ApprovalGroupController {
         return ResponseEntity.ok(approvalGroupService.getApprovalGroups(page, size));
     }
 
+    @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    public ApprovalGroupDto getApprovalGroup(@PathVariable Long id) {
+        return approvalGroupService.getApprovalGroup(id);
+    }
+
     @PostMapping
     @PreAuthorize("hasAuthority('ROLE_ADMIN')")
     @Operation(summary = "Tạo nhóm duyệt")

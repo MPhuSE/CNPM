@@ -19,6 +19,7 @@ public interface SpringDataWorkflowVersionRepository extends JpaRepository<Workf
     Optional<Long> findDefinitionId(Long id);
     Optional<WorkflowVersionJpaEntity> findFirstByWorkflowDefinitionIdOrderByVersionNoDesc(Long definitionId);
     Optional<WorkflowVersionJpaEntity> findByWorkflowDefinitionIdAndVersionNo(Long definitionId, Integer versionNo);
+    List<WorkflowVersionJpaEntity> findByWorkflowDefinitionIdOrderByVersionNoDesc(Long definitionId);
     Optional<WorkflowVersionJpaEntity> findByWorkflowDefinitionIdAndStatus(Long definitionId, VersionStatus status);
     List<WorkflowVersionJpaEntity> findByStatus(VersionStatus status);
 }

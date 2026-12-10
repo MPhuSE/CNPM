@@ -39,7 +39,7 @@ const PAGE_SIZE = 10;
 
 export const OrganizationPage: React.FC = () => {
   const queryClient = useQueryClient();
-  const { refreshUser } = useAuth();
+  const { refreshCurrentUser } = useAuth();
   const [tab, setTab] = useState<OrgTab>('users');
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -93,7 +93,7 @@ export const OrganizationPage: React.FC = () => {
 
   const handleAuthError = (err: unknown) => {
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-      refreshUser();
+      refreshCurrentUser();
     }
   };
 
@@ -205,8 +205,8 @@ export const OrganizationPage: React.FC = () => {
   });
 
   const toggleUserStatusMut = useMutation({
-    mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
-      organizationApi.updateUserStatus(id, isActive),
+    mutationFn: ({ id, isActive, lockVersion }: { id: string; isActive: boolean; lockVersion: number }) =>
+      organizationApi.updateUserStatus(id, isActive, lockVersion),
     onSuccess: (updated) => {
       setConfirmState(null);
       setConfirmError(null);
@@ -332,7 +332,7 @@ export const OrganizationPage: React.FC = () => {
         : `Bạn có chắc muốn kích hoạt lại tài khoản @${u.username} (${u.fullName})?`,
       confirmLabel: u.isActive ? 'Vô hiệu hóa' : 'Kích hoạt',
       variant: u.isActive ? 'danger' : 'primary',
-      onConfirm: () => toggleUserStatusMut.mutate({ id: u.id, isActive: !u.isActive }),
+      onConfirm: () => toggleUserStatusMut.mutate({ id: u.id, isActive: !u.isActive, lockVersion: u.lockVersion }),
     });
   };
 

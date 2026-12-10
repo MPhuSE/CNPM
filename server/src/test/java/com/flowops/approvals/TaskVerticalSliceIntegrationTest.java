@@ -18,10 +18,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.sql.DriverManager;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -32,9 +29,9 @@ import java.util.concurrent.Future;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@Testcontainers
 @SpringBootTest(
         classes = FlowOpsApplication.class,
         properties = {
@@ -42,23 +39,33 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
                 "flowops.auth.cookie.secure=false",
                 "flowops.auth.rate-limit.account-failures=100",
                 "flowops.auth.rate-limit.ip-attempts=100",
-                "spring.jpa.hibernate.ddl-auto=none"
+                "spring.jpa.hibernate.ddl-auto=validate"
         }
 )
 @AutoConfigureMockMvc
 class TaskVerticalSliceIntegrationTest {
 
-    @Container
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
-            .withDatabaseName("flowops_test")
-            .withUsername("flowops")
-            .withPassword("flowops");
+    static PostgreSQLContainer<?> postgres;
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
+        String url = System.getenv("FLOWOPS_VERTICAL_TEST_DB_URL");
+        if (url != null) {
+            registry.add("spring.datasource.url", () -> url);
+            registry.add("spring.datasource.username", () -> System.getenv("FLOWOPS_RUNTIME_TEST_DB_USER"));
+            registry.add("spring.datasource.password", () -> System.getenv("FLOWOPS_RUNTIME_TEST_DB_PASSWORD"));
+            return;
+        }
+        postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+        postgres.start();
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
+    }
+
+    @org.junit.jupiter.api.AfterAll
+    static void stopPostgres() {
+        if (postgres != null) postgres.stop();
     }
 
     @Autowired MockMvc mvc;
@@ -74,11 +81,6 @@ class TaskVerticalSliceIntegrationTest {
     @BeforeEach
     void setUp() throws Exception {
         if (!initialized) {
-            try (var conn = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
-                 var stmt = conn.createStatement()) {
-                stmt.execute("ALTER TABLE departments ADD COLUMN IF NOT EXISTS lock_version BIGINT NOT NULL DEFAULT 0");
-                stmt.execute("ALTER TABLE approval_groups ADD COLUMN IF NOT EXISTS lock_version BIGINT NOT NULL DEFAULT 0");
-            }
             String hash = encoder.encode(PASSWORD);
             for (String username : List.of("admin", "employee", "manager_alice", "finance_bob", "it_charlie")) {
                 UserJpaEntity u = users.findByUsername(username).orElseThrow();
@@ -123,20 +125,42 @@ class TaskVerticalSliceIntegrationTest {
                         .content("""
                                 {
                                   "workflowVersionId": "1",
-                                  "title": "Mua server E2E",
-                                  "formData": { "item": "Server Dell", "quantity": 1, "amount": 25000000 }
+                                  "title": "Mua server E2E"
                                 }
                                 """))
                 .andExpect(status().isCreated())
                 .andReturn();
         String requestId = mapper.readTree(draftRes.getResponse().getContentAsString()).get("id").asText();
 
+        var saved = mvc.perform(patch("/api/v1/requests/" + requestId + "/draft")
+                        .header("Authorization", "Bearer " + employeeToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"requestVersion":0,"editVersion":0,"formData":{"item":"Server Dell","quantity":1,"amount":"25000000"}}
+                                """))
+                .andExpect(status().isOk()).andReturn();
+        var savedDraft = mapper.readTree(saved.getResponse().getContentAsString());
+
         mvc.perform(post("/api/v1/requests/" + requestId + "/submit")
                         .header("Authorization", "Bearer " + employeeToken)
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"requestVersion\": 0}"))
+                        .content(mapper.createObjectNode().put("requestVersion", savedDraft.path("requestVersion").asLong())
+                                .put("editVersion", savedDraft.path("editVersion").asLong()).toString()))
                 .andExpect(status().isOk());
+
+        mvc.perform(get("/api/v1/requests")
+                        .param("workflow", "PROCUREMENT")
+                        .header("Authorization", "Bearer " + employeeToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.total").value(1));
+        mvc.perform(get("/api/v1/requests/" + requestId + "/revisions")
+                        .header("Authorization", "Bearer " + employeeToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$[0].revisionNo").value(1));
+        mvc.perform(get("/api/v1/workflows/1").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.versions[0].status").value("PUBLISHED"));
 
         // 2. Manager Alice sees task in personal Inbox (scope=mine)
         MvcResult aliceInbox = mvc.perform(get("/api/v1/tasks?scope=mine")
@@ -147,13 +171,13 @@ class TaskVerticalSliceIntegrationTest {
         assertTrue(aliceItems.size() >= 1);
         String step1TaskId = aliceItems.get(0).get("id").asText();
 
-        // 3. Employee (requester) & Charlie (non-assignee) get 403 NO_ACCESS on Task Detail
+        // 3. Task detail is hidden from callers without current visibility
         mvc.perform(get("/api/v1/tasks/" + step1TaskId)
                         .header("Authorization", "Bearer " + employeeToken))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isNotFound());
         mvc.perform(get("/api/v1/tasks/" + step1TaskId)
                         .header("Authorization", "Bearer " + charlieToken))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isNotFound());
 
         // 4. Alice views Task Detail -> checks revisionId, taskVersion, requestVersion, allowedActions
         MvcResult aliceDetailRes = mvc.perform(get("/api/v1/tasks/" + step1TaskId)

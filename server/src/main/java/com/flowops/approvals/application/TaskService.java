@@ -93,22 +93,24 @@ public class TaskService {
     private final CommandReceipts receipts;
 
     @Transactional(readOnly = true)
-    public PageResponse<TaskSummaryDto> getTasks(String scope, AssignmentState assignmentState, Long callerId, int page, int size) {
+    public PageResponse<TaskSummaryDto> getTasks(String scope, AssignmentState assignmentState, Boolean overdue,
+                                                  Long callerId, int page, int size) {
         var caller = authorization.currentActor(callerId);
         Page<TaskJpaEntity> taskPage;
 
-        var pageable = PageRequest.of(page, size);
+        var pageable = PageRequest.of(Math.max(0, page), Math.clamp(size, 1, 100));
+        var now = Instant.now();
         if (assignmentState == AssignmentState.NEEDS_ASSIGNMENT) {
             if (!caller.has(RoleCode.ROLE_ADMIN)) {
                 throw new ForbiddenActionException("ACCESS_DENIED", "Hàng đợi điều phối chỉ dành cho quản trị viên");
             }
-            taskPage = taskRepository.findByAssignmentStateAndStatus(assignmentState, TaskStatus.PENDING, pageable);
+            taskPage = taskRepository.findCoordinationTasks(assignmentState, overdue, now, pageable);
         } else if (!caller.has(RoleCode.ROLE_APPROVER)) {
             taskPage = Page.empty(pageable);
         } else if ("group".equalsIgnoreCase(scope)) {
-            taskPage = taskRepository.findGroupOpenTasks(AssignmentState.GROUP_OPEN, TaskStatus.PENDING, callerId, pageable);
+            taskPage = taskRepository.findGroupOpenTasks(AssignmentState.GROUP_OPEN, TaskStatus.PENDING, callerId, overdue, now, pageable);
         } else {
-            taskPage = taskRepository.findEligibleAssignedTasks(callerId, pageable);
+            taskPage = taskRepository.findEligibleAssignedTasks(callerId, overdue, now, pageable);
         }
 
         List<TaskSummaryDto> dtos = taskPage.getContent().stream()

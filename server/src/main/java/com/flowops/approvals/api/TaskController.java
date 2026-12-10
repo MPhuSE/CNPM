@@ -28,11 +28,12 @@ public class TaskController {
     public ResponseEntity<PageResponse<TaskSummaryDto>> getTasks(
             @RequestParam(defaultValue = "mine") String scope,
             @RequestParam(required = false) AssignmentState assignmentState,
+            @RequestParam(required = false) Boolean overdue,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
         Long callerId = SecurityUtils.getRequiredCurrentUserId();
-        return ResponseEntity.ok(taskService.getTasks(scope, assignmentState, callerId, page, size));
+        return ResponseEntity.ok(taskService.getTasks(scope, assignmentState, overdue, callerId, page, size));
     }
 
     @GetMapping("/{id}")

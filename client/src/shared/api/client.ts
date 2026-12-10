@@ -7,10 +7,14 @@ let authEpoch = 0;
 let logoutEpoch = 0;
 let loggedOut = false;
 
+type SessionClearedListener = () => void;
+const sessionClearedListeners = new Set<SessionClearedListener>();
+
 export const tokenStorage = {
   getToken: () => inMemoryToken,
   setToken: (token: string | null) => {
     authEpoch++;
+    const hadToken = inMemoryToken !== null;
     if (token === null) {
       logoutEpoch++;
       loggedOut = true;
@@ -18,6 +22,15 @@ export const tokenStorage = {
       loggedOut = false;
     }
     inMemoryToken = token;
+    if (token === null && hadToken) {
+      sessionClearedListeners.forEach((listener) => {
+        try {
+          listener();
+        } catch {
+          // Isolate listener errors
+        }
+      });
+    }
   },
   beginLogout: () => {
     authEpoch++;
@@ -25,6 +38,12 @@ export const tokenStorage = {
     loggedOut = true;
   },
   getLogoutEpoch: () => logoutEpoch,
+  subscribeSessionCleared: (listener: SessionClearedListener) => {
+    sessionClearedListeners.add(listener);
+    return () => {
+      sessionClearedListeners.delete(listener);
+    };
+  },
 };
 
 export class ApiError extends Error {
@@ -32,15 +51,21 @@ export class ApiError extends Error {
   details?: { field?: string; reason?: string }[];
   traceId?: string;
   status: number;
+  isNetworkError: boolean;
 
-  constructor(status: number, errorData: ApiErrorResponse) {
+  constructor(status: number, errorData: ApiErrorResponse, isNetworkError = false) {
     super(errorData.message || 'Lỗi xử lý yêu cầu');
     this.name = 'ApiError';
     this.status = status;
     this.code = errorData.code || 'UNKNOWN_ERROR';
     this.details = errorData.details;
     this.traceId = errorData.traceId;
+    this.isNetworkError = isNetworkError;
   }
+}
+
+export function isNetworkApiError(error: unknown): boolean {
+  return error instanceof ApiError && (error.isNetworkError || error.code === 'NETWORK_ERROR');
 }
 
 interface RequestOptions extends RequestInit {
@@ -86,7 +111,9 @@ async function fetchWithOptionalTimeout(
 
 export async function apiClient<T>(url: string, options: RequestOptions = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
-  headers.set('Content-Type', 'application/json');
+  if (!headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
   const authCommand = [ENDPOINTS.LOGIN, ENDPOINTS.REFRESH, ENDPOINTS.LOGOUT, ENDPOINTS.PASSWORD].includes(url);
   if (authCommand) headers.set('X-FlowOps-CSRF', '1');
 
@@ -108,7 +135,7 @@ export async function apiClient<T>(url: string, options: RequestOptions = {}): P
     options.timeoutMs
   );
 
-  // Handle 401: attempt token refresh once
+  // Handle 401: attempt token refresh once for safe read methods
   const method = (options.method || 'GET').toUpperCase();
   if (response.status === 401 && (method === 'GET' || method === 'HEAD') && !authCommand && !loggedOut) {
     if (!refreshPromise) {
@@ -166,5 +193,6 @@ export async function apiClient<T>(url: string, options: RequestOptions = {}): P
     return {} as T;
   }
 
-  return response.json();
+  const body = await response.text();
+  return (body ? JSON.parse(body) : undefined) as T;
 }

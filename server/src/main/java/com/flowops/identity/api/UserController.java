@@ -39,6 +39,12 @@ public class UserController {
         return ResponseEntity.ok(userService.getUsers(page, size, search, role, isActive));
     }
 
+    @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    public UserDto getUser(@PathVariable Long id) {
+        return userService.getUser(id);
+    }
+
     @PostMapping
     @PreAuthorize("hasAuthority('ROLE_ADMIN')")
     @Operation(summary = "Tạo tài khoản với mật khẩu ban đầu và vai trò")

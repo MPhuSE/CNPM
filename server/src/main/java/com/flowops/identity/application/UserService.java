@@ -65,6 +65,12 @@ public class UserService {
         );
     }
 
+    @Transactional(readOnly = true)
+    public UserDto getUser(Long id) {
+        return userRepository.findById(id).map(this::toDto)
+                .orElseThrow(() -> new com.flowops.shared.domain.EntityNotFoundException("Người dùng", id));
+    }
+
     public UserDto toDto(UserJpaEntity entity) {
         return UserDto.builder()
                 .id(String.valueOf(entity.getId()))

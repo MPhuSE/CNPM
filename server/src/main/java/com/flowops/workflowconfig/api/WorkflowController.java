@@ -44,6 +44,12 @@ public class WorkflowController {
     }
 
 
+    @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    public WorkflowConfigService.DefinitionDetail getDefinition(@PathVariable Long id) {
+        return workflowConfigService.getDefinitionDetail(id);
+    }
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public WorkflowSummaryDto createDefinition(@Valid @RequestBody CreateDefinition command) {
