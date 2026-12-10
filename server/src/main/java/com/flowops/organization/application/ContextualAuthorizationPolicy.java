@@ -16,7 +16,7 @@ import java.util.Set;
 public class ContextualAuthorizationPolicy {
     public enum Operation {
         REQUEST_LIST, REQUEST_READ, REQUEST_WRITE, TASK_LIST, TASK_READ,
-        TASK_CLAIM, TASK_DECIDE, TASK_REASSIGN
+        TASK_CLAIM, TASK_DECIDE, TASK_REASSIGN, INCIDENT_RECOVER
     }
 
     public record Actor(long id, Set<RoleCode> roles, Set<Long> activeGroupIds) {
@@ -150,6 +150,10 @@ public class ContextualAuthorizationPolicy {
 
     public void requireReassignAdmin(Actor actor, long taskId) {
         requireRole(actor, RoleCode.ROLE_ADMIN, "TASK", String.valueOf(taskId), Operation.TASK_REASSIGN);
+    }
+
+    public void requireRecoveryAdmin(Actor actor, long incidentId) {
+        requireRole(actor, RoleCode.ROLE_ADMIN, "INCIDENT", String.valueOf(incidentId), Operation.INCIDENT_RECOVER);
     }
 
     private void requireRole(Actor actor, RoleCode role, String type, String id, Operation operation) {

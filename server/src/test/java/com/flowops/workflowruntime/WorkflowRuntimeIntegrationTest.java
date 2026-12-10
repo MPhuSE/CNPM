@@ -32,6 +32,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
@@ -40,8 +42,10 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(classes = FlowOpsApplication.class, properties = {
@@ -232,7 +236,8 @@ class WorkflowRuntimeIntegrationTest {
                     try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
                         var cancel = new CancelRequestDto();
                         cancel.setReason("No longer needed");
-                        executor.submit(() -> requests.cancelRequest(id, cancel, EMPLOYEE))
+                        cancel.setRequestVersion(version(id));
+                        executor.submit(() -> requests.cancelRequest(id, cancel, EMPLOYEE, UUID.randomUUID()))
                                 .get(10, TimeUnit.SECONDS);
                     } catch (Exception ex) {
                         throw new AssertionError("Could not cancel between transactions", ex);
@@ -248,6 +253,266 @@ class WorkflowRuntimeIntegrationTest {
         assertEquals(0, count("revision_approvals", id));
     }
 
+    @Test
+    void oneHundredDecisionsCommitOnceThenRetryReplaysOnlyTheWinner() throws Exception {
+        String approver = login(MANAGER, "manager_alice");
+        String employee = employeeToken();
+        long id = send(1, procurement("9999999"));
+        long task = pendingTask(id);
+        var snapshot = claim(task);
+        var body = decisionBody(snapshot, "APPROVE", null);
+        String path = "/api/v1/tasks/" + task + "/decisions";
+        var keys = java.util.stream.IntStream.range(0, 100).mapToObj(index -> UUID.randomUUID()).toList();
+        assertEquals(100, java.util.Set.copyOf(keys).size());
+        assertEquals(403, command(path, employee, UUID.randomUUID(), body));
+        var before = effects(id);
+
+        long start = System.nanoTime();
+        var results = race(keys.stream().<java.util.concurrent.Callable<Integer>>map(
+                key -> () -> command(path, approver, key, body)).toList());
+        var histogram = new TreeMap<Integer, Integer>();
+        results.forEach(status -> histogram.merge(status, 1, Integer::sum));
+        assertEquals(Map.of(200, 1, 409, 99), histogram);
+        assertEquals("APPROVED", requestStatus(id));
+        var after = effects(id);
+        assertEquals(before.get("tasks"), after.get("tasks"));
+        for (String table : List.of("revision_approvals", "request_events", "audit_logs", "notifications", "command_receipts")) {
+            assertEquals(before.get(table) + 1, after.get(table), table);
+        }
+        UUID winner = keys.get(results.indexOf(200));
+        assertEquals(200, command(path, approver, winner, body));
+        assertEquals(409, command(path, approver, winner, decisionBody(snapshot, "REJECT", "Changed")));
+        assertEquals(after, effects(id));
+        System.out.printf("SPRINT3_RACE db=%s commands=%d http=%s durationMs=%d before=%s after=%s%n",
+                jdbc.queryForObject("show server_version", String.class), keys.size(), histogram,
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), before, after);
+    }
+
+    @Test
+    void twoClaimsAndReassignVersusDecisionUseSameSnapshotSafely() throws Exception {
+        String finance = login(FINANCE, "finance_bob");
+        String other = login(2L, "approver");
+        String admin = login(1L, "admin");
+        jdbc.update("insert into approval_group_members (group_id, user_id, assigned_by) values (1, 2, 1)");
+        try {
+            long id = send(1, procurement("10000000"));
+            approve(pendingTask(id), MANAGER);
+            long task = pendingTask(id);
+            String url = "/api/v1/tasks/" + task;
+            var snapshot = claim(task);
+            var body = mapper.valueToTree(snapshot);
+            UUID firstKey = UUID.randomUUID();
+            UUID secondKey = UUID.randomUUID();
+            var outcomes = race(List.of(
+                    () -> command(url + "/claim", finance, firstKey, body),
+                    () -> command(url + "/claim", other, secondKey, body)));
+            assertEquals(List.of(200, 409), outcomes.stream().sorted().toList());
+            boolean financeWon = outcomes.get(0) == 200;
+            assertEquals(200, command(url + "/claim", financeWon ? finance : other,
+                    financeWon ? firstKey : secondKey, body));
+            assertEquals(1, countAction("request_events", "event_type", "CLAIMED", id));
+
+            var claimed = claim(task);
+            jdbc.update("update tasks set due_at = now() - interval '1 minute' where id = ?", task);
+            var due = jdbc.queryForObject("select due_at from tasks where id = ?", java.sql.Timestamp.class, task);
+            var move = mapper.createObjectNode().put("newAssigneeId", financeWon ? "2" : "5")
+                    .put("reason", "Coverage").put("requestVersion", claimed.getRequestVersion())
+                    .put("taskVersion", claimed.getTaskVersion());
+            UUID moveKey = UUID.randomUUID();
+            var contested = race(List.of(
+                    () -> command(url + "/reassign", admin, moveKey, move),
+                    () -> command(url + "/decisions", financeWon ? finance : other, UUID.randomUUID(),
+                            decisionBody(claimed, "APPROVE", null))));
+            assertEquals(1, contested.stream().filter(status -> status == 200).count());
+            assertEquals(due, jdbc.queryForObject("select due_at from tasks where id = ?", java.sql.Timestamp.class, task));
+            assertEquals(1L, jdbc.queryForObject("select candidate_group_id from tasks where id = ?", Long.class, task));
+            if (contested.get(0) == 200) {
+                assertEquals(List.of(200, 403), contested);
+                assertEquals(200, command(url + "/reassign", admin, moveKey, move));
+                assertEquals(1, countAction("audit_logs", "action", "REASSIGNED", id));
+                assertEquals(1, countAction("notifications", "notification_type", "TASK_OVERDUE", id));
+            } else {
+                assertEquals(List.of(409, 200), contested);
+            }
+            System.out.printf("SPRINT3_RACE claim=%s reassign-vs-decision=%s%n", outcomes, contested);
+        } finally {
+            jdbc.update("delete from approval_group_members where group_id = 1 and user_id = 2");
+        }
+    }
+
+    @Test
+    void cancelAndTerminalApproveHaveMutuallyExclusiveResults() throws Exception {
+        String employee = employeeToken();
+        String approver = login(MANAGER, "manager_alice");
+        long id = send(1, procurement("9999999"));
+        long task = pendingTask(id);
+        var snapshot = claim(task);
+        var cancelBody = mapper.createObjectNode().put("requestVersion", snapshot.getRequestVersion()).put("reason", "Cancelled");
+        UUID cancelKey = UUID.randomUUID();
+        String cancelUrl = "/api/v1/requests/" + id + "/cancel";
+        var outcomes = race(List.of(
+                () -> command(cancelUrl, employee, cancelKey, cancelBody),
+                () -> command("/api/v1/tasks/" + task + "/decisions", approver, UUID.randomUUID(),
+                        decisionBody(snapshot, "APPROVE", null))));
+        assertEquals(List.of(200, 409), outcomes.stream().sorted().toList());
+        assertEquals(outcomes.get(0) == 200 ? "CANCELLED" : "APPROVED", requestStatus(id));
+        if (outcomes.get(0) == 200) assertEquals(200, command(cancelUrl, employee, cancelKey, cancelBody));
+        assertEquals(1, countAction("request_events", "event_type", "CANCELLED", id)
+                + countAction("request_events", "event_type", "APPROVE", id));
+        System.out.printf("SPRINT3_RACE cancel-vs-approve=%s%n", outcomes);
+    }
+
+    @Test
+    void recoveryOnlyReopensTheSameDecisionContextAndCanBeReplayed() throws Exception {
+        String admin = login(1L, "admin");
+        String approver = login(MANAGER, "manager_alice");
+        String employee = employeeToken();
+        long id = send(1, procurement("9999999"));
+        long task = pendingTask(id);
+        var before = claim(task);
+        String decideUrl = "/api/v1/tasks/" + task + "/decisions";
+        var decision = decisionBody(before, "APPROVE", null);
+        doThrow(new IllegalArgumentException("invalid typed rule")).when(rules).evaluate(anyString(), anyString(), anyString());
+        assertEquals(422, command(decideUrl, approver, UUID.randomUUID(), decision));
+        assertEquals(409, command(decideUrl, approver, UUID.randomUUID(), decision));
+        Long incident = jdbc.queryForObject("select id from workflow_incidents where request_id = ? and status = 'OPEN'",
+                Long.class, id);
+        String recoverUrl = "/api/v1/incidents/" + incident + "/recover";
+        var recover = mapper.createObjectNode().put("requestVersion", before.getRequestVersion()).put("reason", "Routing service restored");
+        UUID recoveryKey = UUID.randomUUID();
+        assertEquals(403, command(recoverUrl, employee, UUID.randomUUID(), recover));
+        assertEquals(422, command(recoverUrl, admin, recoveryKey, recover));
+        assertEquals("PENDING", requestStatus(id));
+        doCallRealMethod().when(rules).evaluate(anyString(), anyString(), anyString());
+        assertEquals(204, command(recoverUrl, admin, recoveryKey, recover));
+        assertEquals(204, command(recoverUrl, admin, recoveryKey, recover));
+        assertEquals(409, command(recoverUrl, admin, UUID.randomUUID(), recover));
+        assertEquals(0, count("revision_approvals", id));
+        assertEquals(1, countAction("audit_logs", "action", "ROUTING_RECOVERED", id));
+        assertEquals(task, pendingTask(id));
+        assertEquals(before.getRevisionId(), claim(task).getRevisionId());
+        assertEquals(409, command(decideUrl, approver, UUID.randomUUID(), decision));
+        assertEquals(200, command(decideUrl, approver, UUID.randomUUID(), decisionBody(claim(task), "APPROVE", null)));
+        assertEquals("APPROVED", requestStatus(id));
+    }
+
+    @Test
+    void organizationRoleRevocationReconcilesTaskAndBlocksDecision() throws Exception {
+        String admin = login(1L, "admin");
+        String approver = login(MANAGER, "manager_alice");
+        long id = send(1, procurement("9999999"));
+        long task = pendingTask(id);
+        var snapshot = claim(task);
+        Long userVersion = jdbc.queryForObject("select lock_version from users where id = ?", Long.class, MANAGER);
+        try {
+            mvc.perform(patch("/api/v1/users/{id}", MANAGER).header("Authorization", "Bearer " + admin)
+                    .contentType("application/json").content("""
+                            {"lockVersion":%d,"roles":["ROLE_EMPLOYEE"]}
+                            """.formatted(userVersion))).andExpect(status().isOk());
+            assertNeedsAssignment(id);
+            assertEquals(403, command("/api/v1/tasks/" + task + "/decisions", approver, UUID.randomUUID(),
+                    decisionBody(snapshot, "APPROVE", null)));
+            assertEquals(1, countAction("audit_logs", "action", "ASSIGNMENT_REVOKED", id));
+        } finally {
+            jdbc.update("insert into user_roles (user_id, role_id, assigned_by) values (?, 3, 1) on conflict do nothing", MANAGER);
+        }
+    }
+
+    @Test
+    void adminCannotReplaceSnapshotManagerAndReturnNeedsReason() throws Exception {
+        String admin = login(1L, "admin");
+        String approver = login(MANAGER, "manager_alice");
+        long id = send(1, procurement("9999999"));
+        long task = pendingTask(id);
+        var snapshot = claim(task);
+        String url = "/api/v1/tasks/" + task;
+        var move = mapper.createObjectNode().put("newAssigneeId", "5").put("reason", "Coverage")
+                .put("requestVersion", snapshot.getRequestVersion()).put("taskVersion", snapshot.getTaskVersion());
+        assertEquals(422, command(url + "/reassign", admin, UUID.randomUUID(), move));
+        assertEquals(403, command(url + "/decisions", admin, UUID.randomUUID(), decisionBody(snapshot, "APPROVE", null)));
+        assertEquals(422, command(url + "/decisions", approver, UUID.randomUUID(),
+                decisionBody(snapshot, "REQUEST_CHANGES", " ")));
+        assertEquals(200, command(url + "/decisions", approver, UUID.randomUUID(),
+                decisionBody(snapshot, "REQUEST_CHANGES", "Update budget")));
+        assertEquals("RETURNED", requestStatus(id));
+        assertEquals(1, count("request_edits", id));
+    }
+
+    @Test
+    void groupReconciliationPreservesDueAtAndNotifiesOverdueReassignmentOnce() throws Exception {
+        String admin = login(1L, "admin");
+        String finance = login(FINANCE, "finance_bob");
+        long id = send(1, procurement("10000000"));
+        approve(pendingTask(id), MANAGER);
+        long task = pendingTask(id);
+        jdbc.update("update tasks set due_at = now() - interval '1 minute' where id = ?", task);
+        var due = jdbc.queryForObject("select due_at from tasks where id = ?", java.sql.Timestamp.class, task);
+        String url = "/api/v1/tasks/" + task;
+        var open = claim(task);
+        String groupUrl = "/api/v1/approval-groups/1";
+        try {
+            mvc.perform(patch(groupUrl).header("Authorization", "Bearer " + admin)
+                    .contentType("application/json").content("{\"isActive\":false}")).andExpect(status().isOk());
+            assertNeedsAssignment(id);
+            assertEquals(403, command(url + "/claim", finance, UUID.randomUUID(), mapper.valueToTree(open)));
+            mvc.perform(patch(groupUrl).header("Authorization", "Bearer " + admin)
+                    .contentType("application/json").content("{\"isActive\":true}")).andExpect(status().isOk());
+            var current = claim(task);
+            var move = mapper.createObjectNode().put("newAssigneeId", "5").put("reason", "SLA coverage")
+                    .put("requestVersion", current.getRequestVersion()).put("taskVersion", current.getTaskVersion());
+            UUID key = UUID.randomUUID();
+            assertEquals(200, command(url + "/reassign", admin, key, move));
+            assertEquals(200, command(url + "/reassign", admin, key, move));
+            assertEquals(due, jdbc.queryForObject("select due_at from tasks where id = ?", java.sql.Timestamp.class, task));
+            assertEquals(1, countAction("notifications", "notification_type", "TASK_OVERDUE", id));
+            assertEquals(1, countAction("audit_logs", "action", "GROUP_ASSIGNMENT_REOPENED", id));
+            assertEquals(1, countAction("audit_logs", "action", "REASSIGNED", id));
+            assertEquals(200, command(url + "/decisions", finance, UUID.randomUUID(),
+                    decisionBody(claim(task), "REJECT", "Budget exhausted")));
+            assertEquals("REJECTED", requestStatus(id));
+        } finally {
+            jdbc.update("update approval_groups set is_active = true where id = 1");
+        }
+    }
+
+    private List<Integer> race(List<java.util.concurrent.Callable<Integer>> participants) throws Exception {
+        var barrier = new CyclicBarrier(participants.size());
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var futures = participants.stream().map(command -> executor.submit(() -> {
+                barrier.await(20, TimeUnit.SECONDS);
+                return command.call();
+            })).toList();
+            var results = new java.util.ArrayList<Integer>();
+            for (var future : futures) results.add(future.get(90, TimeUnit.SECONDS));
+            return results;
+        }
+    }
+
+    private int command(String path, String token, UUID key, com.fasterxml.jackson.databind.JsonNode body) throws Exception {
+        return mvc.perform(post(path).header("Authorization", "Bearer " + token)
+                .header("Idempotency-Key", key.toString()).contentType("application/json")
+                .content(body.toString())).andReturn().getResponse().getStatus();
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode decisionBody(ClaimTaskRequest snapshot, String action, String reason) {
+        return mapper.createObjectNode().put("taskVersion", snapshot.getTaskVersion())
+                .put("requestVersion", snapshot.getRequestVersion()).put("revisionId", snapshot.getRevisionId())
+                .put("action", action).put("reason", reason);
+    }
+
+    private Map<String, Integer> effects(long id) {
+        Map<String, Integer> result = new TreeMap<>();
+        for (String table : List.of("tasks", "revision_approvals", "request_events", "audit_logs", "notifications", "command_receipts")) {
+            result.put(table, count(table, id));
+        }
+        return result;
+    }
+
+    private int countAction(String table, String column, String action, long id) {
+        return jdbc.queryForObject("select count(*) from " + table + " where request_id = ? and " + column + " = ?",
+                Integer.class, id, action);
+    }
+
     private void assertNeedsAssignment(long id) {
         assertEquals("PENDING", requestStatus(id));
         assertEquals("NEEDS_ASSIGNMENT", jdbc.queryForObject(
@@ -258,12 +523,16 @@ class WorkflowRuntimeIntegrationTest {
     }
 
     private String employeeToken() throws Exception {
+        return login(EMPLOYEE, "employee");
+    }
+
+    private String login(long userId, String username) throws Exception {
         String password = UUID.randomUUID().toString();
-        jdbc.update("update users set password_hash = ? where id = ?", passwords.encode(password), EMPLOYEE);
+        jdbc.update("update users set password_hash = ? where id = ?", passwords.encode(password), userId);
         var response = mvc.perform(post("/api/v1/auth/login")
                         .header("Origin", "http://localhost:5173")
                         .header("X-FlowOps-CSRF", "1").contentType("application/json")
-                        .content(mapper.createObjectNode().put("username", "employee").put("password", password).toString()))
+                        .content(mapper.createObjectNode().put("username", username).put("password", password).toString()))
                 .andExpect(status().isOk()).andReturn().getResponse();
         return mapper.readTree(response.getContentAsString()).get("accessToken").asText();
     }
@@ -304,15 +573,36 @@ class WorkflowRuntimeIntegrationTest {
 
     private void finishGroup(long id, long approver) {
         long taskId = pendingTask(id);
-        assertThrows(ForbiddenActionException.class, () -> tasks.claimTask(taskId, new ClaimTaskRequest(), EMPLOYEE));
-        tasks.claimTask(taskId, new ClaimTaskRequest(), approver);
+        assertThrows(ForbiddenActionException.class, () -> tasks.claimTask(taskId, claim(taskId), EMPLOYEE, UUID.randomUUID()));
+        tasks.claimTask(taskId, claim(taskId), approver, UUID.randomUUID());
         approve(taskId, approver);
     }
 
     private void approve(long taskId, long approver) {
         var decision = new DecisionTaskRequest();
         decision.setAction(TaskAction.APPROVE);
-        tasks.decideTask(taskId, decision, approver);
+        var snapshot = claim(taskId);
+        decision.setTaskVersion(snapshot.getTaskVersion());
+        decision.setRequestVersion(snapshot.getRequestVersion());
+        decision.setRevisionId(snapshot.getRevisionId());
+        tasks.decideTask(taskId, decision, approver, UUID.randomUUID());
+    }
+
+    private Long version(long requestId) {
+        return jdbc.queryForObject("select lock_version from requests where id = ?", Long.class, requestId);
+    }
+
+    private ClaimTaskRequest claim(long taskId) {
+        return jdbc.queryForObject("""
+                select t.lock_version, r.lock_version, t.revision_id from tasks t
+                join requests r on r.id = t.request_id where t.id = ?
+                """, (row, index) -> {
+            var command = new ClaimTaskRequest();
+            command.setTaskVersion(row.getLong(1));
+            command.setRequestVersion(row.getLong(2));
+            command.setRevisionId(row.getString(3));
+            return command;
+        }, taskId);
     }
 
     private long pendingTask(long requestId) {

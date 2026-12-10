@@ -77,7 +77,7 @@ public class GroupMembershipService {
             apply(group, user, actor, false, impact, false);
         }
         members.flush();
-        impact.reconcileUser(user.getId(), disabled, lostApprover, groupsToRemove);
+        impact.reconcileUser(user.getId(), disabled, lostApprover, groupsToRemove, actor.getId());
     }
 
     public MembershipDelta replaceForGroup(ApprovalGroupJpaEntity group, Set<Long> requested,
@@ -118,7 +118,7 @@ public class GroupMembershipService {
         user.setUpdatedAt(Instant.now()); // Force user @Version on membership-only updates.
         users.saveAndFlush(user);
         if (notifyImpact) impact.reconcileGroup(group.getId(), false, add ? Set.of() : Set.of(user.getId()),
-                add ? Set.of(user.getId()) : Set.of());
+                add ? Set.of(user.getId()) : Set.of(), actor.getId());
         audit.write(actor, add ? "GROUP_MEMBER_ADDED" : "GROUP_MEMBER_REMOVED", "APPROVAL_GROUP",
                 group.getId(), Map.of("userId", String.valueOf(user.getId())));
     }

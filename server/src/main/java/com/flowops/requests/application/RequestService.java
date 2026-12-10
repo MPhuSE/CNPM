@@ -28,7 +28,8 @@ import com.flowops.workflowconfig.infrastructure.persistence.WorkflowVersionJpaE
 import com.flowops.workflowruntime.application.WorkflowEngine;
 import com.flowops.workflowruntime.application.WorkflowTaskWriter;
 import com.flowops.workflowconfig.infrastructure.persistence.SpringDataWorkflowDefinitionRepository;
-import com.flowops.operations.infrastructure.persistence.SpringDataCommandReceiptRepository;
+import com.flowops.operations.application.CommandReceipts;
+import com.flowops.organization.application.ContextualAuthorizationPolicy;
 import com.flowops.identity.application.OrganizationPolicyLock;
 import com.flowops.shared.domain.ConcurrencyConflictException;
 import org.springframework.data.domain.Page;
@@ -38,16 +39,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.*;
 
 @Service
 public class RequestService {
     public RequestService(SpringDataRequestRepository requestRepository, SpringDataRequestRevisionRepository revisionRepository, SpringDataRequestEditRepository editRepository, SpringDataWorkflowVersionRepository versionRepository, SpringDataTaskRepository taskRepository, SpringDataUserRepository userRepository, SpringDataIncidentRepository incidentRepository, SpringDataRequestEventRepository eventRepository, SpringDataAuditLogRepository auditLogRepository, WorkflowEngine workflowEngine, WorkflowTaskWriter taskWriter, ObjectMapper objectMapper, WorkflowValidator workflowValidator,
-                          SpringDataCommandReceiptRepository receipts, OrganizationPolicyLock policyLock,
-                          SpringDataWorkflowDefinitionRepository definitions) {
+                          CommandReceipts receipts, OrganizationPolicyLock policyLock,
+                          SpringDataWorkflowDefinitionRepository definitions, ContextualAuthorizationPolicy authorization) {
         this.requestRepository = requestRepository;
         this.revisionRepository = revisionRepository;
         this.editRepository = editRepository;
@@ -62,6 +60,7 @@ public class RequestService {
         this.receipts = receipts;
         this.policyLock = policyLock;
         this.definitions = definitions;
+        this.authorization = authorization;
         this.objectMapper = objectMapper;
         this.workflowValidator = workflowValidator;
     }
@@ -78,10 +77,10 @@ public class RequestService {
     private final SpringDataAuditLogRepository auditLogRepository;
     private final WorkflowEngine workflowEngine;
     private final WorkflowTaskWriter taskWriter;
-    private final SpringDataCommandReceiptRepository receipts;
+    private final CommandReceipts receipts;
     private final OrganizationPolicyLock policyLock;
     private final SpringDataWorkflowDefinitionRepository definitions;
-    private static final String SUBMIT = "SUBMIT";
+    private final ContextualAuthorizationPolicy authorization;
     private final ObjectMapper objectMapper;
     private final WorkflowValidator workflowValidator;
 
@@ -158,28 +157,17 @@ public class RequestService {
 
     @Transactional
     public RequestDetailDto submitRequest(Long requestId, SubmitRequestDto dto, Long requesterId, UUID commandKey) {
-        policyLock.lockShared();
+        var actor = authorization.lockForCommand(requesterId);
+        var receipt = receipts.beginSubmit(requesterId, commandKey, requestId, dto.getRequestVersion(), dto.getEditVersion());
         Long definitionId = requestRepository.findDefinitionId(requestId)
                 .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
         var definition = definitions.lockForRequestUse(definitionId)
                 .orElseThrow(() -> new EntityNotFoundException("Quy trình", definitionId));
-        RequestJpaEntity request = getOwnedRequest(requestId, requesterId);
-        UserJpaEntity requester = request.getRequester();
-        if (!Boolean.TRUE.equals(requester.getIsActive()) || requester.getRoles().stream()
-                .noneMatch(role -> "ROLE_EMPLOYEE".equals(role.getCode()))) {
-            throw new ForbiddenActionException("ACCESS_DENIED", "Chỉ nhân viên đang hoạt động được gửi hồ sơ");
-        }
-
-        String hash = hashSubmit(requestId, dto);
-        boolean reserved = receipts.reserve(requesterId, SUBMIT, commandKey, hash, requestId) == 1;
-        var receipt = receipts.findByActorIdAndCommandTypeAndClientKey(requesterId, SUBMIT, commandKey)
-                .orElseThrow();
-        if (!reserved) {
-            if (!hash.equals(receipt.getPayloadHash())) {
-                throw new ConcurrencyConflictException("IDEMPOTENCY_KEY_REUSED", "Khóa gửi đã được dùng cho dữ liệu khác");
-            }
-            return readSubmitResponse(receipt.getResponseBody());
-        }
+        var request = requestRepository.lockById(requestId)
+                .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
+        var requester = request.getRequester();
+        authorization.requireEmployeeOwner(actor, requestId, requester.getId());
+        if (receipt.replay()) return receipts.response(receipt, RequestDetailDto.class);
 
         if (request.getStatus() != RequestStatus.DRAFT
                 || !Objects.equals(dto.getRequestVersion(), request.getLockVersion())) {
@@ -256,31 +244,8 @@ public class RequestService {
         editRepository.delete(edit);
         requestRepository.flush();
         var response = toDetailDto(request, null, requesterId);
-        receipt.setTask(task);
-        receipt.setResponseCode(200);
-        receipt.setResponseBody(objectMapper.valueToTree(response).toString());
-        receipt.setCompletedAt(now);
+        receipts.complete(receipt, request, task, 200, response);
         return response;
-    }
-
-    private String hashSubmit(Long requestId, SubmitRequestDto dto) {
-        // The typed command contains only these three values, in a fixed order.
-        String canonical = requestId + ":" + dto.getRequestVersion() + ":" + dto.getEditVersion();
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("SHA-256 unavailable", ex);
-        }
-    }
-
-    private RequestDetailDto readSubmitResponse(String responseBody) {
-        try {
-            if (responseBody == null) throw new IllegalStateException("Incomplete submit receipt");
-            return objectMapper.readValue(responseBody, RequestDetailDto.class);
-        } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("Invalid submit receipt", ex);
-        }
     }
 
     @Transactional
@@ -329,35 +294,63 @@ public class RequestService {
     }
 
     @Transactional
-    public RequestDetailDto cancelRequest(Long requestId, CancelRequestDto dto, Long requesterId) {
-        RequestJpaEntity request = getOwnedRequest(requestId, requesterId);
+    public RequestDetailDto cancelRequest(Long requestId, CancelRequestDto dto, Long requesterId, UUID key) {
+        var actor = authorization.lockForCommand(requesterId);
+        String reason = dto.getReason().strip();
+        var receipt = receipts.begin(requesterId, "CANCEL", key, requestId, dto.getRequestVersion(), reason);
+        var request = requestRepository.lockById(requestId)
+                .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
+        authorization.requireEmployeeOwner(actor, requestId, request.getRequester().getId());
+        if (receipt.replay()) return receipts.response(receipt, RequestDetailDto.class);
 
-        if (request.getStatus() == RequestStatus.APPROVED ||
-                request.getStatus() == RequestStatus.REJECTED ||
-                request.getStatus() == RequestStatus.CANCELLED) {
-            throw new BusinessRuleException("INVALID_STATE", "Hồ sơ đã kết thúc không thể hủy");
+        if (!Objects.equals(dto.getRequestVersion(), request.getLockVersion())
+                || (request.getStatus() != RequestStatus.DRAFT && request.getStatus() != RequestStatus.PENDING
+                && request.getStatus() != RequestStatus.RETURNED)) {
+            throw new ConcurrencyConflictException("REQUEST_STALE", "Hồ sơ đã thay đổi hoặc đã kết thúc");
         }
 
+        var task = taskRepository.lockPendingByRequestId(requestId).orElse(null);
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         request.setStatus(RequestStatus.CANCELLED);
-        request.setCancelReason(dto.getReason());
-        Instant cancelledAt = Instant.now();
-        request.setCompletedAt(cancelledAt);
-        request = requestRepository.save(request);
-
-        // Close any pending task
-        taskRepository.findByRequestIdAndStatus(requestId, TaskStatus.PENDING)
-                .ifPresent(t -> {
-                    t.setStatus(TaskStatus.CANCELLED);
-                    t.setCompletedAt(Instant.now());
-                    taskRepository.save(t);
-                });
-
+        request.setCancelReason(reason);
+        request.setCompletedAt(now);
+        if (task != null) {
+            task.setStatus(TaskStatus.CANCELLED);
+            task.setCompletedAt(now);
+        }
         incidentRepository.findAllByRequestIdAndStatus(requestId, "OPEN").forEach(incident -> {
             incident.setStatus("CLOSED_CANCELLED");
-            incident.setClosedAt(cancelledAt);
-            incident.setResolutionReason(dto.getReason());
+            incident.setClosedAt(now);
+            incident.setResolutionReason(reason);
         });
-        return toDetailDto(request, null, requesterId);
+
+        var revision = request.getCurrentRevision();
+        UUID eventKey = UUID.randomUUID();
+        var event = new RequestEventJpaEntity();
+        event.setEventKey(eventKey);
+        event.setRequest(request);
+        event.setRevision(revision);
+        event.setTask(task);
+        event.setActor(request.getRequester());
+        event.setEventType("CANCELLED");
+        event.setReason(reason);
+        eventRepository.save(event);
+
+        var audit = new AuditLogJpaEntity();
+        audit.setEventKey(eventKey);
+        audit.setActor(request.getRequester());
+        audit.setRequest(request);
+        audit.setRevisionId(revision == null ? null : revision.getId());
+        audit.setAction("REQUEST_CANCELLED");
+        audit.setEntityType("REQUEST");
+        audit.setEntityId(requestId.toString());
+        audit.setDetails(objectMapper.createObjectNode().put("reason", reason).toString());
+        auditLogRepository.save(audit);
+
+        requestRepository.flush();
+        var response = toDetailDto(request, null, requesterId);
+        receipts.complete(receipt, request, task, 200, response);
+        return response;
     }
 
     @Transactional(readOnly = true)

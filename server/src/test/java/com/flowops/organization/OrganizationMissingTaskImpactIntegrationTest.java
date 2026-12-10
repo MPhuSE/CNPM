@@ -28,6 +28,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @Testcontainers
 @SpringBootTest(classes = FlowOpsApplication.class, properties = {
         "spring.jpa.hibernate.ddl-auto=validate", "flowops.auth.bcrypt-strength=4",
+        "flowops.approvals.reconcile-task-impact=false",
         "flowops.auth.cookie.secure=false", "flowops.auth.rate-limit.account-failures=100",
         "flowops.auth.rate-limit.ip-attempts=100"})
 @AutoConfigureMockMvc

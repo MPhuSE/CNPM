@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useCommandKey } from '@/shared/api/useCommandKey';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { taskApi } from '../api/taskApi';
@@ -18,6 +19,8 @@ export const TaskDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
+  const claimKey = useCommandKey();
+  const decisionKey = useCommandKey();
 
   const [decisionModalOpen, setDecisionModalOpen] = useState(false);
   const [selectedAction, setSelectedAction] = useState<TaskAction | null>(null);
@@ -32,7 +35,7 @@ export const TaskDetailPage: React.FC = () => {
     }
   };
 
-  const { data: task, isLoading } = useQuery({
+  const { data: task, isLoading, error: taskError } = useQuery({
     queryKey: ['task-detail', id],
     queryFn: () => taskApi.getTaskDetail(id!),
     enabled: !!id,
@@ -40,16 +43,12 @@ export const TaskDetailPage: React.FC = () => {
 
   const claimMutation = useMutation({
     mutationFn: () => {
-      const idempotencyKey = crypto.randomUUID();
-      return taskApi.claimTask(
-        id!,
-        {
-          taskVersion: task!.taskVersion,
-          requestVersion: task!.requestVersion,
-          revisionId: task!.revisionId,
-        },
-        idempotencyKey
-      );
+      const payload = {
+        taskVersion: task!.taskVersion,
+        requestVersion: task!.requestVersion,
+        revisionId: task!.revisionId,
+      };
+      return taskApi.claimTask(id!, payload, claimKey(id!, payload));
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['task-detail', id] });
@@ -66,18 +65,14 @@ export const TaskDetailPage: React.FC = () => {
 
   const decisionMutation = useMutation({
     mutationFn: () => {
-      const idempotencyKey = crypto.randomUUID();
-      return taskApi.decideTask(
-        id!,
-        {
-          action: selectedAction!,
-          reason: reason.trim() || null,
-          taskVersion: task!.taskVersion,
-          requestVersion: task!.requestVersion,
-          revisionId: task!.revisionId,
-        },
-        idempotencyKey
-      );
+      const payload = {
+        action: selectedAction!,
+        reason: reason.trim() || null,
+        taskVersion: task!.taskVersion,
+        requestVersion: task!.requestVersion,
+        revisionId: task!.revisionId,
+      };
+      return taskApi.decideTask(id!, payload, decisionKey(id!, payload));
     },
     onSuccess: () => {
       setDecisionModalOpen(false);
@@ -96,8 +91,11 @@ export const TaskDetailPage: React.FC = () => {
     },
   });
 
-  if (isLoading || !task) {
+  if (isLoading) {
     return <LoadingSpinner label="Đang tải chi tiết nhiệm vụ..." />;
+  }
+  if (taskError || !task) {
+    return <Alert variant="error">Không thể xem nhiệm vụ. Nhiệm vụ có thể đã được xử lý hoặc giao cho người khác.</Alert>;
   }
 
   const meta = getTaskStatusMeta(task.status, task.assignmentState);

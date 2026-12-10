@@ -14,9 +14,9 @@ public interface SpringDataCommandReceiptRepository extends JpaRepository<Comman
 
     @Modifying
     @Query(value = """
-            INSERT INTO command_receipts (actor_id, command_type, client_key, payload_hash, request_id)
-            VALUES (:actorId, :commandType, :clientKey, :payloadHash, :requestId)
+            INSERT INTO command_receipts (actor_id, command_type, client_key, payload_hash)
+            VALUES (:actorId, :commandType, :clientKey, :payloadHash)
             ON CONFLICT (actor_id, command_type, client_key) DO NOTHING
             """, nativeQuery = true)
-    int reserve(Long actorId, String commandType, UUID clientKey, String payloadHash, Long requestId);
+    int reserve(Long actorId, String commandType, UUID clientKey, String payloadHash);
 }

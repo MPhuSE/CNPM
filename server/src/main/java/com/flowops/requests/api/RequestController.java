@@ -85,10 +85,11 @@ public class RequestController {
     @Operation(summary = "Hủy hồ sơ")
     public ResponseEntity<RequestDetailDto> cancelRequest(
             @PathVariable Long id,
+            @RequestHeader("Idempotency-Key") UUID commandKey,
             @Valid @RequestBody CancelRequestDto dto
     ) {
         Long requesterId = SecurityUtils.getRequiredCurrentUserId();
-        return ResponseEntity.ok(requestService.cancelRequest(id, dto, requesterId));
+        return ResponseEntity.ok(requestService.cancelRequest(id, dto, requesterId, commandKey));
     }
 
 }

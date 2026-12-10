@@ -187,7 +187,7 @@ class OrganizationIntegrationTest {
         int auditBefore = jdbc.queryForObject("select count(*) from audit_logs where entity_type = 'USER' and entity_id = ?",
                 Integer.class, created.getId());
         doThrow(new IllegalStateException("task impact failed")).when(taskImpact)
-                .reconcileUser(eq(id), eq(true), anyBoolean(), anySet());
+                .reconcileUser(eq(id), eq(true), anyBoolean(), anySet(), eq(1L));
         assertThrows(IllegalStateException.class, () -> users.patch(id,
                 json("{\"lockVersion\":" + created.getLockVersion() + ",\"isActive\":false}"), 1L));
         assertTrue(userRepository.findById(id).orElseThrow().getIsActive());
@@ -388,11 +388,11 @@ class OrganizationIntegrationTest {
             assertEquals(Set.of(secondId), Set.copyOf(jdbc.queryForList(
                     "select user_id from approval_group_members where group_id = ?", Long.class, groupId)));
             return null;
-        }).when(taskImpact).reconcileGroup(eq(groupId), eq(false), eq(Set.of(firstId)), eq(Set.of(secondId)));
+        }).when(taskImpact).reconcileGroup(eq(groupId), eq(false), eq(Set.of(firstId)), eq(Set.of(secondId)), eq(1L));
         long firstVersion = userRepository.findById(firstId).orElseThrow().getLockVersion();
         groups.patch(groupId, json("{\"memberIds\":[\"" + secondId + "\"],\"memberVersions\":{\""
                 + firstId + "\":" + firstVersion + ",\"" + secondId + "\":" + second.getLockVersion() + "}}"), 1L);
-        verify(taskImpact, times(1)).reconcileGroup(eq(groupId), eq(false), eq(Set.of(firstId)), eq(Set.of(secondId)));
+        verify(taskImpact, times(1)).reconcileGroup(eq(groupId), eq(false), eq(Set.of(firstId)), eq(Set.of(secondId)), eq(1L));
         assertEquals(2, jdbc.queryForObject("select count(*) from audit_logs where action = 'APPROVAL_GROUP_UPDATED' "
                 + "and entity_id = ? and details::text like '%\"before\"%' and details::text like '%\"after\"%'",
                 Integer.class, String.valueOf(groupId)));
@@ -419,7 +419,7 @@ class OrganizationIntegrationTest {
         assertEquals(0, jdbc.queryForObject("select count(*) from approval_group_members where group_id = ?",
                 Integer.class, groupId));
         assertFalse(groups.patch(groupId, json("{\"isActive\":false}"), 1L).getIsActive());
-        verify(taskImpact).reconcileGroup(eq(groupId), eq(true), eq(Set.of()), eq(Set.of()));
+        verify(taskImpact).reconcileGroup(eq(groupId), eq(true), eq(Set.of()), eq(Set.of()), eq(1L));
     }
 
     @Test

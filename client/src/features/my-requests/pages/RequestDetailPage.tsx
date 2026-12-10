@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
+import { useCommandKey } from '@/shared/api/useCommandKey';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { requestApi } from '../api/requestApi';
@@ -16,13 +17,14 @@ export const RequestDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const submitKey = useCommandKey();
+  const cancelKey = useCommandKey();
 
   const [formData, setFormData] = useState<Record<string, any>>({});
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
-  const lastSubmit = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const { data: request, isLoading } = useQuery({
     queryKey: ['request-detail', id],
@@ -64,11 +66,7 @@ export const RequestDetailPage: React.FC = () => {
         requestVersion: request!.requestVersion,
         editVersion: request!.editVersion ?? 0,
       };
-      const fingerprint = JSON.stringify([id, payload.requestVersion, payload.editVersion]);
-      if (lastSubmit.current?.fingerprint !== fingerprint) {
-        lastSubmit.current = { fingerprint, key: crypto.randomUUID() };
-      }
-      return requestApi.submitRequest(id!, payload, lastSubmit.current.key);
+      return requestApi.submitRequest(id!, payload, submitKey(id!, payload));
     },
     onSuccess: (submitted) => {
       setActionError(null);
@@ -101,15 +99,8 @@ export const RequestDetailPage: React.FC = () => {
 
   const cancelMutation = useMutation({
     mutationFn: () => {
-      const idempotencyKey = crypto.randomUUID();
-      return requestApi.cancelRequest(
-        id!,
-        {
-          requestVersion: request!.requestVersion,
-          reason: cancelReason,
-        },
-        idempotencyKey
-      );
+      const payload = { requestVersion: request!.requestVersion, reason: cancelReason.trim() };
+      return requestApi.cancelRequest(id!, payload, cancelKey(id!, payload));
     },
     onSuccess: () => {
       setCancelModalOpen(false);

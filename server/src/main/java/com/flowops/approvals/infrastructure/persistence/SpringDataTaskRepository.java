@@ -23,7 +23,15 @@ public interface SpringDataTaskRepository extends JpaRepository<TaskJpaEntity, L
     @Query("select t.request.id from TaskJpaEntity t where t.id = :id")
     Optional<Long> findRequestId(Long id);
 
-    Page<TaskJpaEntity> findByAssigneeIdAndStatus(Long assigneeId, TaskStatus status, Pageable pageable);
+    @Query("""
+            select t from TaskJpaEntity t left join t.candidateGroup g
+            where t.assignee.id = :assigneeId and t.status = 'PENDING' and t.assignmentState = 'ASSIGNED'
+                and t.request.requester.id <> :assigneeId
+                and (g.id is null or (g.isActive = true and exists (
+                    select m.id from ApprovalGroupMemberJpaEntity m where m.group.id = g.id and m.user.id = :assigneeId
+                )))
+            """)
+    Page<TaskJpaEntity> findEligibleAssignedTasks(Long assigneeId, Pageable pageable);
     
     @Query("""
             select t from TaskJpaEntity t join t.candidateGroup g join g.members m
@@ -35,6 +43,16 @@ public interface SpringDataTaskRepository extends JpaRepository<TaskJpaEntity, L
     Page<TaskJpaEntity> findByAssignmentStateAndStatus(AssignmentState assignmentState, TaskStatus status, Pageable pageable);
 
     Optional<TaskJpaEntity> findByRequestIdAndStatus(Long requestId, TaskStatus status);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from TaskJpaEntity t where t.request.id = :requestId and t.status = 'PENDING'")
+    Optional<TaskJpaEntity> lockPendingByRequestId(Long requestId);
+
+    @Query("select t.request.id from TaskJpaEntity t where t.status = 'PENDING' and t.assignee.id = :userId order by t.request.id")
+    List<Long> findPendingRequestIdsForAssignee(Long userId);
+
+    @Query("select t.request.id from TaskJpaEntity t where t.status = 'PENDING' and t.candidateGroup.id = :groupId order by t.request.id")
+    List<Long> findPendingRequestIdsForGroup(Long groupId);
 
     long countByStatus(TaskStatus status);
     long countByAssignmentStateAndStatus(AssignmentState state, TaskStatus status);

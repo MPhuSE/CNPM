@@ -12,6 +12,12 @@ components:
       scheme: bearer
       bearerFormat: JWT
   parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+      description: Reuse the key and exact input for retries of the same command.
     Origin:
       name: Origin
       in: header
@@ -543,19 +549,6 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/ContextNotFound' }
         '409': { $ref: '#/components/responses/ContextConflict' }
-  /api/v1/requests/{id}/submit:
-    post:
-      summary: Submit the Employee owner's draft
-      description: Current ownership and ROLE_EMPLOYEE are checked under the shared policy guard. Request owner integration pending.
-      x-flowops-integration: pending-request-owner
-      security: [{ bearerAuth: [] }]
-      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
-      responses:
-        '200': { description: Submitted request }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/ContextNotFound' }
-        '409': { $ref: '#/components/responses/ContextConflict' }
   /api/v1/requests/{id}/resubmit:
     post:
       summary: Resubmit the Employee owner's returned request
@@ -571,24 +564,36 @@ paths:
         '409': { $ref: '#/components/responses/ContextConflict' }
   /api/v1/requests/{id}/cancel:
     post:
-      summary: Cancel the Employee owner's request
-      description: Current ownership and ROLE_EMPLOYEE are checked under the shared policy guard. Request owner integration pending.
-      x-flowops-integration: pending-request-owner
+      summary: Cancel a request as its Employee owner
+      description: Cancels the pending task and closes open incidents under the request lock.
       security: [{ bearerAuth: [] }]
-      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestVersion, reason]
+              properties:
+                requestVersion: { type: integer, format: int64, minimum: 0 }
+                reason: { type: string, minLength: 1 }
       responses:
-        '200': { description: Cancelled request }
+        '200': { description: Cancelled request detail or its stored replay }
+        '400': { description: Invalid or missing required input }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/ContextNotFound' }
-        '409': { $ref: '#/components/responses/ContextConflict' }
+        '409': { description: Stale snapshot, invalid state or key reused with different input }
   /api/v1/tasks:
     get:
-      summary: List currently eligible Approver tasks
-      description: Active ROLE_APPROVER; mine requires current assignee and, for group-origin tasks, current active membership; group requires current active membership. Exclude self-approval in SQL before page/count. Approvals owner integration pending.
-      x-flowops-integration: pending-approvals-owner
+      summary: List eligible tasks or the Admin coordination queue
+      description: Active ROLE_APPROVER; mine requires current assignee and, for group-origin tasks, current active membership; group requires current active membership. Exclude self-approval in SQL before page/count.
       security: [{ bearerAuth: [] }]
       parameters:
+        - { name: assignmentState, in: query, schema: { type: string, enum: [NEEDS_ASSIGNMENT] }, description: Admin coordination queue }
         - { name: scope, in: query, schema: { type: string, enum: [mine, group], default: mine } }
         - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
         - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
@@ -599,8 +604,7 @@ paths:
   /api/v1/tasks/{id}:
     get:
       summary: Read a currently eligible Approver task
-      description: No Admin-only task detail or historical decision grant. Allowed actions derive from current policy. Approvals owner integration pending.
-      x-flowops-integration: pending-approvals-owner
+      description: No Admin-only task detail or historical decision grant. Allowed actions derive from current policy.
       security: [{ bearerAuth: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
       responses:
@@ -609,43 +613,113 @@ paths:
         '404': { $ref: '#/components/responses/ContextNotFound' }
   /api/v1/tasks/{id}/claim:
     post:
-      summary: Claim a task as a current eligible group member
-      description: Shared policy guard and current active ROLE_APPROVER/membership/self-approval checks precede task state/version checks. Approvals owner integration pending.
-      x-flowops-integration: pending-approvals-owner
+      summary: Claim a task as an eligible group member
+      description: The caller must be an active Approver in the source group and differ from the requester.
       security: [{ bearerAuth: [] }]
-      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestVersion, taskVersion, revisionId]
+              properties:
+                requestVersion: { type: integer, format: int64, minimum: 0 }
+                taskVersion: { type: integer, format: int64, minimum: 0 }
+                revisionId: { type: string, pattern: '^[0-9]{1,19}$' }
       responses:
-        '200': { description: Claimed task }
+        '200': { description: Claimed task detail or its stored replay }
+        '400': { description: Invalid or missing required input }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/ContextNotFound' }
-        '409': { $ref: '#/components/responses/ContextConflict' }
+        '409': { description: Stale snapshot, invalid state or key reused with different input }
   /api/v1/tasks/{id}/decisions:
     post:
-      summary: Decide an assigned task as its current eligible Approver
-      description: Shared policy guard and current active ROLE_APPROVER/assignee/group-origin membership/self-approval checks precede task state/version checks. Admin role alone does not authorize a decision. Approvals owner integration pending.
-      x-flowops-integration: pending-approvals-owner
+      summary: Decide a task as its current eligible assignee
+      description: REJECT and REQUEST_CHANGES require a nonblank reason. REQUEST_CHANGES also requires the step to allow it.
       security: [{ bearerAuth: [] }]
-      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestVersion, taskVersion, revisionId, action]
+              properties:
+                requestVersion: { type: integer, format: int64, minimum: 0 }
+                taskVersion: { type: integer, format: int64, minimum: 0 }
+                revisionId: { type: string, pattern: '^[0-9]{1,19}$' }
+                action: { type: string, enum: [APPROVE, REJECT, REQUEST_CHANGES] }
+                reason: { type: string, nullable: true }
       responses:
-        '200': { description: Decision committed }
+        '200': { description: Decision committed or replayed }
+        '400': { description: Invalid or missing required input }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/ContextNotFound' }
-        '409': { $ref: '#/components/responses/ContextConflict' }
+        '409': { description: Stale snapshot, invalid state or key reused with different input }
+        '422': { description: Invalid decision or routing error }
   /api/v1/tasks/{id}/reassign:
     post:
-      summary: Reassign a task as current active Admin
-      description: Admin can coordinate but not claim or decide by Admin role alone. Shared policy guard rechecks current Admin role in the command transaction. Approvals owner integration pending.
-      x-flowops-integration: pending-approvals-owner
+      summary: Reassign a pending task as Admin
+      description: Keeps the current due date and source group. The new assignee must have approval authority for this step.
       security: [{ bearerAuth: [] }]
-      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestVersion, taskVersion, newAssigneeId, reason]
+              properties:
+                requestVersion: { type: integer, format: int64, minimum: 0 }
+                taskVersion: { type: integer, format: int64, minimum: 0 }
+                newAssigneeId: { type: string, pattern: '^[0-9]{1,19}$' }
+                reason: { type: string, minLength: 1 }
       responses:
-        '200': { description: Task reassigned }
+        '200': { description: Reassignment committed or replayed }
+        '400': { description: Invalid or missing required input }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/ContextNotFound' }
-        '409': { $ref: '#/components/responses/ContextConflict' }
+        '409': { description: Stale snapshot, invalid state or key reused with different input }
+        '422': { description: Assignee is ineligible }
+  /api/v1/incidents/{id}/recover:
+    post:
+      summary: Recover an open routing incident as Admin
+      description: Revalidates the pinned step and revision. A successful recovery clears the incident and requires a fresh Approver decision.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestVersion, reason]
+              properties:
+                requestVersion: { type: integer, format: int64, minimum: 0 }
+                reason: { type: string, minLength: 1 }
+      responses:
+        '204': { description: Routing incident resolved or replayed }
+        '400': { description: Invalid or missing required input }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+        '409': { description: Stale snapshot, invalid state or key reused with different input }
+        '422': { description: Routing remains invalid }
   /api/v1/auth/login:
     post:
       summary: Login and create a session

@@ -55,21 +55,23 @@ public class WorkflowTaskWriter {
                     "Nhiệm vụ mới cần phê duyệt");
             case GROUP_OPEN -> notify(assignments.eligibleGroupMembers(task.getCandidateGroup(), request),
                     task, eventKey, "TASK_ASSIGNED", "Nhiệm vụ nhóm cần nhận việc");
-            case NEEDS_ASSIGNMENT -> {
-                var incident = new WorkflowIncidentJpaEntity();
-                incident.setRequest(request);
-                incident.setRevision(revision);
-                incident.setWorkflowVersion(request.getWorkflowVersion());
-                incident.setStep(step);
-                incident.setTask(task);
-                incident.setIncidentType("ASSIGNMENT_REQUIRED");
-                incident.setOperationKey(eventKey);
-                incident.setErrorCode("MISSING_APPROVER");
-                incidents.save(incident);
-                notifyAdmins(task, eventKey, "ASSIGNMENT_REQUIRED", "Hồ sơ cần phân công");
-            }
+            case NEEDS_ASSIGNMENT -> flagMissingAssignment(task, eventKey);
         }
         return task;
+    }
+
+    public void flagMissingAssignment(TaskJpaEntity task, UUID eventKey) {
+        var incident = new WorkflowIncidentJpaEntity();
+        incident.setRequest(task.getRequest());
+        incident.setRevision(task.getRevision());
+        incident.setWorkflowVersion(task.getWorkflowVersion());
+        incident.setStep(task.getWorkflowStep());
+        incident.setTask(task);
+        incident.setIncidentType("ASSIGNMENT_REQUIRED");
+        incident.setOperationKey(eventKey);
+        incident.setErrorCode("MISSING_APPROVER");
+        incidents.save(incident);
+        notifyAdmins(task, eventKey, "ASSIGNMENT_REQUIRED", "Hồ sơ cần phân công");
     }
 
     public void notifyAdmins(TaskJpaEntity task, UUID eventKey, String type, String title) {

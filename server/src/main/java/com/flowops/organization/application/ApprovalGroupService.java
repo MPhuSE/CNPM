@@ -89,7 +89,7 @@ public class ApprovalGroupService {
         }
         approvalGroupRepository.saveAndFlush(group);
         if (activeChanged || delta.changed())
-            impact.requireAdapter().reconcileGroup(id, !active, delta.removed(), delta.added());
+            impact.requireAdapter().reconcileGroup(id, !active, delta.removed(), delta.added(), actor.getId());
         audit.write(actor, "APPROVAL_GROUP_UPDATED", "APPROVAL_GROUP", id,
                 OrganizationAuditWriter.change(before, snapshot(group, memberships.memberIdsForGroup(id))));
         return toDto(group);

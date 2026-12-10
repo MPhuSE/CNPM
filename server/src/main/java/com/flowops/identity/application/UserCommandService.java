@@ -131,7 +131,7 @@ public class UserCommandService {
             memberships.removeAllForUser(user, actor, !afterActive, lostApprover);
         else if (desiredGroups != null) memberships.replaceForUser(user, desiredGroups, actor);
         if ((activeChanged || rolesChanged) && !((activeChanged && !afterActive) || lostApprover))
-            impact.requireAdapter().reconcileUser(id, false, false, Set.of());
+            impact.requireAdapter().reconcileUser(id, false, false, Set.of(), actor.getId());
         audit.write(actor, "USER_UPDATED", "USER", id,
                 OrganizationAuditWriter.change(before, snapshot(user, afterRoles, memberships.groupIdsForUser(id))));
         return dto(user, afterRoles);

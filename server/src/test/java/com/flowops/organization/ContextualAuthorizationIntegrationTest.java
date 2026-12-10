@@ -205,7 +205,7 @@ class ContextualAuthorizationIntegrationTest {
             exclusiveHeld.countDown();
             await(release);
             return null;
-        }).when(taskImpact).reconcileUser(eq(actorId), eq(false), eq(true), anySet());
+        }).when(taskImpact).reconcileUser(eq(actorId), eq(false), eq(true), anySet(), eq(1L));
         try (var pool = Executors.newFixedThreadPool(2)) {
             Future<?> writer = pool.submit(() -> {
                 try {

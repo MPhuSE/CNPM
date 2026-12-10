@@ -8,8 +8,8 @@ import com.flowops.shared.infrastructure.SecurityUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import java.util.UUID;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -46,32 +46,34 @@ public class TaskController {
     @Operation(summary = "Nhận việc từ nhiệm vụ nhóm (GROUP_OPEN -> ASSIGNED)")
     public ResponseEntity<TaskDetailDto> claimTask(
             @PathVariable Long id,
-            @RequestBody ClaimTaskRequest req
+            @RequestHeader("Idempotency-Key") UUID key,
+            @Valid @RequestBody ClaimTaskRequest req
     ) {
         Long callerId = SecurityUtils.getRequiredCurrentUserId();
-        return ResponseEntity.ok(taskService.claimTask(id, req, callerId));
+        return ResponseEntity.ok(taskService.claimTask(id, req, callerId, key));
     }
 
     @PostMapping("/{id}/decisions")
     @Operation(summary = "Thực hiện quyết định phê duyệt (APPROVE, REJECT, REQUEST_CHANGES)")
     public ResponseEntity<Void> decideTask(
             @PathVariable Long id,
+            @RequestHeader("Idempotency-Key") UUID key,
             @Valid @RequestBody DecisionTaskRequest req
     ) {
         Long callerId = SecurityUtils.getRequiredCurrentUserId();
-        taskService.decideTask(id, req, callerId);
+        taskService.decideTask(id, req, callerId, key);
         return ResponseEntity.ok().build();
     }
 
     @PostMapping("/{id}/reassign")
-    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
     @Operation(summary = "Phân công lại người duyệt (Dành cho Admin)")
     public ResponseEntity<Void> reassignTask(
             @PathVariable Long id,
+            @RequestHeader("Idempotency-Key") UUID key,
             @Valid @RequestBody ReassignTaskRequest req
     ) {
         Long adminId = SecurityUtils.getRequiredCurrentUserId();
-        taskService.reassignTask(id, req, adminId);
+        taskService.reassignTask(id, req, adminId, key);
         return ResponseEntity.ok().build();
     }
 

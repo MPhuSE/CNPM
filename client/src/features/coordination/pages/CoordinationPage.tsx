@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useCommandKey } from '@/shared/api/useCommandKey';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/shared/api/client';
 import { ENDPOINTS } from '@/shared/api/endpoints';
@@ -16,6 +17,7 @@ import { UserCheck, ShieldAlert, CheckCircle } from 'lucide-react';
 
 export const CoordinationPage: React.FC = () => {
   const queryClient = useQueryClient();
+  const reassignKey = useCommandKey();
   const [reassignModalOpen, setReassignModalOpen] = useState(false);
   const [selectedTask, setSelectedTask] = useState<any | null>(null);
   const [newAssigneeId, setNewAssigneeId] = useState('');
@@ -42,16 +44,17 @@ export const CoordinationPage: React.FC = () => {
 
   const reassignMutation = useMutation({
     mutationFn: () => {
-      const idempotencyKey = crypto.randomUUID();
-      return apiClient(`${ENDPOINTS.TASKS}/${selectedTask.id}/reassign`, {
+      const path = `${ENDPOINTS.TASKS}/${selectedTask.id}/reassign`;
+      const payload = {
+        newAssigneeId,
+        reason: reason.trim(),
+        taskVersion: selectedTask.taskVersion,
+        requestVersion: selectedTask.requestVersion,
+      };
+      return apiClient(path, {
         method: 'POST',
-        idempotencyKey,
-        body: JSON.stringify({
-          newAssigneeId,
-          reason,
-          taskVersion: selectedTask.taskVersion,
-          requestVersion: selectedTask.requestVersion,
-        }),
+        idempotencyKey: reassignKey(path, payload),
+        body: JSON.stringify(payload),
       });
     },
     onSuccess: () => {
