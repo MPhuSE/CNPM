@@ -1,104 +1,819 @@
-import React, { useState } from 'react';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
+import { Controller, useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import {
+  ArrowDown,
+  CheckCircle2,
+  Clock,
+  FileText,
+  Flag,
+  GitBranch,
+  Layers,
+  Play,
+  ShieldAlert,
+  Sparkles,
+} from 'lucide-react';
 import { apiClient } from '@/shared/api/client';
 import { ENDPOINTS } from '@/shared/api/endpoints';
+import { WorkflowSummary } from '@/shared/types/workflow';
+import { cn } from '@/shared/utils/cn';
 import { requestApi } from '../api/requestApi';
-import { Card } from '@/shared/ui/Card';
-import { Input } from '@/shared/ui/Input';
-import { Select } from '@/shared/ui/Select';
+import { DynamicFormHandle, DynamicFormRenderer } from '../components/DynamicFormRenderer';
+import { extractFieldErrorsFromApiError } from '../utils/dynamicFormSchema';
+import { buildRoutingPreview } from '../utils/routingPreview';
+import {
+  analyzeDraftVersionMigration,
+  canonicalJsonSignature,
+  classifyRequestApiError,
+  CommandKeyManager,
+  DraftVersionMigrationAnalysis,
+} from '../utils/commandSafety';
 import { Button } from '@/shared/ui/Button';
 import { Alert } from '@/shared/ui/Alert';
+import { Modal } from '@/shared/ui/Modal';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
+
+const createDraftSchema = z.object({
+  workflowVersionId: z.string().min(1, 'Vui lòng chọn loại quy trình ở mục 01'),
+  title: z
+    .string()
+    .trim()
+    .min(1, 'Vui lòng nhập tiêu đề hồ sơ')
+    .max(250, 'Tiêu đề hồ sơ không được vượt quá 250 ký tự'),
+});
+
+type CreateDraftFormValues = z.infer<typeof createDraftSchema>;
+
+interface CreatedDraftRefState {
+  id: string;
+  workflowVersionId: string;
+  requestVersion: number;
+  editVersion: number;
+  syncedTitle: string;
+  syncedFormDataSig: string;
+}
+
+interface PendingCreateMigration {
+  currentWorkflow: WorkflowSummary;
+  targetWorkflow: WorkflowSummary;
+  analysis: DraftVersionMigrationAnalysis;
+}
 
 export const CreateRequestPage: React.FC = () => {
   const navigate = useNavigate();
-  const [selectedWorkflowVersionId, setSelectedWorkflowVersionId] = useState('');
-  const [title, setTitle] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const dynamicFormRef = useRef<DynamicFormHandle>(null);
+  const createdDraftRef = useRef<CreatedDraftRefState | null>(null);
+  const commandKeysRef = useRef(new CommandKeyManager());
+  const inFlightLockRef = useRef(false);
+
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [canRetrySafely, setCanRetrySafely] = useState(false);
+  const [lastSubmitMode, setLastSubmitMode] = useState<boolean>(false);
+  const [isConflict, setIsConflict] = useState(false);
+  const [liveFormValues, setLiveFormValues] = useState<Record<string, unknown>>({});
+  const [pendingMigration, setPendingMigration] = useState<PendingCreateMigration | null>(null);
 
   const { data: workflows, isLoading } = useQuery({
     queryKey: ['workflows-available'],
-    queryFn: () => apiClient<any[]>(ENDPOINTS.WORKFLOWS_AVAILABLE),
+    queryFn: () => apiClient<WorkflowSummary[]>(ENDPOINTS.WORKFLOWS_AVAILABLE),
   });
+
+  const availableWorkflows = useMemo(
+    () => (workflows ?? []).filter((w) => Boolean(w.activeVersionId)),
+    [workflows]
+  );
+
+  const {
+    control,
+    handleSubmit,
+    setValue,
+    setError,
+    watch,
+    formState: { errors },
+  } = useForm<CreateDraftFormValues>({
+    resolver: zodResolver(createDraftSchema),
+    defaultValues: {
+      workflowVersionId: '',
+      title: '',
+    },
+  });
+
+  const selectedWorkflowVersionId = watch('workflowVersionId');
+
+  // Auto-select the first published workflow so sections 02 and 03 populate immediately like Figma
+  useEffect(() => {
+    if (!selectedWorkflowVersionId && availableWorkflows.length > 0 && availableWorkflows[0].activeVersionId) {
+      setValue('workflowVersionId', availableWorkflows[0].activeVersionId, { shouldValidate: false });
+    }
+  }, [availableWorkflows, selectedWorkflowVersionId, setValue]);
+
+  const selectedWorkflow = useMemo(
+    () => availableWorkflows.find((w) => w.activeVersionId === selectedWorkflowVersionId) ?? null,
+    [availableWorkflows, selectedWorkflowVersionId]
+  );
+
+  const hasInlineSchema = Boolean(selectedWorkflow?.formSchema?.fields);
+
+  const routingPreview = useMemo(
+    () => buildRoutingPreview(selectedWorkflow, liveFormValues),
+    [selectedWorkflow, liveFormValues]
+  );
 
   const createDraftMutation = useMutation({
-    mutationFn: requestApi.createDraft,
+    mutationFn: async ({
+      values,
+      formData,
+      submitImmediately,
+    }: {
+      values: CreateDraftFormValues;
+      formData?: Record<string, unknown>;
+      submitImmediately: boolean;
+    }) => {
+      const normalizedTitle = values.title.trim();
+      const formDataSig = canonicalJsonSignature(formData ?? {});
+      let currentDraft = createdDraftRef.current;
+
+      if (!currentDraft || currentDraft.workflowVersionId !== values.workflowVersionId) {
+        const createSig = canonicalJsonSignature({
+          workflowVersionId: values.workflowVersionId,
+          title: normalizedTitle,
+        });
+        const createKey = commandKeysRef.current.getOrCreateKey('create-draft', createSig);
+        const created = await requestApi.createDraft(
+          {
+            workflowVersionId: values.workflowVersionId,
+            title: normalizedTitle,
+          },
+          createKey
+        );
+        currentDraft = {
+          id: created.id,
+          workflowVersionId: values.workflowVersionId,
+          requestVersion: created.requestVersion,
+          editVersion: created.editVersion ?? 0,
+          syncedTitle: normalizedTitle,
+          syncedFormDataSig: canonicalJsonSignature({}),
+        };
+        createdDraftRef.current = currentDraft;
+      }
+
+      let latestId = currentDraft.id;
+      let reqVersion = currentDraft.requestVersion;
+      let edVersion = currentDraft.editVersion;
+
+      const needsDraftSync =
+        Boolean(formData && Object.keys(formData).length > 0 && formDataSig !== currentDraft.syncedFormDataSig) ||
+        normalizedTitle !== currentDraft.syncedTitle;
+
+      if (needsDraftSync) {
+        const updated = await requestApi.updateDraft(latestId, {
+          title: normalizedTitle,
+          formData: formData ?? {},
+          requestVersion: reqVersion,
+          editVersion: edVersion,
+        });
+        reqVersion = updated.requestVersion;
+        edVersion = updated.editVersion ?? 0;
+        createdDraftRef.current = {
+          id: latestId,
+          workflowVersionId: values.workflowVersionId,
+          requestVersion: reqVersion,
+          editVersion: edVersion,
+          syncedTitle: normalizedTitle,
+          syncedFormDataSig: formDataSig,
+        };
+      }
+
+      if (submitImmediately) {
+        const submitPayload = {
+          requestVersion: reqVersion,
+          editVersion: edVersion,
+        };
+        const submitSig = canonicalJsonSignature({
+          id: latestId,
+          ...submitPayload,
+          title: normalizedTitle,
+          formDataSig,
+        });
+        const submitKey = commandKeysRef.current.getOrCreateKey(`submit:${latestId}`, submitSig);
+        const submitted = await requestApi.submitRequest(latestId, submitPayload, submitKey);
+        return submitted;
+      }
+
+      return requestApi.getRequestDetail(latestId);
+    },
     onSuccess: (res) => {
+      createdDraftRef.current = null;
+      commandKeysRef.current.clear();
+      setCanRetrySafely(false);
+      setIsConflict(false);
+      queryClient.invalidateQueries({ queryKey: ['my-requests'] });
       navigate(`/my-requests/${res.id}`);
     },
-    onError: (err: any) => {
-      setError(err?.message || 'Không thể tạo hồ sơ nháp');
+    onError: async (err: any) => {
+      const classified = classifyRequestApiError(err, 'Không thể khởi tạo hoặc gửi hồ sơ');
+
+      if (classified.kind === 'VERSION_CLOSED' && selectedWorkflow) {
+        setCanRetrySafely(false);
+        setIsConflict(false);
+        const refreshedList = await queryClient.fetchQuery({
+          queryKey: ['workflows-available'],
+          queryFn: () => apiClient<WorkflowSummary[]>(ENDPOINTS.WORKFLOWS_AVAILABLE),
+        });
+        const target =
+          refreshedList.find((w) => w.activeVersionId === classified.targetVersionId) ??
+          refreshedList.find((w) => w.code === selectedWorkflow.code && w.activeVersionId);
+
+        if (target) {
+          const analysis = analyzeDraftVersionMigration(
+            selectedWorkflow.formSchema,
+            target.formSchema,
+            liveFormValues
+          );
+          setPendingMigration({
+            currentWorkflow: selectedWorkflow,
+            targetWorkflow: target,
+            analysis,
+          });
+        }
+        setServerError(classified.message);
+        return;
+      }
+
+      setCanRetrySafely(classified.canRetryWithSameKey);
+      setIsConflict(classified.kind === 'CONFLICT_409');
+
+      if (classified.code === 'IDEMPOTENCY_KEY_REUSED' && createdDraftRef.current) {
+        commandKeysRef.current.clear(`submit:${createdDraftRef.current.id}`);
+      }
+
+      if (classified.kind === 'CONFLICT_409' && createdDraftRef.current) {
+        // Reload latest server version for the already-created draft without losing typed inputs
+        try {
+          const fresh = await requestApi.getRequestDetail(createdDraftRef.current.id);
+          createdDraftRef.current = {
+            ...createdDraftRef.current,
+            requestVersion: fresh.requestVersion,
+            editVersion: fresh.editVersion ?? 0,
+          };
+        } catch {
+          // Keep prompt visible for manual reload
+        }
+      }
+
+      if (selectedWorkflow?.formSchema) {
+        const { fieldErrors, generalErrors } = extractFieldErrorsFromApiError(
+          err,
+          selectedWorkflow.formSchema
+        );
+        const titleErrIdx = generalErrors.findIndex((g) => g.startsWith('title:'));
+        if (titleErrIdx >= 0) {
+          setError('title', {
+            type: 'server',
+            message: generalErrors[titleErrIdx].replace(/^title:\s*/, ''),
+          });
+          generalErrors.splice(titleErrIdx, 1);
+        }
+        if (Object.keys(fieldErrors).length > 0) {
+          dynamicFormRef.current?.setFieldErrors(fieldErrors);
+        }
+        setServerError(
+          generalErrors.length > 0 ? `${classified.message} (${generalErrors.join('; ')})` : classified.message
+        );
+      } else {
+        setServerError(classified.message);
+      }
+    },
+    onSettled: () => {
+      inFlightLockRef.current = false;
     },
   });
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedWorkflowVersionId || !title.trim()) {
-      setError('Vui lòng chọn loại quy trình và nhập tiêu đề hồ sơ');
-      return;
-    }
-    createDraftMutation.mutate({
-      workflowVersionId: selectedWorkflowVersionId,
-      title: title.trim(),
+  const handleAction = (submitImmediately: boolean) =>
+    handleSubmit(async (values) => {
+      if (inFlightLockRef.current || createDraftMutation.isPending) return;
+      setServerError(null);
+      setCanRetrySafely(false);
+      setIsConflict(false);
+      setLastSubmitMode(submitImmediately);
+
+      if (hasInlineSchema) {
+        const mode = submitImmediately ? 'submit' : 'draft';
+        const validFormData = await dynamicFormRef.current?.validateAndGetData(mode);
+        if (!validFormData) return;
+        inFlightLockRef.current = true;
+        createDraftMutation.mutate({ values, formData: validFormData, submitImmediately });
+        return;
+      }
+
+      inFlightLockRef.current = true;
+      createDraftMutation.mutate({ values, submitImmediately: false });
     });
+
+  const handleConfirmVersionMigration = async () => {
+    if (!pendingMigration || inFlightLockRef.current) return;
+    inFlightLockRef.current = true;
+    try {
+      const { targetWorkflow, analysis } = pendingMigration;
+      const targetVersionId = targetWorkflow.activeVersionId!;
+
+      if (createdDraftRef.current) {
+        const migrateSig = canonicalJsonSignature({
+          id: createdDraftRef.current.id,
+          targetVersionId,
+          requestVersion: createdDraftRef.current.requestVersion,
+          editVersion: createdDraftRef.current.editVersion,
+        });
+        const migrateKey = commandKeysRef.current.getOrCreateKey(
+          `draft-version:${createdDraftRef.current.id}`,
+          migrateSig
+        );
+        const migrated = await requestApi.migrateDraftVersion(
+          createdDraftRef.current.id,
+          {
+            targetVersionId,
+            requestVersion: createdDraftRef.current.requestVersion,
+            editVersion: createdDraftRef.current.editVersion,
+          },
+          migrateKey
+        );
+        createdDraftRef.current = {
+          id: migrated.id,
+          workflowVersionId: migrated.workflowVersionId,
+          requestVersion: migrated.requestVersion,
+          editVersion: migrated.editVersion ?? 0,
+          syncedTitle: createdDraftRef.current.syncedTitle,
+          syncedFormDataSig: canonicalJsonSignature(migrated.workingCopyData ?? {}),
+        };
+      }
+
+      setValue('workflowVersionId', targetVersionId, { shouldValidate: true });
+      setLiveFormValues(analysis.compatibleValues);
+      dynamicFormRef.current?.applyValuesAsDirty(analysis.compatibleValues);
+      setPendingMigration(null);
+      setServerError(null);
+    } catch (err: any) {
+      const classified = classifyRequestApiError(err, 'Không thể cập nhật phiên bản quy trình cho bản nháp');
+      setServerError(classified.message);
+    } finally {
+      inFlightLockRef.current = false;
+    }
+  };
+
+  const handleSelectWorkflow = (versionId: string) => {
+    if (versionId === selectedWorkflowVersionId) return;
+    setValue('workflowVersionId', versionId, { shouldValidate: true });
+    setLiveFormValues({});
+    setServerError(null);
+    setCanRetrySafely(false);
+    setIsConflict(false);
+    createdDraftRef.current = null;
+    commandKeysRef.current.clear();
   };
 
   if (isLoading) {
     return <LoadingSpinner label="Đang tải danh sách quy trình khả dụng..." />;
   }
 
-  const workflowOptions = [
-    { label: '-- Chọn quy trình --', value: '' },
-    ...(workflows || []).map((w: any) => ({
-      label: `${w.name} (v${w.activeVersionNo || 1})`,
-      value: w.activeVersionId || w.id,
-    })),
-  ];
-
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
+    <div className="max-w-6xl mx-auto space-y-3.5">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">Tạo hồ sơ mới</h1>
-        <p className="text-sm text-gray-500 mt-1">
-          Khởi tạo bản nháp hồ sơ theo quy trình đã xuất bản
-        </p>
+        <h1 className="text-xl font-bold text-slate-900 tracking-tight">
+          Tạo Hồ Sơ Yêu Cầu Mới
+        </h1>
       </div>
 
-      <Card>
-        {error && (
-          <Alert variant="error" className="mb-4">
-            {error}
-          </Alert>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <Select
-            label="Loại quy trình"
-            required
-            options={workflowOptions}
-            value={selectedWorkflowVersionId}
-            onChange={(e) => setSelectedWorkflowVersionId(e.target.value)}
-          />
-
-          <Input
-            label="Tiêu đề hồ sơ"
-            required
-            placeholder="VD: Mua sắm màn hình Dell 27 inch cho bộ phận Dev"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-
-          <div className="pt-4 flex justify-end gap-3 border-t border-gray-100">
-            <Button type="button" variant="outline" onClick={() => navigate('/my-requests')}>
-              Hủy
-            </Button>
-            <Button type="submit" isLoading={createDraftMutation.isPending}>
-              Tạo bản nháp
-            </Button>
+      {serverError && (
+        <Alert variant="error">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>{serverError}</span>
+            {canRetrySafely && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                isLoading={createDraftMutation.isPending}
+                onClick={() => handleAction(lastSubmitMode)()}
+              >
+                Thử lại an toàn
+              </Button>
+            )}
+            {isConflict && createdDraftRef.current && (
+              <span className="text-xs font-medium text-rose-700">
+                Đã đồng bộ version mới nhất — vui lòng kiểm tra và bấm lại để xác nhận.
+              </span>
+            )}
           </div>
-        </form>
-      </Card>
+        </Alert>
+      )}
+
+      {/* 01 / Chọn quy trình nghiệp vụ */}
+      <section className="space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            01 / CHỌN QUY TRÌNH NGHIỆP VỤ
+          </span>
+          <span className="text-[11px] font-medium text-slate-500">
+            {availableWorkflows.length} quy trình khả dụng
+          </span>
+        </div>
+
+        {availableWorkflows.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 text-sm text-slate-500">
+            Hiện chưa có quy trình nào ở trạng thái đã xuất bản (PUBLISHED).
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {availableWorkflows.map((w) => {
+              const isSelected = w.activeVersionId === selectedWorkflowVersionId;
+              const totalSla = (w.steps ?? []).reduce((sum, s) => sum + (s.slaHours ?? 0), 0);
+
+              return (
+                <button
+                  key={w.activeVersionId}
+                  type="button"
+                  onClick={() => handleSelectWorkflow(w.activeVersionId!)}
+                  className={cn(
+                    'text-left p-3 rounded-xl border transition-all bg-white flex flex-col justify-between gap-2',
+                    isSelected
+                      ? 'border-blue-600 ring-2 ring-blue-100 shadow-sm'
+                      : 'border-slate-200 hover:border-blue-300 hover:shadow-sm'
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div
+                        className={cn(
+                          'w-7 h-7 rounded-lg flex items-center justify-center shrink-0',
+                          isSelected
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-slate-100 text-slate-600'
+                        )}
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                      </div>
+                      <span className="font-semibold text-sm text-slate-900 truncate">
+                        {w.name}
+                      </span>
+                    </div>
+                    {isSelected && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-600 text-white shrink-0">
+                        <CheckCircle2 className="w-3 h-3" />
+                        Đang chọn
+                      </span>
+                    )}
+                  </div>
+
+                  {w.description && (
+                    <p className="text-[11px] text-slate-500 line-clamp-2 leading-snug">
+                      {w.description}
+                    </p>
+                  )}
+
+                  <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 text-[11px]">
+                    <span className="font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                      v{w.activeVersionNo || 1}
+                    </span>
+                    {totalSla > 0 && (
+                      <span className="inline-flex items-center gap-1 text-slate-500">
+                        <Clock className="w-3 h-3" />
+                        SLA: {totalSla}h
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {errors.workflowVersionId?.message && (
+          <p className="text-xs font-medium text-rose-600">{errors.workflowVersionId.message}</p>
+        )}
+      </section>
+
+      {/* Main 2-column grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+        {/* 02 / Thông tin biểu mẫu động */}
+        <section className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
+          <div className="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-baseline gap-2.5">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700">
+                02 / BIỂU MẪU ĐỘNG
+              </span>
+              <h2 className="text-base font-bold text-slate-900">
+                {selectedWorkflow
+                  ? `Chi tiết đề xuất: ${selectedWorkflow.name}`
+                  : 'Thông tin khởi tạo hồ sơ'}
+              </h2>
+            </div>
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700">
+              <Sparkles className="w-3.5 h-3.5" />
+              FR05 · Biểu mẫu động
+            </span>
+          </div>
+
+          <div className="p-4 space-y-3">
+            <div>
+              <label
+                htmlFor="create-request-title"
+                className="block text-[13px] font-semibold text-slate-800 mb-1"
+              >
+                Tiêu đề hồ sơ <span className="text-rose-500">*</span>
+              </label>
+              <Controller
+                name="title"
+                control={control}
+                render={({ field }) => (
+                  <input
+                    id="create-request-title"
+                    type="text"
+                    maxLength={250}
+                    placeholder="VD: Mua sắm màn hình Dell 27 inch cho bộ phận Dev"
+                    value={field.value}
+                    onChange={field.onChange}
+                    onBlur={field.onBlur}
+                    className={cn(
+                      'w-full px-3 py-1.5 border rounded-xl text-sm text-slate-900 bg-slate-50/70 transition-all',
+                      'placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2',
+                      errors.title
+                        ? 'border-rose-300 focus:ring-rose-500/20 focus:border-rose-500'
+                        : 'border-slate-200 focus:ring-blue-500/20 focus:border-blue-600'
+                    )}
+                  />
+                )}
+              />
+              {errors.title?.message && (
+                <p className="mt-1 text-xs font-medium text-rose-600">{errors.title.message}</p>
+              )}
+            </div>
+
+            {hasInlineSchema && selectedWorkflow?.formSchema ? (
+              <div className="pt-2.5 border-t border-slate-100">
+                <DynamicFormRenderer
+                  ref={dynamicFormRef}
+                  schema={selectedWorkflow.formSchema}
+                  values={liveFormValues}
+                  compact
+                  resetKey={selectedWorkflow.activeVersionId || 'none'}
+                  onValuesChange={setLiveFormValues}
+                />
+              </div>
+            ) : (
+              <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-4 flex items-start gap-3">
+                <FileText className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
+                <div className="text-xs text-slate-600 leading-relaxed space-y-1">
+                  <p className="font-semibold text-slate-800">
+                    {selectedWorkflow
+                      ? `Biểu mẫu sẽ được tải tự động theo phiên bản v${selectedWorkflow.activeVersionNo || 1} đã pin`
+                      : 'Chọn một quy trình ở mục 01 để khởi tạo'}
+                  </p>
+                  <p>
+                    Sau khi bấm <strong>Tạo bản nháp</strong>, hệ thống gắn cố định schema của phiên
+                    bản quy trình này vào hồ sơ để bạn nhập đủ các trường động, lưu nháp hoặc gửi
+                    phê duyệt.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2.5">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => navigate('/my-requests')}
+              >
+                Hủy
+              </Button>
+              <Button
+                type="button"
+                variant={hasInlineSchema ? 'secondary' : 'primary'}
+                className={
+                  hasInlineSchema
+                    ? 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                    : 'bg-blue-700 hover:bg-blue-800 text-white'
+                }
+                isLoading={createDraftMutation.isPending}
+                onClick={handleAction(false)}
+              >
+                {hasInlineSchema ? 'Lưu nháp' : 'Tạo bản nháp'}
+              </Button>
+              {hasInlineSchema && (
+                <Button
+                  type="button"
+                  className="bg-blue-700 hover:bg-blue-800 text-white flex items-center gap-1.5"
+                  isLoading={createDraftMutation.isPending}
+                  onClick={handleAction(true)}
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  Gửi yêu cầu
+                </Button>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* 03 / Định tuyến tự động */}
+        <aside className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
+            <div>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                03 / ĐỊNH TUYẾN TỰ ĐỘNG
+              </span>
+              <h3 className="text-sm font-bold text-slate-900">
+                Sơ đồ lộ trình phê duyệt
+              </h3>
+            </div>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+              <ShieldAlert className="w-3 h-3" />
+              BR01: Cấm tự duyệt
+            </span>
+          </div>
+
+          <div className="p-3.5 space-y-2.5">
+            {selectedWorkflow ? (
+              routingPreview.steps.length > 0 ? (
+                <div className="space-y-2" data-testid="routing-preview-steps">
+                  {routingPreview.steps.map((item, idx) => (
+                    <React.Fragment key={item.step.stepKey}>
+                      {item.conditions.length > 0 && (
+                        <div className="flex flex-col items-center gap-1">
+                          <ArrowDown className="w-3.5 h-3.5 text-slate-300" />
+                          {item.conditions.map((cond, cIdx) => (
+                            <span
+                              key={cIdx}
+                              className={cn(
+                                'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border text-center',
+                                cond.matched
+                                  ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                  : 'bg-slate-50 text-slate-500 border-slate-200'
+                              )}
+                            >
+                              <GitBranch className="w-3 h-3 shrink-0" />
+                              Điều kiện: {cond.label}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {idx > 0 && item.conditions.length === 0 && (
+                        <div className="flex justify-center">
+                          <ArrowDown className="w-3.5 h-3.5 text-slate-300" />
+                        </div>
+                      )}
+
+                      <div
+                        className={cn(
+                          'p-3 rounded-xl border transition-all space-y-1.5',
+                          item.active
+                            ? 'border-blue-600 bg-blue-50/40 ring-2 ring-blue-100'
+                            : 'border-slate-200 bg-slate-50/60 opacity-65'
+                        )}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={cn(
+                                'w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0',
+                                item.active
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-slate-200 text-slate-600'
+                              )}
+                            >
+                              {idx + 1}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 truncate">
+                                {item.step.stepName}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                {item.assigneeLabel}
+                              </div>
+                            </div>
+                          </div>
+                          {item.step.slaHours && (
+                            <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100 shrink-0">
+                              SLA {item.step.slaHours}h
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between">
+                          <span
+                            className={cn(
+                              'text-[10px] font-semibold px-2 py-0.5 rounded-full',
+                              item.active
+                                ? 'bg-blue-100 text-blue-800'
+                                : 'bg-slate-200/70 text-slate-600'
+                            )}
+                          >
+                            {item.statusLabel}
+                          </span>
+                        </div>
+                      </div>
+                    </React.Fragment>
+                  ))}
+
+                  <div className="flex justify-center">
+                    <ArrowDown className="w-3.5 h-3.5 text-slate-300" />
+                  </div>
+
+                  <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="w-6 h-6 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                        <Flag className="w-3.5 h-3.5" />
+                      </span>
+                      <span className="text-xs font-semibold text-slate-700">
+                        Đã duyệt & Kết thúc
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-medium text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
+                      Hoàn tất
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2.5 text-xs text-slate-600">
+                  <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-100 space-y-1">
+                    <div className="font-semibold text-blue-900">{selectedWorkflow.name}</div>
+                    {selectedWorkflow.description && (
+                      <p className="text-slate-600 leading-relaxed">
+                        {selectedWorkflow.description}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )
+            ) : (
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Chọn một quy trình nghiệp vụ ở mục <strong>01</strong> để xem biểu mẫu động và lộ
+                trình phê duyệt tự động.
+              </p>
+            )}
+          </div>
+        </aside>
+      </div>
+
+      {/* Modal xác nhận chuyển phiên bản quy trình cho bản nháp (WF03 draft-version) */}
+      <Modal
+        isOpen={Boolean(pendingMigration)}
+        onClose={() => setPendingMigration(null)}
+        title="Phiên bản quy trình đã ngừng nhận hồ sơ mới"
+        description="Xác nhận chuyển bản nháp sang phiên bản đang phát hành mới nhất mà không làm mất dữ liệu hợp lệ đã nhập."
+      >
+        {pendingMigration && (
+          <div className="space-y-4 text-sm">
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-1">
+              <div>
+                Phiên bản cũ: <strong>v{pendingMigration.currentWorkflow.activeVersionNo ?? 1}</strong>{' '}
+                → Phiên bản mới: <strong>v{pendingMigration.targetWorkflow.activeVersionNo ?? 1}</strong>
+              </div>
+              <div className="text-slate-500">
+                {Object.keys(pendingMigration.analysis.compatibleValues).length} trường tương thích sẽ được giữ nguyên.
+              </div>
+            </div>
+
+            {pendingMigration.analysis.incompatibleFields.length > 0 && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-1.5">
+                <div className="text-xs font-semibold text-amber-900">
+                  Các trường không còn khớp với phiên bản mới (cần kiểm tra):
+                </div>
+                <ul className="text-xs text-amber-800 list-disc pl-4 space-y-1">
+                  {pendingMigration.analysis.incompatibleFields.map((item) => (
+                    <li key={item.key}>
+                      <strong>{item.label}</strong> (giá trị cũ: <code>{String(item.oldValue)}</code>):{' '}
+                      {item.reason}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {pendingMigration.analysis.addedRequiredFields.length > 0 && (
+              <div className="rounded-xl bg-blue-50 border border-blue-200 p-3 space-y-1">
+                <div className="text-xs font-semibold text-blue-900">
+                  Trường bắt buộc mới cần bổ sung sau khi chuyển:
+                </div>
+                <div className="text-xs text-blue-800">
+                  {pendingMigration.analysis.addedRequiredFields.map((f) => f.label).join(', ')}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <Button variant="outline" onClick={() => setPendingMigration(null)}>
+                Đóng
+              </Button>
+              <Button onClick={handleConfirmVersionMigration}>
+                Xác nhận cập nhật phiên bản
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

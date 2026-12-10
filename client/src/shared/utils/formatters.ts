@@ -1,14 +1,34 @@
 /**
- * Format string/number to VND currency display
+ * Format string/number to VND currency display without losing precision on large amounts
  */
 export function formatVND(value: string | number | null | undefined): string {
   if (value === null || value === undefined || value === "") return "0 ₫";
-  const num = typeof value === "string" ? BigInt(value.replace(/\D/g, "") || "0") : BigInt(Math.floor(value));
+
+  let num: bigint;
+  if (typeof value === "string") {
+    const digits = value.replace(/\D/g, "");
+    if (!digits) return "0 ₫";
+    num = BigInt(digits);
+  } else {
+    if (!Number.isFinite(value)) return "0 ₫";
+    num = BigInt(Math.trunc(value));
+  }
+
   return new Intl.NumberFormat("vi-VN", {
     style: "currency",
     currency: "VND",
     maximumFractionDigits: 0,
   }).format(num);
+}
+
+/**
+ * Format ISO date (YYYY-MM-DD) to Vietnamese DD/MM/YYYY without timezone shift
+ */
+export function formatIsoDate(dateString: string | null | undefined): string {
+  if (!dateString) return "—";
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateString.trim());
+  if (!match) return dateString;
+  return `${match[3]}/${match[2]}/${match[1]}`;
 }
 
 /**

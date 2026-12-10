@@ -234,6 +234,10 @@ components:
         lockVersion: { type: string, nullable: true }
         activeVersionNo: { type: integer, nullable: true }
         activeVersionId: { type: string, nullable: true }
+        formSchema: { $ref: '#/components/schemas/WorkflowFormSchema' }
+        startStepKey: { type: string, nullable: true }
+        steps: { type: array, items: { $ref: '#/components/schemas/WorkflowStep' } }
+        transitions: { type: array, items: { $ref: '#/components/schemas/WorkflowTransition' } }
     WorkflowVersionCommand:
       type: object
       required: [lockVersion]
