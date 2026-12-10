@@ -1,6 +1,7 @@
 package com.flowops.operations.api;
 
 import com.flowops.operations.api.dto.IncidentDto;
+import com.flowops.operations.api.dto.IncidentDetailDto;
 import com.flowops.operations.api.dto.RecoverIncidentRequest;
 import com.flowops.approvals.application.TaskService;
 import com.flowops.shared.infrastructure.SecurityUtils;
@@ -39,6 +40,12 @@ public class IncidentController {
                                         @Valid @RequestBody RecoverIncidentRequest command) {
         tasks.recoverRouting(id, command, SecurityUtils.getRequiredCurrentUserId(), key);
         return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    public ResponseEntity<IncidentDetailDto> getIncidentDetail(@PathVariable Long id) {
+        return ResponseEntity.ok(incidentService.getIncidentDetail(id, SecurityUtils.getRequiredCurrentUserId()));
     }
 
     @GetMapping

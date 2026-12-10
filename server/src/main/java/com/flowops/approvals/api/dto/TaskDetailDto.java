@@ -26,8 +26,10 @@ public class TaskDetailDto {
     private Long taskVersion;
     private Long requestVersion;
     private Object formData;
+    private Object formSchema;
     private Boolean allowRequestChanges;
     private List<String> allowedActions;
+    private String actionLockReason;
 
     public TaskDetailDto() {}
 
@@ -69,10 +71,14 @@ public class TaskDetailDto {
     public void setRequestVersion(Long requestVersion) { this.requestVersion = requestVersion; }
     public Object getFormData() { return formData; }
     public void setFormData(Object formData) { this.formData = formData; }
+    public Object getFormSchema() { return formSchema; }
+    public void setFormSchema(Object formSchema) { this.formSchema = formSchema; }
     public Boolean getAllowRequestChanges() { return allowRequestChanges; }
     public void setAllowRequestChanges(Boolean allowRequestChanges) { this.allowRequestChanges = allowRequestChanges; }
     public List<String> getAllowedActions() { return allowedActions; }
     public void setAllowedActions(List<String> allowedActions) { this.allowedActions = allowedActions; }
+    public String getActionLockReason() { return actionLockReason; }
+    public void setActionLockReason(String actionLockReason) { this.actionLockReason = actionLockReason; }
 
     public static Builder builder() { return new Builder(); }
 
@@ -97,8 +103,10 @@ public class TaskDetailDto {
         public Builder taskVersion(Long v) { dto.setTaskVersion(v); return this; }
         public Builder requestVersion(Long v) { dto.setRequestVersion(v); return this; }
         public Builder formData(Object data) { dto.setFormData(data); return this; }
+        public Builder formSchema(Object schema) { dto.setFormSchema(schema); return this; }
         public Builder allowRequestChanges(Boolean allow) { dto.setAllowRequestChanges(allow); return this; }
         public Builder allowedActions(List<String> actions) { dto.setAllowedActions(actions); return this; }
+        public Builder actionLockReason(String reason) { dto.setActionLockReason(reason); return this; }
         public TaskDetailDto build() { return dto; }
     }
 }

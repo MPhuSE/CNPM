@@ -454,6 +454,40 @@ public class TaskService {
         }
     }
 
+    @Transactional(readOnly = true)
+    public EligibleAssigneesResponseDto getEligibleAssignees(Long taskId, Long adminId) {
+        authorization.requireReassignAdmin(authorization.currentActor(adminId), taskId);
+        var task = taskRepository.findById(taskId)
+                .orElseThrow(() -> new EntityNotFoundException("Tác vụ", taskId));
+        var step = task.getWorkflowStep();
+        var request = task.getRequest();
+        var dto = new EligibleAssigneesResponseDto();
+        dto.setTaskId(taskId.toString());
+        dto.setAssigneeType(step.getAssigneeType());
+        if (task.getAssignee() != null) {
+            dto.setCurrentAssigneeId(task.getAssignee().getId().toString());
+            dto.setCurrentAssigneeName(task.getAssignee().getFullName());
+        }
+        if (task.getCandidateGroup() != null) dto.setCandidateGroupName(task.getCandidateGroup().getName());
+        boolean group = step.getAssigneeType() == com.flowops.workflowconfig.domain.AssigneeType.GROUP;
+        dto.setDec02Status(group ? "ENFORCED" : "OPEN");
+        if (!group) dto.setDec02Note("Chỉ người được cấu hình hoặc đã ghi nhận lúc gửi hồ sơ được phân công lại.");
+        var candidates = group ? assignments.eligibleGroupMembers(task.getCandidateGroup(), request)
+                : java.util.stream.Stream.of(switch (step.getAssigneeType()) {
+                    case USER -> step.getAssigneeUser();
+                    case REQUESTER_MANAGER -> request.getSourceManager();
+                    case DEPARTMENT_MANAGER -> request.getSourceDepartmentManager();
+                    case GROUP -> null;
+                }).filter(user -> assignments.isEligible(user, request)).toList();
+        if (task.getStatus() != TaskStatus.PENDING || hasRoutingIncident(request.getId())) candidates = List.of();
+        dto.setCandidates(candidates.stream()
+                .filter(user -> !sameUser(task.getAssignee(), user.getId()))
+                .map(user -> new EligibleAssigneesResponseDto.CandidateDto(
+                        user.getId().toString(), user.getUsername(), user.getFullName(), user.getEmail()))
+                .toList());
+        return dto;
+    }
+
     @Transactional
     public void reassignTask(Long taskId, ReassignTaskRequest req, Long adminUserId, UUID key) {
         var actor = authorization.lockForCommand(adminUserId);

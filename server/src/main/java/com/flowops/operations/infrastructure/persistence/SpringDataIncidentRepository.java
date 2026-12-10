@@ -23,5 +23,6 @@ public interface SpringDataIncidentRepository extends JpaRepository<WorkflowInci
     Page<WorkflowIncidentJpaEntity> findByStatus(String status, Pageable pageable);
     Optional<WorkflowIncidentJpaEntity> findByTaskIdAndIncidentTypeAndStatus(Long taskId, String incidentType, String status);
     List<WorkflowIncidentJpaEntity> findAllByRequestIdAndStatus(Long requestId, String status);
+    List<WorkflowIncidentJpaEntity> findByStatus(String status);
     long countByStatus(String status);
 }

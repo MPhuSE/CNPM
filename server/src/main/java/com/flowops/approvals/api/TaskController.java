@@ -65,6 +65,11 @@ public class TaskController {
         return ResponseEntity.ok().build();
     }
 
+    @GetMapping("/{id}/eligible-assignees")
+    public ResponseEntity<EligibleAssigneesResponseDto> getEligibleAssignees(@PathVariable Long id) {
+        return ResponseEntity.ok(taskService.getEligibleAssignees(id, SecurityUtils.getRequiredCurrentUserId()));
+    }
+
     @PostMapping("/{id}/reassign")
     @Operation(summary = "Phân công lại người duyệt (Dành cho Admin)")
     public ResponseEntity<Void> reassignTask(

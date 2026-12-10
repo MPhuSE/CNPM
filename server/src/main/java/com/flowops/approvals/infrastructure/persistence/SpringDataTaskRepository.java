@@ -54,6 +54,10 @@ public interface SpringDataTaskRepository extends JpaRepository<TaskJpaEntity, L
     @Query("select t.request.id from TaskJpaEntity t where t.status = 'PENDING' and t.candidateGroup.id = :groupId order by t.request.id")
     List<Long> findPendingRequestIdsForGroup(Long groupId);
 
+    List<TaskJpaEntity> findByStatus(TaskStatus status);
+    List<TaskJpaEntity> findByStatusAndAssignmentState(TaskStatus status, AssignmentState assignmentState);
+    List<TaskJpaEntity> findByRequestIdInAndStatus(List<Long> requestIds, TaskStatus status);
+
     long countByStatus(TaskStatus status);
     long countByAssignmentStateAndStatus(AssignmentState state, TaskStatus status);
 
