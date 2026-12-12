@@ -166,6 +166,7 @@ export const organizationApi = {
     if (payload.name !== undefined) body.name = payload.name;
     if (payload.isActive !== undefined) body.isActive = payload.isActive;
     if (payload.memberIds !== undefined) body.memberIds = payload.memberIds;
+    if (payload.memberVersions !== undefined) body.memberVersions = payload.memberVersions;
 
     // RÀNG BUỘC TUYỆT ĐỐI - KHÔNG GỬI VERSION GIẢ:
     if (payload.lockVersion !== undefined && payload.lockVersion !== null) {
@@ -182,11 +183,15 @@ export const organizationApi = {
     groupId: string,
     userId: string,
     currentMemberIds: string[] = [],
-    lockVersion?: number
+    lockVersion?: number,
+    userLockVersion?: number
   ): Promise<ApprovalGroupItem> => {
     const updatedIds = Array.from(new Set([...currentMemberIds, userId]));
+    const resolvedVersion =
+      userLockVersion ?? (await apiClient<UserItem>(`${ENDPOINTS.USERS}/${userId}`)).lockVersion;
     return organizationApi.updateApprovalGroup(groupId, {
       memberIds: updatedIds,
+      memberVersions: resolvedVersion !== undefined ? { [userId]: resolvedVersion } : undefined,
       lockVersion,
     });
   },
@@ -195,11 +200,15 @@ export const organizationApi = {
     groupId: string,
     userId: string,
     currentMemberIds: string[] = [],
-    lockVersion?: number
+    lockVersion?: number,
+    userLockVersion?: number
   ): Promise<ApprovalGroupItem> => {
     const updatedIds = currentMemberIds.filter((id) => id !== userId);
+    const resolvedVersion =
+      userLockVersion ?? (await apiClient<UserItem>(`${ENDPOINTS.USERS}/${userId}`)).lockVersion;
     return organizationApi.updateApprovalGroup(groupId, {
       memberIds: updatedIds,
+      memberVersions: resolvedVersion !== undefined ? { [userId]: resolvedVersion } : undefined,
       lockVersion,
     });
   },
