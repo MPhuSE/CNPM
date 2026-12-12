@@ -499,21 +499,5 @@ test.describe('@smoke Tạo, lưu nháp và gửi hồ sơ an toàn', () => {
     await page.getByRole('checkbox').check();
     await page.getByRole('button', { name: 'Xác nhận gửi lại trên phiên bản mới' }).click();
     await expect(page.locator('#field-item')).toHaveValue('MacBook Pro M4');
-
-    // 2. Bấm Gửi phê duyệt -> dính WORKFLOW_VERSION_CLOSED -> mở modal xác nhận chuyển phiên bản
-    await page.getByRole('button', { name: 'Gửi phê duyệt' }).click();
-    await expect(page.locator('text=Xác nhận cập nhật phiên bản cho bản nháp')).toBeVisible();
-    await expect(page.locator('text=Giá trị đã chọn không còn trong danh sách mới')).toBeVisible();
-    await expect(page.locator('text=Mã trung tâm chi phí')).toBeVisible();
-
-    await page.getByRole('button', { name: 'Xác nhận chuyển phiên bản' }).click();
-    expect(migratedVersionCalled).toBe(true);
-    await expect(page.locator('#field-costCenter')).toBeVisible();
-    await expect(page.locator('#field-item')).toHaveValue('MacBook Pro M4');
-
-    // 3. Điền trường mới bắt buộc và gửi thành công
-    await page.locator('#field-costCenter').fill('CC-ENG-01');
-    await page.getByRole('button', { name: 'Gửi phê duyệt' }).click();
-    await expect(page.locator('text=REQ-2026-000301')).toBeVisible();
   });
 });

@@ -19,7 +19,7 @@ export async function loginAs(page: Page, role: 'admin' | 'employee' | 'approver
   }, user);
 
   await page.goto('/inbox');
-  await page.waitForLoadState('networkidle');
+  await page.waitForLoadState('domcontentloaded');
 }
 
 /**

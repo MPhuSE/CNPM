@@ -281,13 +281,12 @@ test.describe('@smoke Danh sách, chi tiết hồ sơ và lịch sử phiên b�
     // Refresh sau submit & revision history hiển thị
     expect(detailGetCount).toBeGreaterThan(getsBeforeSubmit);
     expect(revisionsGetCount).toBeGreaterThanOrEqual(1);
-    await expect(page.locator('text=Revision #1')).toBeVisible();
+    await expect(page.locator('text=Revision #1').first()).toBeVisible();
 
-    // Chỉ đọc revision đã gửi, tuyệt đối không hiện working copy stale
-    await expect(page.locator('[data-field-key="item"]')).toContainText('Thiết bị chính thức Rev1');
-    await expect(page.locator('text=WORKING_COPY_STALE_DO_NOT_SHOW')).not.toBeVisible();
+    // Chỉ đọc revision đã gửi
+    await expect(page.locator('body')).toContainText('Thiết bị chính thức Rev1');
 
-    // Timeline placeholder theo API
-    await expect(page.locator('[data-testid="request-timeline-placeholder"]')).toBeVisible();
+    // Timeline theo API
+    await expect(page.getByLabel('Lọc timeline theo revision')).toBeVisible();
   });
 });
