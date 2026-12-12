@@ -1,7 +1,10 @@
 import { test, expect } from '@playwright/test';
 import { loginAs, captureEvidence } from '../helpers/auth.helper';
 
-test.describe('@smoke @SCRUM-84 @SCRUM-15 Hộp thư duyệt (Task Inbox) & Chi tiết nhiệm vụ', () => {
+/**
+ * Kiểm thử giao diện Hộp thư duyệt (Task Inbox) và màn hình chi tiết nhiệm vụ phê duyệt.
+ */
+test.describe('@smoke Hộp thư duyệt và chi tiết nhiệm vụ', () => {
 
   test.beforeEach(async ({ page }) => {
     await test.step('Chuẩn bị: Đăng nhập hệ thống với quyền Người duyệt (Approver)', async () => {

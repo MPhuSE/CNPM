@@ -1,13 +1,9 @@
 import { test, expect } from '@playwright/test';
 
 /**
- * Kiểm thử Dynamic Form từ pinned schema & giao diện Tạo / Chi tiết hồ sơ (SCRUM-19 / TV2)
- * Bao phủ:
- * - Chọn thẻ quy trình ở mục 01 -> đổi ngay form động (02) và lộ trình duyệt live (03)
- * - RHF/Zod 7 kiểu OpenAPI, VND string chính xác số lớn (> Number.MAX_SAFE_INTEGER)
- * - Draft vs Submit, API validation (422) vẫn là nguồn sự thật, chế độ chỉ đọc
+ * Kiểm thử chức năng biểu mẫu động (Dynamic Form) theo schema đã pin và lộ trình duyệt trực tiếp khi tạo hồ sơ mới.
  */
-test.describe('@smoke @TV2 Dynamic Form từ pinned schema', () => {
+test.describe('@smoke Biểu mẫu động (Dynamic Form) và tạo hồ sơ mới', () => {
   const procurementSchema = {
     fields: [
       { key: 'item', label: 'Thiết bị yêu cầu', type: 'text', required: true, maxLength: 50, affectsApproval: true },
@@ -317,7 +313,7 @@ test.describe('@smoke @TV2 Dynamic Form từ pinned schema', () => {
 
     await expect(page).toHaveURL(/.*\/my-requests\/101/);
     await expect(page.locator('h1')).toContainText('Đề xuất kiểm thử dynamic form');
-    await expect(page.locator('text=Sơ đồ tiến trình xử lý')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Dữ liệu biểu mẫu (Bản nháp)' })).toBeVisible();
 
     // 1. Render đủ 7 loại trường & Số lượng + Tổng tiền hiển thị đúng
     for (const field of procurementSchema.fields) {

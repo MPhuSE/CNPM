@@ -1,13 +1,10 @@
 import { test, expect } from '@playwright/test';
 
 /**
- * Kiểm thử [S2][TV2] Tạo list/detail và revision history:
- * - Pagination & filters (status, workflow, from, to, page, size) theo server
- * - States loading / empty / no access (403) ở cả list và detail
- * - Refresh sau submit; không bind revision đã gửi vào working copy
- * - Revision history & Timeline placeholder theo API
+ * Kiểm thử màn hình danh sách hồ sơ của tôi, chi tiết hồ sơ và lịch sử phiên bản (Revision History):
+ * kiểm tra phân trang, bộ lọc phía server, trạng thái rỗng/lỗi quyền 403 và làm mới dữ liệu sau khi gửi.
  */
-test.describe('@smoke @TV2 List, Detail và Revision History', () => {
+test.describe('@smoke Danh sách, chi tiết hồ sơ và lịch sử phiên bản', () => {
   const procurementSchema = {
     fields: [
       { key: 'item', label: 'Thiết bị yêu cầu', type: 'text', required: true, maxLength: 100, affectsApproval: true },
@@ -269,7 +266,9 @@ test.describe('@smoke @TV2 List, Detail và Revision History', () => {
 
     // 1. Kiểm chứng No Access (403) ở trang detail
     await page.goto('/my-requests/999');
-    await expect(page.locator('[data-testid="request-detail-no-access"]')).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'Không có quyền truy cập hoặc liên kết không còn hiệu lực' })
+    ).toBeVisible();
 
     // 2. Mở DRAFT 401 -> Submit -> Refresh detail + revisions -> Chỉ bind formData của Revision #1, không bind workingCopyData
     await page.goto('/my-requests/401');
