@@ -114,7 +114,8 @@ export const ApprovalGroupEditor: React.FC<ApprovalGroupEditorProps> = ({ availa
         activeGroup.id,
         selectedUserIdToAdd,
         currentMemberIds,
-        activeGroup.lockVersion // Không gửi version giả - chỉ gửi nếu có
+        activeGroup.lockVersion, // Không gửi version giả - chỉ gửi nếu có
+        userToAdd.lockVersion
       );
 
       setIsAddMemberModalOpen(false);
@@ -154,11 +155,13 @@ export const ApprovalGroupEditor: React.FC<ApprovalGroupEditorProps> = ({ availa
     if (!confirmed) return;
 
     try {
+      const userToRemove = availableUsers.find((u) => u.id === userId);
       await organizationApi.removeGroupMember(
         activeGroup.id,
         userId,
         currentMemberIds,
-        activeGroup.lockVersion // Không gửi version giả
+        activeGroup.lockVersion, // Không gửi version giả
+        userToRemove?.lockVersion
       );
       refetch();
     } catch (err: any) {

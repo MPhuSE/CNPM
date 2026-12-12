@@ -1,8 +1,17 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { useAuth } from '@/app/providers/AuthProvider';
+import { queryKeys } from '@/shared/api/queryKeys';
 import { useCommandKey } from '@/shared/api/useCommandKey';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { taskApi } from '../api/taskApi';
+import {
+  canExecuteTaskAction,
+  classifyTaskCommandError,
+  formatTaskFieldDisplay,
+  getOrderedFormEntries,
+  invalidateTaskRelatedQueries,
+} from '../utils/taskDecisionSafety';
 import { Card } from '@/shared/ui/Card';
 import { Button } from '@/shared/ui/Button';
 import { Badge } from '@/shared/ui/Badge';
@@ -10,22 +19,49 @@ import { Alert } from '@/shared/ui/Alert';
 import { Modal } from '@/shared/ui/Modal';
 import { Input } from '@/shared/ui/Input';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
-import { formatDateTime, formatVND, getTaskStatusMeta } from '@/shared/utils/formatters';
+import { formatDateTime, getTaskStatusMeta } from '@/shared/utils/formatters';
 import { TaskAction } from '@/shared/types/task';
-import { Check, X, RotateCcw, Hand, ArrowLeft } from 'lucide-react';
+import { Check, X, RotateCcw, Hand, ArrowLeft, RefreshCw } from 'lucide-react';
+
+interface ActionBannerState {
+  variant: 'error' | 'warning' | 'success' | 'info';
+  title?: string;
+  message: string;
+  canRetrySafe?: boolean;
+  actionForRetry?: 'CLAIM';
+  showReload?: boolean;
+}
+
+interface ModalErrorState {
+  message: string;
+  reasonError?: string;
+  canRetrySafe?: boolean;
+}
+
+interface ConflictDraftState {
+  action: TaskAction;
+  reason: string;
+  staleTaskVersion: number;
+}
 
 export const TaskDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
+  const { user } = useAuth();
+  const principalId = user?.id;
   const queryClient = useQueryClient();
   const claimKey = useCommandKey();
   const decisionKey = useCommandKey();
+  const inFlightLockRef = useRef(false);
 
   const [decisionModalOpen, setDecisionModalOpen] = useState(false);
   const [selectedAction, setSelectedAction] = useState<TaskAction | null>(null);
   const [reason, setReason] = useState('');
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [reasonTouched, setReasonTouched] = useState(false);
+  const [modalError, setModalError] = useState<ModalErrorState | null>(null);
+  const [actionBanner, setActionBanner] = useState<ActionBannerState | null>(null);
+  const [conflictDraft, setConflictDraft] = useState<ConflictDraftState | null>(null);
 
   const handleBack = () => {
     if (location.state?.returnTo) {
@@ -35,8 +71,14 @@ export const TaskDetailPage: React.FC = () => {
     }
   };
 
-  const { data: task, isLoading, error: taskError } = useQuery({
-    queryKey: ['task-detail', id],
+  const {
+    data: task,
+    isLoading,
+    error: taskError,
+    refetch,
+    isFetching,
+  } = useQuery({
+    queryKey: queryKeys.tasks.detail(principalId, id),
     queryFn: () => taskApi.getTaskDetail(id!),
     enabled: !!id,
   });
@@ -48,18 +90,51 @@ export const TaskDetailPage: React.FC = () => {
         requestVersion: task!.requestVersion,
         revisionId: task!.revisionId,
       };
-      return taskApi.claimTask(id!, payload, claimKey(id!, payload));
+      return taskApi.claimTask(id!, payload, claimKey(`task-claim:${id!}`, payload));
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['task-detail', id] });
-      queryClient.invalidateQueries({ queryKey: ['task-inbox'] });
+    onSuccess: async (updatedTask) => {
+      queryClient.setQueryData(queryKeys.tasks.detail(principalId, id), updatedTask);
+      setConflictDraft(null);
+      setActionBanner({
+        variant: 'success',
+        title: 'Nhận việc thành công',
+        message: 'Bạn đã nhận nhiệm vụ này và có thể thực hiện phê duyệt cho revision hiện tại.',
+      });
+      await invalidateTaskRelatedQueries(queryClient, principalId, id, updatedTask.requestId);
     },
-    onError: (err: any) => {
-      if (err?.status === 409 || err?.code === 'CONCURRENCY_CONFLICT') {
-        setActionError('Xung đột dữ liệu: Nhiệm vụ đã được người khác xử lý hoặc nội dung hồ sơ vừa được cập nhật. Vui lòng tải lại trang.');
-      } else {
-        setActionError(err?.message || 'Không thể nhận tác vụ');
+    onError: (err: unknown) => {
+      const classified = classifyTaskCommandError(err, 'Không thể nhận tác vụ');
+      if (classified.kind === 'CONFLICT') {
+        setActionBanner({
+          variant: 'error',
+          title: 'Xung đột dữ liệu (409)',
+          message:
+            classified.message ||
+            'Nhiệm vụ đã được người khác nhận hoặc hồ sơ vừa cập nhật. Vui lòng tải lại nhiệm vụ (không tự gửi lại thao tác cũ).',
+          showReload: true,
+        });
+        return;
       }
+
+      if (classified.kind === 'RETRYABLE_TIMEOUT') {
+        setActionBanner({
+          variant: 'error',
+          title: 'Quá thời gian chờ / Lỗi kết nối',
+          message: classified.message,
+          canRetrySafe: true,
+          actionForRetry: 'CLAIM',
+        });
+        return;
+      }
+
+      setActionBanner({
+        variant: 'error',
+        title: classified.kind === 'FORBIDDEN' ? 'Không đủ quyền' : 'Không thể nhận tác vụ',
+        message: classified.message,
+      });
+    },
+    onSettled: () => {
+      inFlightLockRef.current = false;
     },
   });
 
@@ -72,94 +147,249 @@ export const TaskDetailPage: React.FC = () => {
         requestVersion: task!.requestVersion,
         revisionId: task!.revisionId,
       };
-      return taskApi.decideTask(id!, payload, decisionKey(id!, payload));
+      return taskApi.decideTask(id!, payload, decisionKey(`task-decision:${id!}`, payload));
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       setDecisionModalOpen(false);
+      setModalError(null);
+      setActionBanner(null);
+      setConflictDraft(null);
+      await invalidateTaskRelatedQueries(queryClient, principalId, id, task?.requestId);
       if (location.state?.returnTo) {
         navigate(location.state.returnTo);
       } else {
         navigate('/inbox');
       }
     },
-    onError: (err: any) => {
-      if (err?.status === 409 || err?.code === 'CONCURRENCY_CONFLICT') {
-        setActionError('Xung đột dữ liệu: Quyết định không thể thực hiện vì nhiệm vụ đã có thay đổi mới từ người khác. Vui lòng tải lại trang.');
-      } else {
-        setActionError(err?.message || 'Không thể thực hiện quyết định');
+    onError: (err: unknown) => {
+      const classified = classifyTaskCommandError(err, 'Không thể thực hiện quyết định');
+      if (classified.kind === 'CONFLICT' && selectedAction && task) {
+        setConflictDraft({
+          action: selectedAction,
+          reason,
+          staleTaskVersion: task.taskVersion,
+        });
+        setDecisionModalOpen(false);
+        setModalError(null);
+        setActionBanner({
+          variant: 'error',
+          title: 'Xung đột dữ liệu (409)',
+          message:
+            classified.message ||
+            'Quyết định chưa được ghi nhận vì nhiệm vụ hoặc hồ sơ đã có thay đổi mới. Hệ thống không tự gửi lại payload cũ; vui lòng bấm "Tải lại nhiệm vụ" để kiểm tra.',
+          showReload: true,
+        });
+        return;
       }
+
+      if (classified.kind === 'RETRYABLE_TIMEOUT') {
+        setModalError({
+          message: classified.message,
+          canRetrySafe: true,
+        });
+        return;
+      }
+
+      setModalError({
+        message: classified.message,
+        reasonError: classified.reasonError,
+      });
+    },
+    onSettled: () => {
+      inFlightLockRef.current = false;
     },
   });
+
+  const isCommandBusy = claimMutation.isPending || decisionMutation.isPending;
+
+  const triggerClaim = () => {
+    if (!task || inFlightLockRef.current || isCommandBusy) {
+      return;
+    }
+    inFlightLockRef.current = true;
+    setActionBanner(null);
+    claimMutation.mutate();
+  };
+
+  const triggerDecisionSubmit = () => {
+    if (!task || !selectedAction || inFlightLockRef.current || isCommandBusy) {
+      return;
+    }
+    if (selectedAction !== 'APPROVE' && !reason.trim()) {
+      setReasonTouched(true);
+      setModalError({
+        message: 'Vui lòng cung cấp lý do hợp lệ trước khi xác nhận.',
+        reasonError: 'Lý do là bắt buộc và không được chỉ chứa khoảng trắng.',
+      });
+      return;
+    }
+    inFlightLockRef.current = true;
+    setModalError(null);
+    decisionMutation.mutate();
+  };
+
+  const handleReloadAfterConflict = async () => {
+    const result = await refetch();
+    const latest = result.data;
+    if (!latest) return;
+
+    if (!conflictDraft) {
+      setActionBanner(null);
+      return;
+    }
+
+    if (canExecuteTaskAction(latest, conflictDraft.action)) {
+      setActionBanner({
+        variant: 'info',
+        title: 'Đã tải lại phiên bản mới nhất',
+        message: `Đã cập nhật taskVersion ${latest.taskVersion}, requestVersion ${latest.requestVersion} (Revision #${latest.revisionNo}). Lý do bạn đã nhập được giữ lại để kiểm tra và xác nhận thủ công.`,
+      });
+    } else {
+      setConflictDraft(null);
+      setActionBanner({
+        variant: 'warning',
+        title: 'Nhiệm vụ đã thay đổi trạng thái',
+        message:
+          latest.actionLockReason ||
+          'Sau khi tải lại, nhiệm vụ không còn ở trạng thái cho phép thực hiện thao tác trước đó.',
+      });
+    }
+  };
 
   if (isLoading) {
     return <LoadingSpinner label="Đang tải chi tiết nhiệm vụ..." />;
   }
+
   if (taskError || !task) {
-    return <Alert variant="error">Không thể xem nhiệm vụ. Nhiệm vụ có thể đã được xử lý hoặc giao cho người khác.</Alert>;
+    const loadErr = classifyTaskCommandError(taskError);
+    if (loadErr.kind === 'FORBIDDEN') {
+      return (
+        <div className="space-y-4">
+          <Alert variant="warning" title="Không có quyền truy cập nhiệm vụ">
+            {loadErr.message}
+          </Alert>
+          <Button variant="outline" onClick={() => navigate('/inbox')}>
+            Quay về Hộp thư duyệt
+          </Button>
+        </div>
+      );
+    }
+
+    if (loadErr.kind === 'NOT_FOUND') {
+      return (
+        <div className="space-y-4">
+          <Alert variant="warning" title="Không tìm thấy nhiệm vụ">
+            {loadErr.message}
+          </Alert>
+          <Button variant="outline" onClick={() => navigate('/inbox')}>
+            Quay về Hộp thư duyệt
+          </Button>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-4">
+        <Alert variant="error" title="Không thể tải chi tiết nhiệm vụ">
+          {loadErr.message || 'Đã xảy ra lỗi khi tải thông tin nhiệm vụ.'}
+        </Alert>
+        <div className="flex items-center gap-3">
+          <Button onClick={() => refetch()} isLoading={isFetching}>
+            Thử lại
+          </Button>
+          <Button variant="outline" onClick={() => navigate('/inbox')}>
+            Quay về Hộp thư duyệt
+          </Button>
+        </div>
+      </div>
+    );
   }
 
   const meta = getTaskStatusMeta(task.status, task.assignmentState);
+  const canClaim = canExecuteTaskAction(task, 'CLAIM');
+  const canApprove = canExecuteTaskAction(task, 'APPROVE');
+  const canRequestChanges = canExecuteTaskAction(task, 'REQUEST_CHANGES');
+  const canReject = canExecuteTaskAction(task, 'REJECT');
+  const orderedFormEntries = getOrderedFormEntries(task.formData, task.formSchema);
 
-  const openDecision = (action: TaskAction) => {
+  const openDecision = (action: TaskAction, preservedReason?: string) => {
+    const nextReason =
+      preservedReason !== undefined
+        ? preservedReason
+        : conflictDraft && conflictDraft.action === action
+        ? conflictDraft.reason
+        : '';
     setSelectedAction(action);
-    setReason('');
-    setActionError(null);
+    setReason(nextReason);
+    setReasonTouched(false);
+    setModalError(null);
     setDecisionModalOpen(true);
   };
+
+  const inlineReasonError =
+    modalError?.reasonError ||
+    (selectedAction !== 'APPROVE' && reasonTouched && !reason.trim()
+      ? 'Lý do bắt buộc nhập và không được chỉ chứa khoảng trắng.'
+      : undefined);
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
             <h1 className="text-2xl font-bold text-gray-900">{task.requestTitle}</h1>
             <Badge color={meta.color}>{meta.label}</Badge>
           </div>
           <p className="text-xs text-gray-500 mt-1 font-mono">
-            Hồ sơ: {task.requestCode || '—'} · Bước: {task.stepName} · Revision #{task.revisionNo}
+            Hồ sơ: {task.requestCode || '—'} · Bước: {task.stepName} · Revision #{task.revisionNo} ·
+            taskVersion {task.taskVersion} · requestVersion {task.requestVersion}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          {task.allowedActions?.includes('CLAIM') && (
+        <div className="flex items-center gap-2 flex-wrap">
+          {canClaim && (
             <Button
               className="flex items-center gap-2"
-              onClick={() => claimMutation.mutate()}
+              onClick={triggerClaim}
               isLoading={claimMutation.isPending}
+              disabled={isCommandBusy}
             >
               <Hand className="w-4 h-4" />
               Nhận việc (Claim)
             </Button>
           )}
 
-          {task.allowedActions?.includes('APPROVE') && (
+          {canApprove && (
             <Button
               variant="primary"
               className="bg-emerald-600 hover:bg-emerald-700 focus:ring-emerald-500 flex items-center gap-2"
               onClick={() => openDecision('APPROVE')}
+              disabled={isCommandBusy}
             >
               <Check className="w-4 h-4" />
               Chấp thuận
             </Button>
           )}
 
-          {task.allowedActions?.includes('REQUEST_CHANGES') && (
+          {canRequestChanges && (
             <Button
               variant="secondary"
               className="flex items-center gap-2"
               onClick={() => openDecision('REQUEST_CHANGES')}
+              disabled={isCommandBusy}
             >
               <RotateCcw className="w-4 h-4" />
               Yêu cầu bổ sung
             </Button>
           )}
 
-          {task.allowedActions?.includes('REJECT') && (
+          {canReject && (
             <Button
               variant="danger"
               className="flex items-center gap-2"
               onClick={() => openDecision('REJECT')}
+              disabled={isCommandBusy}
             >
               <X className="w-4 h-4" />
               Từ chối
@@ -168,9 +398,53 @@ export const TaskDetailPage: React.FC = () => {
         </div>
       </div>
 
-      {actionError && (
-        <Alert variant="error" className="mb-4">
-          {actionError}
+      {actionBanner && (
+        <Alert variant={actionBanner.variant} title={actionBanner.title} className="mb-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <span>{actionBanner.message}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {actionBanner.showReload && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleReloadAfterConflict}
+                  isLoading={isFetching}
+                  className="flex items-center gap-1.5"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Tải lại nhiệm vụ
+                </Button>
+              )}
+              {actionBanner.canRetrySafe && actionBanner.actionForRetry === 'CLAIM' && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={triggerClaim}
+                  isLoading={claimMutation.isPending}
+                  disabled={isCommandBusy}
+                >
+                  Thử lại an toàn
+                </Button>
+              )}
+              {conflictDraft &&
+                !actionBanner.showReload &&
+                canExecuteTaskAction(task, conflictDraft.action) && (
+                  <Button
+                    size="sm"
+                    onClick={() => openDecision(conflictDraft.action, conflictDraft.reason)}
+                    disabled={isCommandBusy}
+                  >
+                    Mở lại với lý do đã nhập
+                  </Button>
+                )}
+            </div>
+          </div>
+        </Alert>
+      )}
+
+      {task.actionLockReason && (
+        <Alert variant="warning" className="mb-4">
+          {task.actionLockReason}
         </Alert>
       )}
 
@@ -184,24 +458,37 @@ export const TaskDetailPage: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
           <Card title="Nội dung hồ sơ cần xét duyệt (Revision snapshot)">
-            {Object.keys(task.formData || {}).length === 0 ? (
+            {orderedFormEntries.length === 0 ? (
               <p className="text-sm text-gray-400 italic">Không có dữ liệu trong biểu mẫu này.</p>
             ) : (
               <div className="space-y-3">
-                {Object.entries(task.formData).map(([k, v]) => (
-                  <div key={k} className="py-2 border-b border-gray-100 last:border-b-0">
-                    <span className="text-xs font-semibold text-gray-500 uppercase">{k}</span>
-                    <div className="mt-1 text-sm font-medium text-gray-900">
-                      {typeof v === 'string' && v.startsWith('http') ? (
-                        <a href={v} target="_blank" rel="noreferrer" className="text-indigo-600 underline">
-                          {v}
-                        </a>
-                      ) : (
-                        String(v)
-                      )}
+                {orderedFormEntries.map((entry) => {
+                  const formatted = formatTaskFieldDisplay(entry.value, entry.fieldType);
+                  return (
+                    <div key={entry.key} className="py-2 border-b border-gray-100 last:border-b-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-gray-600">{entry.label}</span>
+                        {entry.label !== entry.key && (
+                          <span className="text-[11px] font-mono text-gray-400">{entry.key}</span>
+                        )}
+                      </div>
+                      <div className="mt-1 text-sm font-medium text-gray-900 break-words">
+                        {formatted.url ? (
+                          <a
+                            href={formatted.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-indigo-600 underline"
+                          >
+                            {formatted.text}
+                          </a>
+                        ) : (
+                          formatted.text
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </Card>
@@ -221,6 +508,12 @@ export const TaskDetailPage: React.FC = () => {
                 </div>
               </div>
               <div>
+                <span className="text-xs text-gray-500">Phiên bản kiểm soát cạnh tranh:</span>
+                <div className="font-mono text-xs text-gray-700">
+                  Rev #{task.revisionNo} ({task.revisionId}) · taskVersion {task.taskVersion} · requestVersion {task.requestVersion}
+                </div>
+              </div>
+              <div>
                 <span className="text-xs text-gray-500">Thời hạn xử lý (SLA):</span>
                 <div className="font-medium text-gray-800">{formatDateTime(task.dueAt)}</div>
               </div>
@@ -236,7 +529,11 @@ export const TaskDetailPage: React.FC = () => {
       {/* Decision Modal */}
       <Modal
         isOpen={decisionModalOpen}
-        onClose={() => setDecisionModalOpen(false)}
+        onClose={() => {
+          if (!isCommandBusy) {
+            setDecisionModalOpen(false);
+          }
+        }}
         title={
           selectedAction === 'APPROVE'
             ? 'Xác nhận chấp thuận'
@@ -251,23 +548,55 @@ export const TaskDetailPage: React.FC = () => {
         }
       >
         <div className="space-y-4">
+          {modalError && (
+            <Alert variant="error" title={modalError.canRetrySafe ? 'Kết nối gián đoạn' : 'Không thể xử lý quyết định'}>
+              <div className="space-y-2">
+                <p>{modalError.message}</p>
+                {modalError.canRetrySafe && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={triggerDecisionSubmit}
+                    isLoading={decisionMutation.isPending}
+                    disabled={isCommandBusy}
+                  >
+                    Thử lại an toàn
+                  </Button>
+                )}
+              </div>
+            </Alert>
+          )}
+
           <Input
             label={selectedAction === 'APPROVE' ? 'Ghi chú phê duyệt (Không bắt buộc)' : 'Lý do bắt buộc'}
             required={selectedAction !== 'APPROVE'}
             placeholder="Nhập lý do..."
             value={reason}
-            onChange={(e) => setReason(e.target.value)}
+            error={inlineReasonError}
+            onChange={(e) => {
+              setReason(e.target.value);
+              setReasonTouched(true);
+              if (modalError?.reasonError) {
+                setModalError(null);
+              }
+            }}
+            onBlur={() => setReasonTouched(true)}
+            disabled={isCommandBusy}
           />
 
           <div className="flex justify-end gap-3 pt-4 border-t border-gray-100">
-            <Button variant="outline" onClick={() => setDecisionModalOpen(false)}>
+            <Button
+              variant="outline"
+              onClick={() => setDecisionModalOpen(false)}
+              disabled={isCommandBusy}
+            >
               Quay lại
             </Button>
             <Button
               variant={selectedAction === 'REJECT' ? 'danger' : 'primary'}
-              disabled={selectedAction !== 'APPROVE' && !reason.trim()}
+              disabled={(selectedAction !== 'APPROVE' && !reason.trim()) || isCommandBusy}
               isLoading={decisionMutation.isPending}
-              onClick={() => decisionMutation.mutate()}
+              onClick={triggerDecisionSubmit}
             >
               Xác nhận
             </Button>

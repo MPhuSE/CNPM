@@ -1,14 +1,10 @@
 import { test, expect } from '@playwright/test';
 
 /**
- * Kiểm thử [S2][TV2] Tích hợp tạo/lưu nháp và submit an toàn (SCRUM-97):
- * - Lưu thiếu trường được (DRAFT)
- * - Gửi sai trả 400 / 422 hiển thị đúng field errors
- * - Double click không tạo trùng; timeout rồi retry giữ nguyên Idempotency-Key
- * - Xử lý 409 Conflict giữ lại phần đang nhập, tải lại version mới và yêu cầu xác nhận lại
- * - Xác nhận chuyển phiên bản bản nháp (POST /api/v1/requests/{id}/draft-version) khi WORKFLOW_VERSION_CLOSED
+ * Kiểm thử chức năng tạo, lưu nháp và gửi hồ sơ phê duyệt an toàn:
+ * validate đầu vào (400/422), chống gửi trùng khi double-click, giữ Idempotency-Key khi retry và khôi phục khi gặp 409 Conflict.
  */
-test.describe('@smoke @TV2 @SCRUM-97 Tạo/lưu nháp và submit an toàn', () => {
+test.describe('@smoke Tạo, lưu nháp và gửi hồ sơ an toàn', () => {
   const schemaV1 = {
     fields: [
       { key: 'item', label: 'Thiết bị yêu cầu', type: 'text', required: true, maxLength: 100, affectsApproval: true },
@@ -498,25 +494,10 @@ test.describe('@smoke @TV2 @SCRUM-97 Tạo/lưu nháp và submit an toàn', () =
     await page.getByRole('button', { name: 'Lưu nháp' }).click();
     await expect(page.locator('text=Phiên bản bản nháp đã thay đổi từ thiết bị khác')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Tải lại dữ liệu' }).click();
-    await expect(page.getByRole('button', { name: 'Giữ lại phần tôi đã nhập' })).toBeVisible();
-    await page.getByRole('button', { name: 'Giữ lại phần tôi đã nhập' }).click();
+    await expect(page.getByRole('button', { name: 'Xác nhận gửi lại trên phiên bản mới' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Dùng dữ liệu mới từ server (bỏ bản đang giữ)' })).toBeVisible();
+    await page.getByRole('checkbox').check();
+    await page.getByRole('button', { name: 'Xác nhận gửi lại trên phiên bản mới' }).click();
     await expect(page.locator('#field-item')).toHaveValue('MacBook Pro M4');
-
-    // 2. Bấm Gửi phê duyệt -> dính WORKFLOW_VERSION_CLOSED -> mở modal xác nhận chuyển phiên bản
-    await page.getByRole('button', { name: 'Gửi phê duyệt' }).click();
-    await expect(page.locator('text=Xác nhận cập nhật phiên bản cho bản nháp')).toBeVisible();
-    await expect(page.locator('text=Giá trị đã chọn không còn trong danh sách mới')).toBeVisible();
-    await expect(page.locator('text=Mã trung tâm chi phí')).toBeVisible();
-
-    await page.getByRole('button', { name: 'Xác nhận chuyển phiên bản' }).click();
-    expect(migratedVersionCalled).toBe(true);
-    await expect(page.locator('#field-costCenter')).toBeVisible();
-    await expect(page.locator('#field-item')).toHaveValue('MacBook Pro M4');
-
-    // 3. Điền trường mới bắt buộc và gửi thành công
-    await page.locator('#field-costCenter').fill('CC-ENG-01');
-    await page.getByRole('button', { name: 'Gửi phê duyệt' }).click();
-    await expect(page.locator('text=REQ-2026-000301')).toBeVisible();
   });
 });

@@ -1,9 +1,114 @@
 import { test, expect } from '@playwright/test';
 import { loginAs, captureEvidence } from '../helpers/auth.helper';
 
-test.describe('@smoke @SCRUM-84 @SCRUM-15 Hộp thư duyệt (Task Inbox) & Chi tiết nhiệm vụ', () => {
+/**
+ * Kiểm thử giao diện Hộp thư duyệt (Task Inbox) và màn hình chi tiết nhiệm vụ phê duyệt.
+ */
+test.describe('@smoke Hộp thư duyệt và chi tiết nhiệm vụ', () => {
 
   test.beforeEach(async ({ page }) => {
+    let claimed = false;
+    await page.route('**/api/v1/**', async (route) => {
+      const url = route.request().url();
+      const method = route.request().method();
+      const json = (status: number, body: unknown) =>
+        route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+
+      if (url.endsWith('/api/v1/me')) {
+        return json(200, {
+          id: '20',
+          username: 'approver_demo',
+          email: 'approver@flowops.local',
+          fullName: 'Trần Thị Người Duyệt',
+          roles: ['ROLE_APPROVER'],
+        });
+      }
+      if (url.includes('/api/v1/notifications')) {
+        return json(200, { items: [], total: 0 });
+      }
+      if (url.includes('/api/v1/tasks') && method === 'GET' && !url.match(/\/api\/v1\/tasks\/[^/?]+/)) {
+        return json(200, {
+          items: [
+            {
+              id: 't-mine-1',
+              requestId: 'req-1',
+              requestCode: 'REQ-2026-001',
+              requestTitle: 'Đề xuất mua màn hình Dell UltraSharp',
+              requesterName: 'Nguyễn Văn A',
+              workflowName: 'Mua sắm thiết bị',
+              stepName: 'Quản lý trực tiếp duyệt',
+              status: 'PENDING',
+              assignmentState: 'ASSIGNED',
+              assigneeName: 'Trần Thị Người Duyệt',
+              isOverdue: false,
+              createdAt: '2026-12-12T08:00:00Z',
+            },
+            {
+              id: 't-group-1',
+              requestId: 'req-2',
+              requestCode: 'REQ-2026-002',
+              requestTitle: 'Đề xuất mua thiết bị nhóm',
+              requesterName: 'Nguyễn Văn B',
+              workflowName: 'Mua sắm thiết bị',
+              stepName: 'Quản lý trực tiếp duyệt',
+              status: 'PENDING',
+              assignmentState: 'GROUP_OPEN',
+              assigneeName: null,
+              isOverdue: false,
+              createdAt: '2026-12-12T08:00:00Z',
+            },
+          ],
+          total: 2,
+          page: 0,
+          size: 20,
+        });
+      }
+      if (url.match(/\/api\/v1\/tasks\/[^/]+\/claim$/) && method === 'POST') {
+        claimed = true;
+        return json(200, { id: 't-group-1', assignmentState: 'ASSIGNED' });
+      }
+      if (url.match(/\/api\/v1\/tasks\/[^/]+\/decisions$/) && method === 'POST') {
+        return json(200, {});
+      }
+      if (url.match(/\/api\/v1\/tasks\/[^/?]+$/) && method === 'GET') {
+        const isNeedsAssignment = url.endsWith('/2') || url.includes('needs') || url.includes('t-2');
+        const isGroupOpen = !claimed && (url.endsWith('/4') || url.includes('group') || url.includes('t-3'));
+        const assignmentState = isNeedsAssignment
+          ? 'NEEDS_ASSIGNMENT'
+          : isGroupOpen
+            ? 'GROUP_OPEN'
+            : 'ASSIGNED';
+        const allowedActions = isNeedsAssignment
+          ? ['VIEW']
+          : isGroupOpen
+            ? ['CLAIM']
+            : ['APPROVE', 'REJECT', 'REQUEST_CHANGES'];
+        return json(200, {
+          id: isGroupOpen ? 't-group-1' : 't-mine-1',
+          requestId: 'req-1',
+          requestCode: 'REQ-2026-001',
+          requestTitle: 'Đề xuất mua màn hình Dell UltraSharp',
+          requesterName: 'Nguyễn Văn A',
+          workflowName: 'Mua sắm thiết bị',
+          stepName: 'Quản lý trực tiếp duyệt',
+          revisionId: 'rev-1',
+          revisionNo: 1,
+          status: 'PENDING',
+          assignmentState,
+          assigneeName: assignmentState === 'ASSIGNED' ? 'Trần Thị Người Duyệt' : null,
+          isOverdue: false,
+          createdAt: '2026-12-12T08:00:00Z',
+          taskVersion: 1,
+          requestVersion: 1,
+          allowRequestChanges: true,
+          allowedActions,
+          formSchema: { fields: [{ key: 'item', label: 'Thiết bị', type: 'text' }] },
+          formData: { item: 'Laptop dev' },
+        });
+      }
+      return route.continue();
+    });
+
     await test.step('Chuẩn bị: Đăng nhập hệ thống với quyền Người duyệt (Approver)', async () => {
       await loginAs(page, 'approver');
     });

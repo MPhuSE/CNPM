@@ -15,6 +15,7 @@ import {
 } from '../types/organization.types';
 import { organizationApi } from '../services/organizationApi';
 import { ApiError } from '@/shared/api/client';
+import { validateNewPassword } from '@/shared/utils/passwordPolicy';
 import { Shield, Info } from 'lucide-react';
 
 interface UserEditorModalProps {
@@ -103,10 +104,9 @@ export const UserEditorModal: React.FC<UserEditorModalProps> = ({
         errs.username = 'Tên đăng nhập từ 3–30 ký tự, chỉ gồm chữ, số, dấu gạch nối, gạch dưới hoặc chấm.';
       }
 
-      if (!password.trim()) {
-        errs.password = 'Mật khẩu khởi tạo không được để trống.';
-      } else if (password.length < 6) {
-        errs.password = 'Mật khẩu phải có độ dài tối thiểu 6 ký tự.';
+      const passwordError = validateNewPassword(password);
+      if (passwordError) {
+        errs.password = passwordError;
       }
     }
 
@@ -155,7 +155,7 @@ export const UserEditorModal: React.FC<UserEditorModalProps> = ({
           username: username.trim().toLowerCase(),
           fullName: fullName.trim(),
           email: email.trim().toLowerCase(),
-          password: password.trim(),
+          password,
           departmentId: departmentId ? departmentId : null,
           managerId: managerId ? managerId : null,
           roles,
@@ -276,7 +276,7 @@ export const UserEditorModal: React.FC<UserEditorModalProps> = ({
               onChange={(e) => setPassword(e.target.value)}
               required
               error={errors.password}
-              placeholder="Tối thiểu 6 ký tự"
+              placeholder="Tối thiểu 15 ký tự (tối đa 72 byte UTF-8)"
             />
           ) : (
             <div className="flex flex-col justify-center text-xs text-gray-500 bg-gray-50 p-3 rounded-lg border border-gray-100">
