@@ -41,9 +41,10 @@ public class ApprovalGroupService {
     private final TaskImpactGate impact;
 
     @Transactional(readOnly = true)
-    public PageResponse<ApprovalGroupDto> getApprovalGroups(int page, int size) {
+    public PageResponse<ApprovalGroupDto> getApprovalGroups(int page, int size, String search, Boolean isActive) {
         if (page < 0 || size < 1 || size > 100) throw new OrganizationInputException("Invalid page or size");
-        Page<ApprovalGroupJpaEntity> groupPage = approvalGroupRepository.findAll(PageRequest.of(page, size));
+        Page<ApprovalGroupJpaEntity> groupPage = approvalGroupRepository.search(
+                search == null ? "" : search.trim(), isActive, PageRequest.of(page, size));
         return PageResponse.of(
                 groupPage.getContent().stream().map(this::toDto).collect(Collectors.toList()),
                 groupPage.getNumber(),

@@ -36,7 +36,7 @@ export const Alert: React.FC<AlertProps> = ({
   const item = variants[variant];
 
   return (
-    <div className={cn('p-4 rounded-xl border flex gap-3 text-sm', item.bg, className)} {...props}>
+    <div role={variant === 'error' ? 'alert' : undefined} className={cn('p-4 rounded-xl border flex gap-3 text-sm', item.bg, className)} {...props}>
       {item.icon}
       <div>
         {title && <h4 className="font-semibold mb-1">{title}</h4>}

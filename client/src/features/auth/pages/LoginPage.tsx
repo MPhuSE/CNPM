@@ -7,8 +7,8 @@ import { Alert } from '@/shared/ui/Alert';
 import { ShieldCheck } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('admin123');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const { login } = useAuth();
@@ -72,12 +72,6 @@ export const LoginPage: React.FC = () => {
           </Button>
         </form>
 
-        <div className="mt-6 pt-6 border-t border-gray-100 text-xs text-gray-500 text-center">
-          Tài khoản demo:<br />
-          <span className="font-mono text-gray-700">admin / admin123</span> (Quản trị)<br />
-          <span className="font-mono text-gray-700">approver / approver123</span> (Phê duyệt)<br />
-          <span className="font-mono text-gray-700">employee / employee123</span> (Nhân viên)
-        </div>
       </div>
     </div>
   );

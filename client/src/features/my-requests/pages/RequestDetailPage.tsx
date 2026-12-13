@@ -7,6 +7,7 @@ import { AmendmentWorkspace } from '../components/AmendmentWorkspace';
 import { RevisionHistoryPanel } from '../components/RevisionHistoryPanel';
 import { RequestTimeline } from '../components/RequestTimeline';
 import { CancelRequestModal } from '../components/CancelRequestModal';
+import { extractFieldErrorsFromApiError } from '../utils/dynamicFormSchema';
 import {
   ConflictOperation,
   ConflictRecoveryBanner,
@@ -139,16 +140,8 @@ export const RequestDetailPage: React.FC = () => {
     setFormData((prev) => ({ ...prev, [key]: value }));
   };
 
-  const mapValidationErrors = (err: any) => {
-    if (Array.isArray(err?.details) && err.details.length > 0) {
-      const nextErrors: Record<string, string> = {};
-      for (const detail of err.details) {
-        if (detail?.field && detail?.reason) {
-          nextErrors[detail.field] = detail.reason;
-        }
-      }
-      setFormErrors(nextErrors);
-    }
+  const mapValidationErrors = (error: unknown) => {
+    setFormErrors(extractFieldErrorsFromApiError(error, request?.formSchema).fieldErrors);
   };
 
   const handle409Conflict = async (
@@ -528,7 +521,7 @@ export const RequestDetailPage: React.FC = () => {
         <div className="min-w-0">
           <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-xl sm:text-2xl font-bold text-gray-900 break-words">{request.title}</h1>
-            <Badge color={meta.color}>{meta.label}</Badge>
+            <Badge color={meta.color} role="status" aria-label="Trạng thái hồ sơ">{meta.label}</Badge>
             {request.currentRevisionNo ? (
               <Badge color="indigo" size="sm">
                 Revision #{request.currentRevisionNo}

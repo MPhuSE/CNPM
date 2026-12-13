@@ -35,9 +35,11 @@ public class ApprovalGroupController {
     @Operation(summary = "Lấy danh sách nhóm phê duyệt")
     public ResponseEntity<PageResponse<ApprovalGroupDto>> getApprovalGroups(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) Boolean isActive
     ) {
-        return ResponseEntity.ok(approvalGroupService.getApprovalGroups(page, size));
+        return ResponseEntity.ok(approvalGroupService.getApprovalGroups(page, size, search, isActive));
     }
 
     @GetMapping("/{id}")

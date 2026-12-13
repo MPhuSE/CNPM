@@ -8,6 +8,7 @@ import com.flowops.shared.application.dto.PageResponse;
 import com.flowops.organization.application.OrganizationInputException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,7 +25,7 @@ public class UserService {
     private final SpringDataUserRepository userRepository;
 
     @Transactional(readOnly = true)
-    public PageResponse<UserDto> getUsers(int page, int size, String search, String role, Boolean isActive) {
+    public PageResponse<UserDto> getUsers(int page, int size, String search, String role, Boolean isActive, Long departmentId) {
         // Kiểm tra tham số phân trang và giới hạn kích thước mỗi trang.
         if (page < 0 || size < 1 || size > 100) throw new OrganizationInputException("Invalid page or size");
         if (role != null && !java.util.Set.of("ROLE_ADMIN", "ROLE_EMPLOYEE", "ROLE_APPROVER").contains(role))
@@ -52,9 +53,11 @@ public class UserService {
 
         // Lọc theo trạng thái hoạt động nếu được cung cấp
         if (isActive != null) filter = filter.and((root, query, cb) -> cb.equal(root.get("isActive"), isActive));
+        if (departmentId != null)
+            filter = filter.and((root, query, cb) -> cb.equal(root.get("department").get("id"), departmentId));
 
         // Thực thi truy vấn với các điều kiện lọc động và phân trang
-        Page<UserJpaEntity> userPage = userRepository.findAll(filter, PageRequest.of(page, size));
+        Page<UserJpaEntity> userPage = userRepository.findAll(filter, PageRequest.of(page, size, Sort.by("id")));
 
         // Chuyển Entity sang DTO và đóng gói thông tin phân trang
         return PageResponse.of(

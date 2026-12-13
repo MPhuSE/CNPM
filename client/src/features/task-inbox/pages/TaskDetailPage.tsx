@@ -3,6 +3,8 @@ import { useCommandKey } from '@/shared/api/useCommandKey';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { taskApi } from '../api/taskApi';
+import { ControlledRequestForm } from '@/features/my-requests/components/ControlledRequestForm';
+import { ApiError } from '@/shared/api/client';
 import { Card } from '@/shared/ui/Card';
 import { Button } from '@/shared/ui/Button';
 import { Badge } from '@/shared/ui/Badge';
@@ -10,7 +12,7 @@ import { Alert } from '@/shared/ui/Alert';
 import { Modal } from '@/shared/ui/Modal';
 import { Input } from '@/shared/ui/Input';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
-import { formatDateTime, formatVND, getTaskStatusMeta } from '@/shared/utils/formatters';
+import { formatDateTime, getTaskStatusMeta } from '@/shared/utils/formatters';
 import { TaskAction } from '@/shared/types/task';
 import { Check, X, RotateCcw, Hand, ArrowLeft } from 'lucide-react';
 
@@ -27,11 +29,26 @@ export const TaskDetailPage: React.FC = () => {
   const [reason, setReason] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const refreshTask = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['task-detail', id] }),
+    queryClient.invalidateQueries({ queryKey: ['task-inbox'] }),
+  ]);
+
+  const handleActionError = async (error: Error, fallback: string) => {
+    if (error instanceof ApiError && [403, 404, 409].includes(error.status)) {
+      setDecisionModalOpen(false);
+      setActionError('Tác vụ đã thay đổi hoặc quyền xử lý đã được cập nhật. Hãy kiểm tra thông tin mới trước khi thao tác lại.');
+      await refreshTask();
+      return;
+    }
+    setActionError(error.message || fallback);
+  };
+
   const handleBack = () => {
     if (location.state?.returnTo) {
       navigate(location.state.returnTo);
     } else {
-      navigate(-1);
+      navigate('/inbox');
     }
   };
 
@@ -50,17 +67,8 @@ export const TaskDetailPage: React.FC = () => {
       };
       return taskApi.claimTask(id!, payload, claimKey(id!, payload));
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['task-detail', id] });
-      queryClient.invalidateQueries({ queryKey: ['task-inbox'] });
-    },
-    onError: (err: any) => {
-      if (err?.status === 409 || err?.code === 'CONCURRENCY_CONFLICT') {
-        setActionError('Xung đột dữ liệu: Nhiệm vụ đã được người khác xử lý hoặc nội dung hồ sơ vừa được cập nhật. Vui lòng tải lại trang.');
-      } else {
-        setActionError(err?.message || 'Không thể nhận tác vụ');
-      }
-    },
+    onSuccess: refreshTask,
+    onError: (error) => handleActionError(error, 'Không thể nhận tác vụ.'),
   });
 
   const decisionMutation = useMutation({
@@ -74,28 +82,28 @@ export const TaskDetailPage: React.FC = () => {
       };
       return taskApi.decideTask(id!, payload, decisionKey(id!, payload));
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       setDecisionModalOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ['task-inbox'] });
       if (location.state?.returnTo) {
         navigate(location.state.returnTo);
       } else {
         navigate('/inbox');
       }
     },
-    onError: (err: any) => {
-      if (err?.status === 409 || err?.code === 'CONCURRENCY_CONFLICT') {
-        setActionError('Xung đột dữ liệu: Quyết định không thể thực hiện vì nhiệm vụ đã có thay đổi mới từ người khác. Vui lòng tải lại trang.');
-      } else {
-        setActionError(err?.message || 'Không thể thực hiện quyết định');
-      }
-    },
+    onError: (error) => handleActionError(error, 'Không thể thực hiện quyết định.'),
   });
 
   if (isLoading) {
     return <LoadingSpinner label="Đang tải chi tiết nhiệm vụ..." />;
   }
   if (taskError || !task) {
-    return <Alert variant="error">Không thể xem nhiệm vụ. Nhiệm vụ có thể đã được xử lý hoặc giao cho người khác.</Alert>;
+    return (
+      <div className="space-y-4">
+        <Alert variant="error">Không thể xem nhiệm vụ. Nhiệm vụ có thể đã được xử lý hoặc giao cho người khác.</Alert>
+        <Button variant="outline" onClick={() => navigate('/inbox')}>Về hộp việc</Button>
+      </div>
+    );
   }
 
   const meta = getTaskStatusMeta(task.status, task.assignmentState);
@@ -110,7 +118,7 @@ export const TaskDetailPage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-3">
             <h1 className="text-2xl font-bold text-gray-900">{task.requestTitle}</h1>
@@ -121,11 +129,14 @@ export const TaskDetailPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {task.allowedActions?.includes('CLAIM') && (
             <Button
               className="flex items-center gap-2"
-              onClick={() => claimMutation.mutate()}
+              onClick={() => {
+                setActionError(null);
+                claimMutation.mutate();
+              }}
               isLoading={claimMutation.isPending}
             >
               <Hand className="w-4 h-4" />
@@ -168,10 +179,14 @@ export const TaskDetailPage: React.FC = () => {
         </div>
       </div>
 
-      {actionError && (
+      {actionError && !decisionModalOpen && (
         <Alert variant="error" className="mb-4">
           {actionError}
         </Alert>
+      )}
+
+      {task.actionLockReason === 'ROUTING_ERROR' && (
+        <Alert variant="warning">Tác vụ đang chờ quản trị viên xử lý sự cố điều phối.</Alert>
       )}
 
       {task.assignmentState === 'NEEDS_ASSIGNMENT' && (
@@ -184,7 +199,9 @@ export const TaskDetailPage: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
           <Card title="Nội dung hồ sơ cần xét duyệt (Revision snapshot)">
-            {Object.keys(task.formData || {}).length === 0 ? (
+            {task.formSchema ? (
+              <ControlledRequestForm schema={task.formSchema} values={task.formData ?? {}} readOnly />
+            ) : Object.keys(task.formData || {}).length === 0 ? (
               <p className="text-sm text-gray-400 italic">Không có dữ liệu trong biểu mẫu này.</p>
             ) : (
               <div className="space-y-3">
@@ -251,6 +268,7 @@ export const TaskDetailPage: React.FC = () => {
         }
       >
         <div className="space-y-4">
+          {actionError && <Alert variant="error">{actionError}</Alert>}
           <Input
             label={selectedAction === 'APPROVE' ? 'Ghi chú phê duyệt (Không bắt buộc)' : 'Lý do bắt buộc'}
             required={selectedAction !== 'APPROVE'}

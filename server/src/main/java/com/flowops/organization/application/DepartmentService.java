@@ -39,10 +39,10 @@ public class DepartmentService {
     private final OrganizationAuditWriter audit;
 
     @Transactional(readOnly = true)
-    public PageResponse<DepartmentDto> getDepartments(int page, int size, Boolean isActive) {
+    public PageResponse<DepartmentDto> getDepartments(int page, int size, String search, Boolean isActive) {
         if (page < 0 || size < 1 || size > 100) throw new OrganizationInputException("Invalid page or size");
-        Page<DepartmentJpaEntity> deptPage = departmentRepository.findAll((root, query, cb) ->
-                isActive == null ? cb.conjunction() : cb.equal(root.get("isActive"), isActive), PageRequest.of(page, size));
+        Page<DepartmentJpaEntity> deptPage = departmentRepository.search(
+                search == null ? "" : search.trim(), isActive, PageRequest.of(page, size));
         return PageResponse.of(
                 deptPage.getContent().stream().map(this::toDto).collect(Collectors.toList()),
                 deptPage.getNumber(),

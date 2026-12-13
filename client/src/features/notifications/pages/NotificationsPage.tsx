@@ -34,6 +34,8 @@ function getNotificationTypeMeta(type: string) {
       return { label: 'Quá hạn SLA', color: 'rose' as const };
     case 'TASK_REASSIGNED':
       return { label: 'Phân công lại', color: 'indigo' as const };
+    case 'TASK_CLAIMED':
+      return { label: 'Đã nhận việc', color: 'blue' as const };
     case 'REQUEST_APPROVED':
       return { label: 'Đã duyệt', color: 'emerald' as const };
     case 'REQUEST_REJECTED':
@@ -45,6 +47,8 @@ function getNotificationTypeMeta(type: string) {
     case 'ROUTING_FAILED':
     case 'ROUTING_ERROR':
       return { label: 'Lỗi điều phối', color: 'rose' as const };
+    case 'ROUTING_RECOVERED':
+      return { label: 'Đã xử lý sự cố điều phối', color: 'emerald' as const };
     default:
       return { label: type, color: 'gray' as const };
   }
@@ -137,10 +141,7 @@ export const NotificationsPage: React.FC = () => {
     }
   };
 
-  const rawItems = notifications?.items ?? [];
-  // Client-side guard when filtering UNREAD if backend ignores ?unread=true
-  const visibleItems =
-    filterTab === 'UNREAD' ? rawItems.filter((item) => !item.readAt) : rawItems;
+  const visibleItems = notifications?.items ?? [];
 
   const total = notifications?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));

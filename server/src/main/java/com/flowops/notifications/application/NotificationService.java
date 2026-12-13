@@ -22,8 +22,8 @@ public class NotificationService {
     private final SpringDataNotificationRepository notificationRepository;
 
     @Transactional(readOnly = true)
-    public PageResponse<NotificationDto> getNotifications(Long userId, int page, int size) {
-        Page<NotificationJpaEntity> notifPage = notificationRepository.findByUserIdOrderByCreatedAtDesc(userId, PageRequest.of(page, size));
+    public PageResponse<NotificationDto> getNotifications(Long userId, Boolean unread, int page, int size) {
+        Page<NotificationJpaEntity> notifPage = notificationRepository.findForUser(userId, unread, PageRequest.of(page, size));
         return PageResponse.of(
                 notifPage.getContent().stream().map(this::toDto).toList(),
                 notifPage.getNumber(),
@@ -34,7 +34,7 @@ public class NotificationService {
 
     @Transactional
     public void markAsRead(Long notificationId, Long userId) {
-        NotificationJpaEntity notif = notificationRepository.findById(notificationId)
+        NotificationJpaEntity notif = notificationRepository.findByIdAndUserId(notificationId, userId)
                 .orElseThrow(() -> new EntityNotFoundException("Thông báo", notificationId));
 
         if (notif.getReadAt() == null) {

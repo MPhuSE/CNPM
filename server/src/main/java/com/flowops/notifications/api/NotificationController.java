@@ -23,11 +23,12 @@ public class NotificationController {
     @GetMapping
     @Operation(summary = "Lấy danh sách thông báo của người dùng hiện tại")
     public ResponseEntity<PageResponse<NotificationDto>> getNotifications(
+            @RequestParam(required = false) Boolean unread,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
         Long userId = SecurityUtils.getRequiredCurrentUserId();
-        return ResponseEntity.ok(notificationService.getNotifications(userId, page, size));
+        return ResponseEntity.ok(notificationService.getNotifications(userId, unread, page, size));
     }
 
     @PostMapping("/{id}/read")

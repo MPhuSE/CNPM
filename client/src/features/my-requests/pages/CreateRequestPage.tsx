@@ -166,7 +166,7 @@ export const CreateRequestPage: React.FC = () => {
       let edVersion = currentDraft.editVersion;
 
       const needsDraftSync =
-        Boolean(formData && Object.keys(formData).length > 0 && formDataSig !== currentDraft.syncedFormDataSig) ||
+        (formData !== undefined && formDataSig !== currentDraft.syncedFormDataSig) ||
         normalizedTitle !== currentDraft.syncedTitle;
 
       if (needsDraftSync) {

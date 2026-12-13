@@ -1,3 +1,5 @@
+import type { FormSchema } from './workflow';
+
 export type TaskStatus = 'PENDING' | 'COMPLETED' | 'CANCELLED';
 export type AssignmentState = 'ASSIGNED' | 'GROUP_OPEN' | 'NEEDS_ASSIGNMENT';
 export type TaskAction = 'APPROVE' | 'REJECT' | 'REQUEST_CHANGES';
@@ -23,16 +25,9 @@ export interface TaskSummary {
   requestVersion: number;
 }
 
-export interface FormSchemaField {
-  key: string;
-  label: string;
-  type: string;
-  required?: boolean;
-}
-
 export interface TaskDetail extends TaskSummary {
   formData: Record<string, any>;
-  formSchema?: { fields?: FormSchemaField[] } | null;
+  formSchema?: FormSchema | null;
   allowRequestChanges: boolean;
   allowedActions: ('CLAIM' | 'APPROVE' | 'REJECT' | 'REQUEST_CHANGES' | 'VIEW')[];
   actionLockReason?: string | null;

@@ -28,6 +28,18 @@ function buildQuery(params: Record<string, string | number | boolean | undefined
   return qs ? `?${qs}` : '';
 }
 
+export async function loadOrganizationOptions<T>(
+  loadPage: (params: { page: number; size: number }) => Promise<PageResponse<T>>,
+): Promise<T[]> {
+  const size = 100;
+  const items: T[] = [];
+  for (let page = 0; ; page++) {
+    const result = await loadPage({ page, size });
+    items.push(...result.items);
+    if (result.items.length < size || (page + 1) * size >= result.total) return items;
+  }
+}
+
 export function extractApiErrorMessage(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.details && err.details.length > 0) {

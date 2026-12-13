@@ -17,15 +17,9 @@ export const notificationApi = {
     return apiClient(`${ENDPOINTS.NOTIFICATIONS}${suffix ? `?${suffix}` : ''}`);
   },
 
-  /**
-   * Computes unread count from the unread-filtered notification endpoint.
-   * Falls back safely to counting unread items in the page if the server
-   * returns mixed read/unread items while ?unread=true filtering is pending.
-   */
   getUnreadCount: async (): Promise<number> => {
-    const res = await notificationApi.getNotifications({ unread: true, page: 0, size: 100 });
-    const hasReadItems = res.items.some((item) => item.readAt != null);
-    return hasReadItems ? res.items.filter((item) => !item.readAt).length : res.total;
+    const res = await notificationApi.getNotifications({ unread: true, page: 0, size: 1 });
+    return res.total;
   },
 
   markAsRead: async (id: string): Promise<void> => {

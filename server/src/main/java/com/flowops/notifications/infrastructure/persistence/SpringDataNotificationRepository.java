@@ -12,7 +12,14 @@ import java.util.UUID;
 
 @Repository
 public interface SpringDataNotificationRepository extends JpaRepository<NotificationJpaEntity, Long> {
-    Page<NotificationJpaEntity> findByUserIdOrderByCreatedAtDesc(Long userId, Pageable pageable);
+    @Query("""
+            select n from NotificationJpaEntity n where n.user.id = :userId
+            and (:unread is null or (:unread = true and n.readAt is null)
+                or (:unread = false and n.readAt is not null))
+            order by n.createdAt desc, n.id desc
+            """)
+    Page<NotificationJpaEntity> findForUser(Long userId, Boolean unread, Pageable pageable);
+    Optional<NotificationJpaEntity> findByIdAndUserId(Long id, Long userId);
     boolean existsByEventKeyAndUserIdAndNotificationType(UUID eventKey, Long userId, String notificationType);
     boolean existsByTaskIdAndUserIdAndNotificationType(Long taskId, Long userId, String notificationType);
 

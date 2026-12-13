@@ -36,16 +36,21 @@ function getEventMeta(eventType: string) {
       return { label: 'Gửi lần đầu', color: 'blue' as const, icon: <Send className="w-3.5 h-3.5" /> };
     case 'RESUBMITTED':
       return { label: 'Gửi lại bổ sung', color: 'indigo' as const, icon: <RotateCcw className="w-3.5 h-3.5" /> };
+    case 'CLAIM':
     case 'CLAIMED':
       return { label: 'Nhận việc (Claim)', color: 'blue' as const, icon: <Hand className="w-3.5 h-3.5" /> };
+    case 'APPROVE':
     case 'APPROVED':
       return { label: 'Chấp thuận', color: 'emerald' as const, icon: <CheckCircle2 className="w-3.5 h-3.5" /> };
+    case 'REJECT':
     case 'REJECTED':
       return { label: 'Từ chối', color: 'rose' as const, icon: <XCircle className="w-3.5 h-3.5" /> };
+    case 'REQUEST_CHANGES':
     case 'CHANGES_REQUESTED':
       return { label: 'Yêu cầu bổ sung', color: 'amber' as const, icon: <RotateCcw className="w-3.5 h-3.5" /> };
     case 'CANCELLED':
       return { label: 'Hủy hồ sơ', color: 'slate' as const, icon: <Ban className="w-3.5 h-3.5" /> };
+    case 'REASSIGN':
     case 'REASSIGNED':
       return { label: 'Phân công lại', color: 'indigo' as const, icon: <UserCheck className="w-3.5 h-3.5" /> };
     case 'ASSIGNMENT_REQUIRED':
@@ -53,6 +58,7 @@ function getEventMeta(eventType: string) {
     case 'ROUTING_FAILED':
     case 'ROUTING_ERROR':
       return { label: 'Lỗi điều phối', color: 'rose' as const, icon: <AlertTriangle className="w-3.5 h-3.5" /> };
+    case 'ROUTING_RECOVERED':
     case 'INCIDENT_RESOLVED':
       return { label: 'Khắc phục sự cố', color: 'emerald' as const, icon: <CheckCircle2 className="w-3.5 h-3.5" /> };
     case 'TASK_OVERDUE':

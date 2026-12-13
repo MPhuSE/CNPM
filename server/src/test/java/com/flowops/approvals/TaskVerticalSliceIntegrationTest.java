@@ -110,6 +110,58 @@ class TaskVerticalSliceIntegrationTest {
     }
 
     @Test
+    void notificationsFilterBeforePaginationAndReadIsScopedToRecipient() throws Exception {
+        String employee = login("employee");
+        String manager = login("manager_alice");
+        int unreadBefore = notifications(employee, true).path("total").asInt();
+        int readBefore = notifications(employee, false).path("total").asInt();
+        for (int index = 0; index < 3; index++) {
+            jdbc.update("""
+                    insert into notifications (event_key, user_id, notification_type, title, message)
+                    values (?, 3, 'REQUEST_APPROVED', 'Test notification', 'Test')
+                    """, UUID.randomUUID());
+        }
+
+        JsonNode unreadPage = notifications(employee, true);
+        assertEquals(unreadBefore + 3, unreadPage.path("total").asInt());
+        assertEquals(1, unreadPage.path("items").size());
+        String id = unreadPage.path("items").get(0).path("id").asText();
+        mvc.perform(post("/api/v1/notifications/{id}/read", id).header("Authorization", "Bearer " + manager))
+                .andExpect(status().isNotFound());
+        assertEquals(unreadBefore + 3, notifications(employee, true).path("total").asInt());
+
+        mvc.perform(post("/api/v1/notifications/{id}/read", id).header("Authorization", "Bearer " + employee))
+                .andExpect(status().isOk());
+        assertEquals(unreadBefore + 2, notifications(employee, true).path("total").asInt());
+        assertEquals(readBefore + 1, notifications(employee, false).path("total").asInt());
+    }
+
+    private JsonNode notifications(String token, boolean unread) throws Exception {
+        return mapper.readTree(mvc.perform(get("/api/v1/notifications").param("unread", String.valueOf(unread))
+                        .param("size", "1").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+    }
+
+    @Test
+    void organizationFiltersMatchDropdowns() throws Exception {
+        String admin = "Bearer " + login("admin");
+        MvcResult usersInDepartment = mvc.perform(get("/api/v1/users").param("departmentId", "4")
+                        .header("Authorization", admin))
+                .andExpect(status().isOk()).andReturn();
+        JsonNode usersPage = mapper.readTree(usersInDepartment.getResponse().getContentAsByteArray());
+        assertEquals(2, usersPage.path("total").asInt());
+        for (JsonNode user : usersPage.path("items")) {
+            assertEquals("4", user.path("departmentId").asText());
+        }
+        for (String resource : List.of("departments", "approval-groups")) {
+            MvcResult noMatch = mvc.perform(get("/api/v1/" + resource).param("search", "no-such-unit")
+                            .param("isActive", "true").header("Authorization", admin))
+                    .andExpect(status().isOk()).andReturn();
+            assertEquals(0, mapper.readTree(noMatch.getResponse().getContentAsByteArray()).path("total").asInt());
+        }
+    }
+
+    @Test
     void verticalSlice_submit_inbox_taskDetail_claimRace_noAccess_needsAssignment() throws Exception {
         String employeeToken = login("employee");
         String aliceToken = login("manager_alice");
@@ -187,6 +239,7 @@ class TaskVerticalSliceIntegrationTest {
         JsonNode aliceDetail = mapper.readTree(aliceDetailRes.getResponse().getContentAsString());
         assertNotNull(aliceDetail.get("revisionId").asText());
         assertEquals(25000000, aliceDetail.get("formData").get("amount").asInt());
+        assertTrue(aliceDetail.path("formSchema").path("fields").isArray());
 
         // 5. Alice approves Step 1 -> conditional routing moves to Step 2 (GROUP_OPEN in FINANCE)
         mvc.perform(post("/api/v1/tasks/" + step1TaskId + "/decisions")

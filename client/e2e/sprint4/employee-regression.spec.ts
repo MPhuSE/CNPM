@@ -23,7 +23,7 @@ test.describe('@sprint4 @employee-regression Hồi quy luồng Nhân viên trên
     );
   });
 
-  test('[REG-01] PROCUREMENT: draft -> submit -> biên tiền 9.999.999 vs 10.000.000 -> cancel -> history (FR08-12)', async ({
+  test('[REG-01] PROCUREMENT: lưu nháp ở mức 9.999.999, gửi duyệt, xem lịch sử và hủy (FR08-12)', async ({
     page,
   }) => {
     await test.step('Bước 1: Đăng nhập Employee bằng API thật', async () => {
@@ -32,11 +32,11 @@ test.describe('@sprint4 @employee-regression Hồi quy luồng Nhân viên trên
     });
 
     await test.step('Bước 2: Tạo DRAFT cho quy trình Mua sắm thiết bị (PROCUREMENT)', async () => {
-      await page.getByRole('link', { name: /Tạo hồ sơ mới/i }).click();
+      await page.getByRole('main').getByRole('link', { name: 'Tạo hồ sơ mới' }).click();
       await expect(page).toHaveURL(/\/my-requests\/new/);
-      await page.getByLabel(/Loại quy trình/i).selectOption({ label: /Mua sắm thiết bị/i });
+      await page.getByRole('button', { name: /^Mua sắm thiết bị/ }).click();
       await page.getByLabel(/Tiêu đề hồ sơ/i).fill('Hồi quy S4 - Mua màn hình biên 9.999.999');
-      await page.getByRole('button', { name: /Tạo bản nháp/i }).click();
+      await page.getByRole('button', { name: 'Lưu nháp' }).click();
       await expect(page).toHaveURL(/\/my-requests\/\d+/);
     });
 
@@ -44,9 +44,12 @@ test.describe('@sprint4 @employee-regression Hồi quy luồng Nhân viên trên
       await page.getByLabel(/Thiết bị yêu cầu/i).fill('Màn hình Dell 27');
       await page.getByLabel(/Số lượng/i).fill('1');
       await page.getByLabel(/Tổng tiền/i).fill('9999999');
+      const saved = page.waitForResponse((response) =>
+        response.request().method() === 'PATCH' && response.url().endsWith('/draft'));
       await page.getByRole('button', { name: /Lưu nháp/i }).click();
+      expect((await saved).ok()).toBe(true);
       await page.getByRole('button', { name: /Gửi phê duyệt/i }).click();
-      await expect(page.getByText(/Đang chờ duyệt/i)).toBeVisible();
+      await expect(page.getByRole('status', { name: 'Trạng thái hồ sơ' })).toHaveText('Đang chờ duyệt');
       await expect(page.getByText(/Revision #1/i).first()).toBeVisible();
     });
 
@@ -62,7 +65,7 @@ test.describe('@sprint4 @employee-regression Hồi quy luồng Nhân viên trên
       await expect(dialog).toBeVisible();
       await dialog.getByLabel(/Lý do hủy hồ sơ/i).fill('Hủy kiểm thử hồi quy Sprint 4');
       await dialog.getByRole('button', { name: /Xác nhận hủy/i }).click();
-      await expect(page.getByText(/Đã hủy/i).first()).toBeVisible();
+      await expect(page.getByRole('status', { name: 'Trạng thái hồ sơ' })).toHaveText('Đã hủy');
       await expect(page.getByRole('button', { name: /Hủy hồ sơ/i })).toHaveCount(0);
       await captureSprint4Evidence(page, '02_procurement_cancelled_terminal', 'PASS');
     });
@@ -73,10 +76,10 @@ test.describe('@sprint4 @employee-regression Hồi quy luồng Nhân viên trên
   }) => {
     await test.step('Bước 1: Đăng nhập Employee và tạo nháp Hoàn ứng chi phí', async () => {
       await loginWithRealApi(page, 'employee');
-      await page.getByRole('link', { name: /Tạo hồ sơ mới/i }).click();
-      await page.getByLabel(/Loại quy trình/i).selectOption({ label: /Hoàn ứng chi phí/i });
+      await page.getByRole('main').getByRole('link', { name: 'Tạo hồ sơ mới' }).click();
+      await page.getByRole('button', { name: /^Hoàn ứng chi phí/ }).click();
       await page.getByLabel(/Tiêu đề hồ sơ/i).fill('Hồi quy S4 - Biên ngày & URL');
-      await page.getByRole('button', { name: /Tạo bản nháp/i }).click();
+      await page.getByRole('button', { name: 'Lưu nháp' }).click();
       await expect(page).toHaveURL(/\/my-requests\/\d+/);
     });
 
@@ -87,17 +90,19 @@ test.describe('@sprint4 @employee-regression Hồi quy luồng Nhân viên trên
       await page.getByLabel(/Hóa đơn \/ Chứng từ/i).fill('http://insecure.example.com/inv.pdf');
       await page.getByRole('button', { name: /Gửi phê duyệt/i }).click();
 
-      await expect(page.getByRole('alert').first()).toBeVisible();
+      await expect(page.getByRole('alert').filter({ hasText: 'Dữ liệu quy trình không hợp lệ' })).toBeVisible();
+      await expect(page.getByLabel(/Ngày chi/i)).toHaveAttribute('aria-invalid', 'true');
+      await expect(page.getByLabel(/Hóa đơn \/ Chứng từ/i)).toHaveAttribute('aria-invalid', 'true');
       // Input must not be wiped silently on validation failure
       await expect(page.getByLabel(/Mục đích chi/i)).toHaveValue('Kiểm thử biên ngày và URL');
       await captureSprint4Evidence(page, '03_expense_date_url_boundary_validation', 'PASS');
     });
 
     await test.step('Bước 3: Sửa lại ngày hợp lệ & URL HTTPS hợp lệ -> gửi thành công', async () => {
-      await page.getByLabel(/Ngày chi/i).fill('2026-11-01');
+      await page.getByLabel(/Ngày chi/i).fill('2025-11-01');
       await page.getByLabel(/Hóa đơn \/ Chứng từ/i).fill('https://invoices.example.com/inv-001.pdf');
       await page.getByRole('button', { name: /Gửi phê duyệt/i }).click();
-      await expect(page.getByText(/Đang chờ duyệt/i)).toBeVisible();
+      await expect(page.getByRole('status', { name: 'Trạng thái hồ sơ' })).toHaveText('Đang chờ duyệt');
       await captureSprint4Evidence(page, '04_expense_submitted_valid_https', 'PASS');
     });
   });
@@ -111,25 +116,28 @@ test.describe('@sprint4 @employee-regression Hồi quy luồng Nhân viên trên
       'Cần tài khoản Manager thật (FLOWOPS_E2E_MANAGER_USER/PASS) để trả hồ sơ sang RETURNED.'
     );
 
+    const requestTitle = `Hồi quy S4 - Access Request ${Date.now()}`;
     await test.step('Bước 1: Employee tạo và gửi hồ sơ ACCESS_REQUEST', async () => {
       await loginWithRealApi(page, 'employee');
-      await page.getByRole('link', { name: /Tạo hồ sơ mới/i }).click();
-      await page.getByLabel(/Loại quy trình/i).selectOption({ label: /Cấp quyền truy cập/i });
-      await page.getByLabel(/Tiêu đề hồ sơ/i).fill('Hồi quy S4 - Access Request');
-      await page.getByRole('button', { name: /Tạo bản nháp/i }).click();
+      await page.getByRole('main').getByRole('link', { name: 'Tạo hồ sơ mới' }).click();
+      await page.getByRole('button', { name: /^Cấp quyền truy cập/ }).click();
+      await page.getByLabel(/Tiêu đề hồ sơ/i).fill(requestTitle);
       await page.getByLabel(/Hệ thống cần truy cập/i).fill('ERP-Portal');
       await page.getByLabel(/Mức quyền đề nghị/i).fill('READ_ONLY');
       await page.getByLabel(/Lý do công việc/i).fill('Phục vụ đối soát báo cáo tháng');
-      await page.getByRole('button', { name: /Gửi phê duyệt/i }).click();
-      await expect(page.getByText(/Đang chờ duyệt/i)).toBeVisible();
+      await page.getByRole('button', { name: 'Gửi yêu cầu' }).click();
+      await expect(page.getByRole('status', { name: 'Trạng thái hồ sơ' })).toHaveText('Đang chờ duyệt');
     });
 
     const requestUrl = page.url();
 
     await test.step('Bước 2: Manager yêu cầu bổ sung (RETURNED) và đăng xuất sạch cache', async () => {
+      await page.getByRole('button', { name: /Đăng xuất/i }).click();
       await loginWithRealApi(page, 'manager');
       await page.goto('/inbox');
-      await page.getByRole('link', { name: /Chi tiết/i }).first().click();
+      await page.getByRole('row').filter({ hasText: requestTitle })
+        .getByRole('link', { name: /Xem chi tiết/i }).click();
+      await expect(page.getByText('Hệ thống cần truy cập', { exact: true })).toBeVisible();
       await page.getByRole('button', { name: /Yêu cầu bổ sung/i }).click();
       const modal = page.getByRole('dialog');
       await modal.getByLabel(/Lý do bắt buộc/i).fill('Vui lòng nâng rõ mức quyền cần cấp');
@@ -141,7 +149,8 @@ test.describe('@sprint4 @employee-regression Hồi quy luồng Nhân viên trên
     await test.step('Bước 3: Employee mở hồ sơ RETURNED -> sửa material -> thấy cảnh báo restart -> resubmit', async () => {
       await loginWithRealApi(page, 'employee');
       await page.goto(requestUrl);
-      await expect(page.getByText(/Cần bổ sung/i).first()).toBeVisible();
+      await expect(page.getByRole('status', { name: 'Trạng thái hồ sơ' })).toHaveText('Cần bổ sung');
+      await expect(page.getByText('Vui lòng nâng rõ mức quyền cần cấp', { exact: true }).first()).toBeVisible();
       await page.getByLabel(/Mức quyền đề nghị/i).fill('WRITE_ADMIN');
       await expect(page.getByTestId('material-restart-warning')).toBeVisible();
       await page.getByLabel(/Lý do bổ sung/i).fill('Bổ sung đúng mức quyền theo yêu cầu');
@@ -152,13 +161,13 @@ test.describe('@sprint4 @employee-regression Hồi quy luồng Nhân viên trên
     });
   });
 
-  test('[REG-04] Published v2 immutability & Lost permission / Notifications / Logout cache isolation ([TBD-OPEN: TBD07])', async ({
+  test('[REG-04] Quyền truy cập hồ sơ, thông báo và cách ly cache khi đổi tài khoản', async ({
     page,
   }) => {
     const hasAdmin = Boolean(getRealCredentials('admin'));
     test.skip(
       !hasAdmin,
-      'Cần tài khoản Admin thật (FLOWOPS_E2E_ADMIN_USER/PASS) để kiểm tra publish v2 và thu hồi quyền.'
+      'Cần tài khoản Admin thật (FLOWOPS_E2E_ADMIN_USER/PASS) để kiểm tra cách ly cache.'
     );
 
     await test.step('Bước 1: Employee đăng nhập, kiểm tra Notification Center & badge chưa đọc', async () => {
@@ -181,6 +190,15 @@ test.describe('@sprint4 @employee-regression Hồi quy luồng Nhân viên trên
       await page.goto('/notifications');
       await expect(page.getByText(/principal \(admin\)/i)).toBeVisible();
       await captureSprint4Evidence(page, '09_logout_cache_isolation', 'PASS');
+    });
+
+    await test.step('Bước 4: Admin lọc người dùng theo phòng ban từ dữ liệu API', async () => {
+      await page.goto('/organization');
+      const departmentFilter = page.getByRole('combobox', { name: 'Lọc người dùng theo phòng ban' });
+      await departmentFilter.selectOption({ label: 'SALES - Phòng Kinh doanh' });
+      const results = page.getByRole('main');
+      await expect(results.getByRole('cell', { name: '@manager_alice', exact: true })).toBeVisible();
+      await expect(results.getByRole('cell', { name: '@finance_bob', exact: true })).toHaveCount(0);
     });
   });
 

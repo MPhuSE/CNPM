@@ -33,10 +33,11 @@ public class UserController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) String search,
+            @RequestParam(required = false) Long departmentId,
             @RequestParam(required = false) String role,
             @RequestParam(required = false) Boolean isActive
     ) {
-        return ResponseEntity.ok(userService.getUsers(page, size, search, role, isActive));
+        return ResponseEntity.ok(userService.getUsers(page, size, search, role, isActive, departmentId));
     }
 
     @GetMapping("/{id}")

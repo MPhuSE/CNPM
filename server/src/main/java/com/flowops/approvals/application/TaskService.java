@@ -132,7 +132,8 @@ public class TaskService {
                 task.getAssignmentState() == AssignmentState.ASSIGNED,
                 task.getAssignmentState() == AssignmentState.GROUP_OPEN, task.getStatus() == TaskStatus.PENDING);
         authorization.requireTaskRead(caller, taskId, context);
-        if (!hasRoutingIncident(task.getRequest().getId())) {
+        boolean routingBlocked = hasRoutingIncident(task.getRequest().getId());
+        if (!routingBlocked) {
             if (context.groupOpen()) {
                 allowedActions.add("CLAIM");
             } else if (context.assigned()) {
@@ -167,6 +168,8 @@ public class TaskService {
                 .taskVersion(task.getLockVersion())
                 .requestVersion(task.getRequest().getLockVersion())
                 .formData(parsedFormData)
+                .formSchema(parseJson(task.getWorkflowVersion().getFormSchema()))
+                .actionLockReason(routingBlocked ? "ROUTING_ERROR" : null)
                 .allowRequestChanges(task.getWorkflowStep().getAllowRequestChanges())
                 .allowedActions(allowedActions)
                 .build();

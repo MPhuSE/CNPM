@@ -36,9 +36,10 @@ public class DepartmentController {
     public ResponseEntity<PageResponse<DepartmentDto>> getDepartments(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String search,
             @RequestParam(required = false) Boolean isActive
     ) {
-        return ResponseEntity.ok(departmentService.getDepartments(page, size, isActive));
+        return ResponseEntity.ok(departmentService.getDepartments(page, size, search, isActive));
     }
 
     @PostMapping

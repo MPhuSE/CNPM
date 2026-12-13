@@ -351,6 +351,7 @@ paths:
         - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
         - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
         - { name: search, in: query, schema: { type: string } }
+        - { name: departmentId, in: query, schema: { type: integer, format: int64 } }
         - { name: role, in: query, schema: { type: string, enum: [ROLE_ADMIN, ROLE_EMPLOYEE, ROLE_APPROVER] } }
         - { name: isActive, in: query, schema: { type: boolean } }
       responses:
@@ -421,6 +422,7 @@ paths:
       parameters:
         - { name: page, in: query, schema: { type: integer, default: 0 } }
         - { name: size, in: query, schema: { type: integer, default: 20 } }
+        - { name: search, in: query, schema: { type: string } }
         - { name: isActive, in: query, schema: { type: boolean } }
       responses:
         '200': { description: Department page, content: { application/json: { schema: { $ref: '#/components/schemas/OrganizationPage' } } } }
@@ -468,6 +470,11 @@ paths:
     get:
       summary: List approval groups (Admin)
       security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: search, in: query, schema: { type: string } }
+        - { name: isActive, in: query, schema: { type: boolean } }
       responses:
         '200': { description: Group page, content: { application/json: { schema: { $ref: '#/components/schemas/OrganizationPage' } } } }
     post:
@@ -836,6 +843,27 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '409': { $ref: '#/components/responses/WorkflowConflict' }
+  /api/v1/notifications:
+    get:
+      summary: List notifications for the current recipient
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, default: 20 } }
+        - { name: unread, in: query, description: Omit to list both read and unread notifications., schema: { type: boolean } }
+      responses:
+        '200': { description: Notification page with the total count for the selected filter }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/notifications/{id}/read:
+    post:
+      summary: Mark a notification belonging to the current recipient as read
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '200': { description: Marked as read }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Notification unavailable to the current recipient }
   /api/v1/workflows/available:
     get:
       summary: List published workflows for new requests

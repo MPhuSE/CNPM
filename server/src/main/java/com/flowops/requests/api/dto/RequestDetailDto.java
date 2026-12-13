@@ -21,6 +21,8 @@ public class RequestDetailDto {
     private Object workingCopyData;
     private Instant firstSubmittedAt;
     private Instant lastSubmittedAt;
+    private Instant completedAt;
+    private String currentStepName;
     private String cancelReason;
     private Long requestVersion;
     private Long editVersion;
@@ -59,6 +61,8 @@ public class RequestDetailDto {
     public void setFirstSubmittedAt(Instant firstSubmittedAt) { this.firstSubmittedAt = firstSubmittedAt; }
     public Instant getLastSubmittedAt() { return lastSubmittedAt; }
     public void setLastSubmittedAt(Instant lastSubmittedAt) { this.lastSubmittedAt = lastSubmittedAt; }
+    public Instant getCompletedAt() { return completedAt; }
+    public String getCurrentStepName() { return currentStepName; }
     public String getCancelReason() { return cancelReason; }
     public void setCancelReason(String cancelReason) { this.cancelReason = cancelReason; }
     public Long getRequestVersion() { return requestVersion; }
@@ -89,6 +93,8 @@ public class RequestDetailDto {
         public Builder workingCopyData(Object data) { dto.setWorkingCopyData(data); return this; }
         public Builder firstSubmittedAt(Instant t) { dto.setFirstSubmittedAt(t); return this; }
         public Builder lastSubmittedAt(Instant t) { dto.setLastSubmittedAt(t); return this; }
+        public Builder completedAt(Instant t) { dto.completedAt = t; return this; }
+        public Builder currentStepName(String name) { dto.currentStepName = name; return this; }
         public Builder cancelReason(String reason) { dto.setCancelReason(reason); return this; }
         public Builder requestVersion(Long v) { dto.setRequestVersion(v); return this; }
         public Builder editVersion(Long v) { dto.setEditVersion(v); return this; }

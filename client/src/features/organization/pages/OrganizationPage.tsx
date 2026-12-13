@@ -10,7 +10,7 @@ import { Select } from '@/shared/ui/Select';
 import { Alert } from '@/shared/ui/Alert';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
 import { RoleCode } from '@/shared/types/auth';
-import { extractApiErrorMessage, organizationApi } from '../api/organizationApi';
+import { extractApiErrorMessage, loadOrganizationOptions, organizationApi } from '../api/organizationApi';
 import {
   CreateApprovalGroupPayload,
   CreateDepartmentPayload,
@@ -139,12 +139,12 @@ export const OrganizationPage: React.FC = () => {
   // Lookup lists for dropdowns (real data from API)
   const allDeptsQuery = useQuery({
     queryKey: ['org-departments-all'],
-    queryFn: () => organizationApi.getDepartments({ page: 0, size: 200 }),
+    queryFn: () => loadOrganizationOptions(organizationApi.getDepartments),
   });
 
   const allUsersQuery = useQuery({
     queryKey: ['org-users-all'],
-    queryFn: () => organizationApi.getUsers({ page: 0, size: 200 }),
+    queryFn: () => loadOrganizationOptions(organizationApi.getUsers),
   });
 
   // Watch query errors for 401/403
@@ -320,8 +320,8 @@ export const OrganizationPage: React.FC = () => {
     },
   });
 
-  const allDepartments = allDeptsQuery.data?.items ?? [];
-  const allUsers = allUsersQuery.data?.items ?? [];
+  const allDepartments = allDeptsQuery.data ?? [];
+  const allUsers = allUsersQuery.data ?? [];
 
   const handleToggleUserStatus = (u: OrgUser) => {
     setConfirmError(null);
@@ -484,6 +484,7 @@ export const OrganizationPage: React.FC = () => {
             </div>
 
             <Select
+              aria-label="Lọc người dùng theo phòng ban"
               value={userDeptFilter}
               onChange={(e) => {
                 setUserDeptFilter(e.target.value);

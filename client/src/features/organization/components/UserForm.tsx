@@ -24,7 +24,9 @@ const createSchema = z.object({
     .max(100, 'Tên đăng nhập tối đa 100 ký tự')
     .regex(/^[a-zA-Z0-9._-]+$/, 'Chỉ cho phép chữ cái, số, dấu chấm, gạch dưới, gạch ngang'),
   email: z.string().trim().min(1, 'Email là bắt buộc').email('Định dạng email không hợp lệ'),
-  password: z.string().min(6, 'Mật khẩu tối thiểu 6 ký tự').max(72, 'Mật khẩu tối đa 72 ký tự'),
+  password: z.string()
+    .refine((value) => Array.from(value).length >= 15, 'Mật khẩu tối thiểu 15 ký tự')
+    .refine((value) => new TextEncoder().encode(value).length <= 72, 'Mật khẩu tối đa 72 byte UTF-8'),
   fullName: z.string().trim().min(1, 'Họ và tên là bắt buộc').max(200, 'Họ và tên tối đa 200 ký tự'),
   departmentId: z.string().optional(),
   managerId: z.string().optional(),
@@ -201,7 +203,7 @@ export const UserForm: React.FC<UserFormProps> = ({
               label="Mật khẩu khởi tạo"
               type="password"
               required
-              placeholder="Tối thiểu 6 ký tự"
+              placeholder="Tối thiểu 15 ký tự"
               error={errors.password?.message}
               {...register('password')}
             />

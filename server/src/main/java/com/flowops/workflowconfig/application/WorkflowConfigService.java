@@ -66,6 +66,7 @@ public class WorkflowConfigService {
                         .isActive(v.getWorkflowDefinition().getIsActive())
                         .activeVersionNo(v.getVersionNo())
                         .activeVersionId(String.valueOf(v.getId()))
+                        .formSchema(parseJson(v.getFormSchema()))
                         .build())
                 .collect(Collectors.toList());
     }

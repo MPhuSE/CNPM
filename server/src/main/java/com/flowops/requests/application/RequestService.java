@@ -18,10 +18,12 @@ import com.flowops.requests.api.dto.*;
 import com.flowops.identity.domain.RoleCode;
 import com.flowops.requests.domain.RequestStatus;
 import com.flowops.requests.infrastructure.persistence.*;
+import com.flowops.shared.application.ClockPort;
 import com.flowops.shared.application.dto.PageResponse;
 import com.flowops.shared.domain.BusinessRuleException;
 import com.flowops.shared.domain.EntityNotFoundException;
 import com.flowops.shared.domain.ForbiddenActionException;
+import com.flowops.workflowconfig.api.dto.WorkflowCommands.Violation;
 import com.flowops.workflowconfig.domain.VersionStatus;
 import com.flowops.workflowconfig.infrastructure.persistence.SpringDataWorkflowVersionRepository;
 import com.flowops.workflowconfig.infrastructure.persistence.WorkflowStepJpaEntity;
@@ -45,7 +47,8 @@ import java.util.*;
 public class RequestService {
     public RequestService(SpringDataRequestRepository requestRepository, SpringDataRequestRevisionRepository revisionRepository, SpringDataRequestEditRepository editRepository, SpringDataWorkflowVersionRepository versionRepository, SpringDataTaskRepository taskRepository, SpringDataUserRepository userRepository, SpringDataIncidentRepository incidentRepository, SpringDataRequestEventRepository eventRepository, SpringDataAuditLogRepository auditLogRepository, WorkflowEngine workflowEngine, WorkflowTaskWriter taskWriter, ObjectMapper objectMapper, WorkflowValidator workflowValidator,
                           CommandReceipts receipts,
-                          SpringDataWorkflowDefinitionRepository definitions, ContextualAuthorizationPolicy authorization) {
+                          SpringDataWorkflowDefinitionRepository definitions, ContextualAuthorizationPolicy authorization,
+                          ClockPort clock) {
         this.requestRepository = requestRepository;
         this.revisionRepository = revisionRepository;
         this.editRepository = editRepository;
@@ -62,6 +65,7 @@ public class RequestService {
         this.authorization = authorization;
         this.objectMapper = objectMapper;
         this.workflowValidator = workflowValidator;
+        this.clock = clock;
     }
 
 
@@ -81,6 +85,7 @@ public class RequestService {
     private final ContextualAuthorizationPolicy authorization;
     private final ObjectMapper objectMapper;
     private final WorkflowValidator workflowValidator;
+    private final ClockPort clock;
 
     @Transactional
     public RequestDetailDto createDraft(CreateDraftRequest req, Long requesterId) {
@@ -485,6 +490,15 @@ public class RequestService {
         if (edit.getBaseRevision() != null) {
             result.put("baseRevisionId", edit.getBaseRevision().getId().toString());
             result.put("baseRevisionNo", edit.getBaseRevision().getRevisionNo());
+            if (request.getStatus() == RequestStatus.RETURNED) {
+                eventRepository.findFirstByRequestIdAndRevisionIdAndEventTypeOrderByIdDesc(
+                        id, edit.getBaseRevision().getId(), "REQUEST_CHANGES").ifPresent(event -> {
+                    result.put("returnReason", event.getReason());
+                    if (event.getTask() != null) {
+                        result.put("returnedStepName", event.getTask().getWorkflowStep().getStepName());
+                    }
+                });
+            }
         }
         return result;
     }
@@ -516,13 +530,18 @@ public class RequestService {
             result.put("eventType", event.getEventType());
             result.put("createdAt", event.getCreatedAt());
             result.put("reason", event.getReason());
-            result.put("details", Map.of());
+            result.put("details", readFormJson(event.getDetails()));
             if (event.getActor() != null) result.put("actorName", event.getActor().getFullName());
+            if (event.getOldAssignee() != null) result.put("oldAssigneeName", event.getOldAssignee().getFullName());
+            if (event.getNewAssignee() != null) result.put("newAssigneeName", event.getNewAssignee().getFullName());
             if (event.getRevision() != null) {
                 result.put("revisionId", event.getRevision().getId().toString());
                 result.put("revisionNo", event.getRevision().getRevisionNo());
             }
-            if (event.getTask() != null) result.put("stepName", event.getTask().getWorkflowStep().getStepName());
+            if (event.getTask() != null) {
+                result.put("taskId", event.getTask().getId().toString());
+                result.put("stepName", event.getTask().getWorkflowStep().getStepName());
+            }
             return result;
         }));
     }
@@ -600,6 +619,8 @@ public class RequestService {
                 .workingCopyData(parsedWorkingCopy)
                 .firstSubmittedAt(req.getFirstSubmittedAt())
                 .lastSubmittedAt(req.getLastSubmittedAt())
+                .completedAt(req.getCompletedAt())
+                .currentStepName(req.getCurrentStep() == null ? null : req.getCurrentStep().getStepName())
                 .cancelReason(req.getCancelReason())
                 .requestVersion(req.getLockVersion())
                 .editVersion(edit != null ? edit.getLockVersion() : 0L)
@@ -616,6 +637,15 @@ public class RequestService {
     private void validateFormData(WorkflowVersionJpaEntity version, JsonNode data, boolean requireFields) {
         var violations = workflowValidator.validateFormData(
                 readFormJson(version.getFormSchema()), data, requireFields);
+        if ("EXPENSE_REIMBURSEMENT".equals(version.getWorkflowDefinition().getCode()) && data != null && data.isObject()) {
+            String expenseDate = data.path("expenseDate").asText();
+            String path = "formData.expenseDate";
+            if (expenseDate.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+                    && violations.stream().noneMatch(error -> path.equals(error.path()))
+                    && expenseDate.compareTo(clock.today().toString()) > 0) {
+                violations.add(new Violation(path, "Ngày chi không được nằm trong tương lai"));
+            }
+        }
         if (!violations.isEmpty()) throw new WorkflowValidationException(violations);
     }
 
