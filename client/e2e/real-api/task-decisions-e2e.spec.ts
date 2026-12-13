@@ -50,7 +50,7 @@ test.describe('@sprint3 E2E API thật: Phê duyệt và yêu cầu bổ sung t�
 
       await expect(page).toHaveURL(/.*\/inbox$/);
       await expect(page.locator('tr', { hasText: requestTitle })).toHaveCount(0);
-      await captureEvidence(page, 'SCRUM-121', '05_real_api_decision_sync', 'PASS');
+      await captureEvidence(page, 'SCRUM-121', 'dong_bo_quyet_dinh_va_thong_bao_api_that', 'PASS');
     });
   });
 });

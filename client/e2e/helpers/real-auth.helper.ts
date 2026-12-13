@@ -103,7 +103,7 @@ export async function captureSprint4Evidence(
   caseName: string,
   status: 'PASS' | 'FAIL' = 'PASS'
 ): Promise<string> {
-  const filePath = `${process.env.FLOWOPS_E2E_EVIDENCE_DIR || 'e2e-evidence'}/TV2_S4_${caseName}_${status}.png`;
+  const filePath = `${process.env.FLOWOPS_E2E_EVIDENCE_DIR || 'e2e-evidence'}/${caseName}.png`;
   await page.screenshot({ path: filePath, fullPage: true });
   return filePath;
 }

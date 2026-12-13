@@ -101,7 +101,7 @@ test.describe('@smoke Phân quyền 3 role, thu hồi quyền nhóm và chống 
     });
 
     await test.step('Bước 3: Chụp ảnh bằng chứng chống tự duyệt', async () => {
-      await captureEvidence(page, 'SCRUM-122', '01_self_approval_blocked_ui_and_api', 'PASS');
+      await captureEvidence(page, 'SCRUM-122', 'chan_tu_duyet_giao_dien_va_api', 'PASS');
     });
   });
 
@@ -172,7 +172,7 @@ test.describe('@smoke Phân quyền 3 role, thu hồi quyền nhóm và chống 
     });
 
     await test.step('Bước 3: Chụp ảnh bằng chứng thu hồi quyền giữa phiên', async () => {
-      await captureEvidence(page, 'SCRUM-122', '02_revoked_group_mid_session_403', 'PASS');
+      await captureEvidence(page, 'SCRUM-122', 'thu_hoi_quyen_nhom_giua_phien_403', 'PASS');
     });
   });
 
@@ -235,7 +235,7 @@ test.describe('@smoke Phân quyền 3 role, thu hồi quyền nhóm và chống 
     });
 
     await test.step('Bước 3: Chụp ảnh bằng chứng chặn task người khác', async () => {
-      await captureEvidence(page, 'SCRUM-122', '03_other_users_task_blocked_403', 'PASS');
+      await captureEvidence(page, 'SCRUM-122', 'chan_truy_cap_tac_vu_nguoi_khac_403', 'PASS');
     });
   });
 });
