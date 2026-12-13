@@ -638,15 +638,40 @@ export const CreateRequestPage: React.FC = () => {
               routingPreview.steps.length > 0 ? (
                 <div className="space-y-2" data-testid="routing-preview-steps">
                   {routingPreview.steps.map((item, idx) => (
-                    <React.Fragment key={item.step.stepKey}>
+                    <React.Fragment key={`${selectedWorkflow.id}-${item.step.stepKey}`}>
                       {item.conditions.length > 0 && (
                         <div className="flex flex-col items-center gap-1">
-                          <ArrowDown className="w-3.5 h-3.5 text-slate-300" />
+                          <svg
+                            width="16"
+                            height="20"
+                            viewBox="0 0 16 20"
+                            className="overflow-visible"
+                            aria-hidden="true"
+                          >
+                            <line
+                              x1="8"
+                              y1="0"
+                              x2="8"
+                              y2="14"
+                              stroke={item.active ? '#2563eb' : '#cbd5e1'}
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              className={item.active ? 'animate-flow-dash' : undefined}
+                            />
+                            <path
+                              d="M4 12 L8 17 L12 12"
+                              fill="none"
+                              stroke={item.active ? '#2563eb' : '#cbd5e1'}
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
                           {item.conditions.map((cond, cIdx) => (
                             <span
                               key={cIdx}
                               className={cn(
-                                'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border text-center',
+                                'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border text-center transition-colors duration-200',
                                 cond.matched
                                   ? 'bg-blue-50 text-blue-700 border-blue-200'
                                   : 'bg-slate-50 text-slate-500 border-slate-200'
@@ -661,15 +686,41 @@ export const CreateRequestPage: React.FC = () => {
 
                       {idx > 0 && item.conditions.length === 0 && (
                         <div className="flex justify-center">
-                          <ArrowDown className="w-3.5 h-3.5 text-slate-300" />
+                          <svg
+                            width="16"
+                            height="20"
+                            viewBox="0 0 16 20"
+                            className="overflow-visible"
+                            aria-hidden="true"
+                          >
+                            <line
+                              x1="8"
+                              y1="0"
+                              x2="8"
+                              y2="14"
+                              stroke={item.active ? '#2563eb' : '#cbd5e1'}
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              className={item.active ? 'animate-flow-dash' : undefined}
+                            />
+                            <path
+                              d="M4 12 L8 17 L12 12"
+                              fill="none"
+                              stroke={item.active ? '#2563eb' : '#cbd5e1'}
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
                         </div>
                       )}
 
                       <div
+                        style={{ animationDelay: `${idx * 65}ms` }}
                         className={cn(
-                          'p-3 rounded-xl border transition-all space-y-1.5',
+                          'p-3 rounded-xl border transition-all duration-200 space-y-1.5 animate-flow-step-in hover:-translate-y-0.5',
                           item.active
-                            ? 'border-blue-600 bg-blue-50/40 ring-2 ring-blue-100'
+                            ? 'border-blue-600 bg-blue-50/40 ring-2 ring-blue-100 shadow-sm'
                             : 'border-slate-200 bg-slate-50/60 opacity-65'
                         )}
                       >
@@ -677,9 +728,9 @@ export const CreateRequestPage: React.FC = () => {
                           <div className="flex items-center gap-2.5 min-w-0">
                             <span
                               className={cn(
-                                'w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0',
+                                'w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 transition-transform duration-200',
                                 item.active
-                                  ? 'bg-blue-600 text-white'
+                                  ? 'bg-blue-600 text-white animate-flow-pulse'
                                   : 'bg-slate-200 text-slate-600'
                               )}
                             >

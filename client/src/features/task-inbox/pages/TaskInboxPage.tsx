@@ -1,10 +1,15 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { taskApi } from '../api/taskApi';
 import { useAuth } from '@/app/providers/AuthProvider';
-import { ApiError } from '@/shared/api/client';
+import { queryKeys } from '@/shared/api/queryKeys';
+import { useCommandKey } from '@/shared/api/useCommandKey';
 import { TaskSummary } from '@/shared/types/task';
+import {
+  classifyTaskCommandError,
+  invalidateTaskRelatedQueries,
+} from '../utils/taskDecisionSafety';
 import { Table, TableHead, TableBody, TableRow, TableHeaderCell, TableCell } from '@/shared/ui/Table';
 import { Alert } from '@/shared/ui/Alert';
 import { Badge } from '@/shared/ui/Badge';
@@ -20,20 +25,28 @@ type SlaFilter = 'all' | 'overdue' | 'ontime';
 const PAGE_SIZE = 10;
 
 export const TaskInboxPage: React.FC = () => {
-  const { hasRole } = useAuth();
+  const { user, hasRole } = useAuth();
+  const principalId = user?.id;
   const isAdmin = hasRole('ROLE_ADMIN');
   const queryClient = useQueryClient();
+  const claimKey = useCommandKey();
+  const claimLockRef = useRef(false);
 
   const [tab, setTab] = useState<InboxTab>('mine');
   const [slaFilter, setSlaFilter] = useState<SlaFilter>('all');
   const [page, setPage] = useState(0);
-  const [claimFeedback, setClaimFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [claimFeedback, setClaimFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+    canRetrySafe?: boolean;
+  } | null>(null);
+  const [retryClaimTask, setRetryClaimTask] = useState<TaskSummary | null>(null);
   const [claimingTaskId, setClaimingTaskId] = useState<string | null>(null);
 
   const overdueParam = slaFilter === 'all' ? undefined : slaFilter === 'overdue';
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
-    queryKey: ['task-inbox', tab, slaFilter, page],
+    queryKey: [...queryKeys.tasks.all(principalId), 'list', tab, slaFilter, page],
     queryFn: () =>
       taskApi.getTasks({
         scope: tab === 'group' ? 'group' : 'mine',
@@ -47,52 +60,66 @@ export const TaskInboxPage: React.FC = () => {
   const claimMutation = useMutation({
     mutationFn: (task: TaskSummary) => {
       setClaimingTaskId(task.id);
-      const idempotencyKey = crypto.randomUUID();
-      return taskApi.claimTask(
-        task.id,
-        {
-          taskVersion: task.taskVersion,
-          requestVersion: task.requestVersion,
-          revisionId: task.revisionId,
-        },
-        idempotencyKey
-      );
+      const payload = {
+        taskVersion: task.taskVersion,
+        requestVersion: task.requestVersion,
+        revisionId: task.revisionId,
+      };
+      const idempotencyKey = claimKey(`task-claim:${task.id}`, payload);
+      return taskApi.claimTask(task.id, payload, idempotencyKey);
     },
-    onSuccess: (updatedTask) => {
+    onSuccess: async (updatedTask) => {
+      setRetryClaimTask(null);
       setClaimFeedback({
         type: 'success',
         message: `Đã nhận việc thành công cho hồ sơ ${updatedTask.requestCode || updatedTask.requestTitle}.`,
       });
-      queryClient.invalidateQueries({ queryKey: ['task-inbox'] });
-      queryClient.invalidateQueries({ queryKey: ['task-detail', updatedTask.id] });
+      queryClient.setQueryData(queryKeys.tasks.detail(principalId, updatedTask.id), updatedTask);
+      await invalidateTaskRelatedQueries(queryClient, principalId, updatedTask.id, updatedTask.requestId);
     },
-    onError: (err: unknown, task: TaskSummary) => {
-      const apiErr = err instanceof ApiError ? err : null;
-      if (apiErr?.status === 409) {
+    onError: async (err: unknown, task: TaskSummary) => {
+      const classified = classifyTaskCommandError(err, 'Không thể nhận việc lúc này.');
+      if (classified.kind === 'RETRYABLE_TIMEOUT') {
+        setRetryClaimTask(task);
         setClaimFeedback({
           type: 'error',
-          message:
-            apiErr.message ||
-            'Tác vụ đã được nhận bởi người khác hoặc đã thay đổi trạng thái. Danh sách đã được tải lại.',
+          message: classified.message,
+          canRetrySafe: true,
         });
-      } else {
-        setClaimFeedback({
-          type: 'error',
-          message: apiErr?.message || (err as Error)?.message || 'Không thể nhận việc lúc này.',
-        });
+        return;
       }
-      queryClient.invalidateQueries({ queryKey: ['task-inbox'] });
-      queryClient.invalidateQueries({ queryKey: ['task-detail', task.id] });
+
+      setRetryClaimTask(null);
+      setClaimFeedback({
+        type: 'error',
+        message:
+          classified.kind === 'CONFLICT'
+            ? classified.message
+            : classified.message,
+      });
+      await invalidateTaskRelatedQueries(queryClient, principalId, task.id, task.requestId);
     },
     onSettled: () => {
+      claimLockRef.current = false;
       setClaimingTaskId(null);
     },
   });
+
+  const triggerClaim = (task: TaskSummary) => {
+    if (claimLockRef.current || claimMutation.isPending) {
+      return;
+    }
+    claimLockRef.current = true;
+    setClaimFeedback(null);
+    setRetryClaimTask(null);
+    claimMutation.mutate(task);
+  };
 
   const handleTabChange = (nextTab: InboxTab) => {
     setTab(nextTab);
     setPage(0);
     setClaimFeedback(null);
+    setRetryClaimTask(null);
   };
 
   const handleSlaChange = (nextFilter: SlaFilter) => {
@@ -183,15 +210,43 @@ export const TaskInboxPage: React.FC = () => {
           variant={claimFeedback.type === 'success' ? 'success' : 'error'}
           title={claimFeedback.type === 'success' ? 'Nhận việc thành công' : 'Không thể nhận việc'}
         >
-          {claimFeedback.message}
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <span>{claimFeedback.message}</span>
+            {claimFeedback.canRetrySafe && retryClaimTask && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => triggerClaim(retryClaimTask)}
+                isLoading={claimMutation.isPending}
+                disabled={claimMutation.isPending}
+              >
+                Thử lại an toàn
+              </Button>
+            )}
+          </div>
         </Alert>
       )}
 
-      {isError && (
-        <Alert variant="error" title="Không thể tải danh sách tác vụ">
-          {(error as Error)?.message || 'Đã xảy ra lỗi khi gọi API hộp thư duyệt.'}
-        </Alert>
-      )}
+      {isError && (() => {
+        const loadError = classifyTaskCommandError(error, 'Đã xảy ra lỗi khi gọi API hộp thư duyệt.');
+        if (loadError.kind === 'FORBIDDEN') {
+          return (
+            <Alert variant="warning" title="Không có quyền truy cập hộp thư duyệt">
+              {loadError.message}
+            </Alert>
+          );
+        }
+        return (
+          <Alert variant="error" title="Không thể tải danh sách tác vụ">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <span>{loadError.message}</span>
+              <Button size="sm" variant="outline" onClick={() => refetch()} disabled={isFetching}>
+                Thử lại
+              </Button>
+            </div>
+          </Alert>
+        );
+      })()}
 
       <Card>
         {isLoading ? (
@@ -265,7 +320,7 @@ export const TaskInboxPage: React.FC = () => {
                           {tab === 'group' && task.assignmentState === 'GROUP_OPEN' && (
                             <Button
                               size="sm"
-                              onClick={() => claimMutation.mutate(task)}
+                              onClick={() => triggerClaim(task)}
                               isLoading={isClaimingThis}
                               disabled={claimMutation.isPending}
                               className="flex items-center gap-1"

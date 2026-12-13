@@ -1,4 +1,6 @@
-import { expect, Page } from '@playwright/test';
+import { expect, Page, type APIRequestContext } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import type { TaskSummary } from '../../src/shared/types/task';
 
 export type RealActorKey = 'employee' | 'manager' | 'finance' | 'it' | 'admin';
 
@@ -46,6 +48,53 @@ export async function loginWithRealApi(page: Page, actor: RealActorKey): Promise
   await expect(page).not.toHaveURL(/\/login$/);
 }
 
+export async function getRealApiHeaders(request: APIRequestContext, actor: RealActorKey) {
+  const credentials = getRealCredentials(actor);
+  if (!credentials) throw new Error(`Thiếu tài khoản kiểm thử ${actor}.`);
+  const response = await request.post('/api/v1/auth/login', {
+    headers: { Origin: 'http://localhost:5173', 'X-FlowOps-CSRF': '1' },
+    data: credentials,
+  });
+  expect(response.status()).toBe(200);
+  const { accessToken } = await response.json();
+  expect(typeof accessToken).toBe('string');
+  return { Authorization: `Bearer ${accessToken}` };
+}
+
+export async function submitProcurement(request: APIRequestContext, headers: Record<string, string>) {
+  const catalog = await request.get('/api/v1/workflows/available', { headers });
+  expect(catalog.status()).toBe(200);
+  const workflow = (await catalog.json()).find((item: { code: string }) => item.code === 'PROCUREMENT');
+  expect(workflow?.activeVersionId).toBeTruthy();
+  const draft = await request.post('/api/v1/requests', {
+    headers: { ...headers, 'Idempotency-Key': randomUUID() },
+    data: { workflowVersionId: workflow.activeVersionId, title: `Kiểm thử mua sắm ${randomUUID()}` },
+  });
+  expect(draft.status()).toBe(201);
+  const { id, requestVersion, editVersion } = await draft.json();
+  const saved = await request.patch(`/api/v1/requests/${id}/draft`, {
+    headers,
+    data: { requestVersion, editVersion, formData: { item: 'Màn hình', quantity: 1, amount: '5000000' } },
+  });
+  expect(saved.status()).toBe(200);
+  const snapshot = await saved.json();
+  const submitted = await request.post(`/api/v1/requests/${id}/submit`, {
+    headers: { ...headers, 'Idempotency-Key': randomUUID() },
+    data: { requestVersion: snapshot.requestVersion, editVersion: snapshot.editVersion },
+  });
+  expect(submitted.status()).toBe(200);
+  return String(id);
+}
+
+export async function getAssignedTask(request: APIRequestContext, headers: Record<string, string>, requestId: string) {
+  const inbox = await request.get('/api/v1/tasks?scope=mine&page=0&size=100', { headers });
+  expect(inbox.status()).toBe(200);
+  const items: TaskSummary[] = (await inbox.json()).items;
+  const task = items.find((item) => item.requestId === requestId);
+  expect(task?.id).toBeTruthy();
+  return task!;
+}
+
 /**
  * Captures evidence screenshot following docs/FlowOps_E2E_Evidence_Convention.md.
  */
@@ -54,7 +103,7 @@ export async function captureSprint4Evidence(
   caseName: string,
   status: 'PASS' | 'FAIL' = 'PASS'
 ): Promise<string> {
-  const filePath = `e2e-evidence/TV2_S4_${caseName}_${status}.png`;
+  const filePath = `${process.env.FLOWOPS_E2E_EVIDENCE_DIR || 'e2e-evidence'}/TV2_S4_${caseName}_${status}.png`;
   await page.screenshot({ path: filePath, fullPage: true });
   return filePath;
 }

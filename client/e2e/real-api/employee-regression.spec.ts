@@ -6,15 +6,10 @@ import {
 } from '../helpers/real-auth.helper';
 
 /**
- * Sprint 4 (TV2) — Hồi quy Employee Flows trên 3 Workflow + Responsive + Keyboard + Error Recovery
- * Truy vết: FR01, FR08–12, FR18–20, UI NFR | [TBD-MAPPING: SCRUM-25] | [TV2-PENDING-MAP]
- *
- * NGUYÊN TẮC NGHIỆM THU:
- * - Chạy 100% với API thật (KHÔNG dùng page.route mock hay token giả).
- * - Khi môi trường chưa cấu hình credential/backend thật, suite đánh dấu skip có lý do rõ ràng
- *   thay vì giả mạo kết quả PASS.
+ * Kiểm thử hồi quy API thật cho toàn bộ luồng của Nhân viên trên 3 quy trình (Mua sắm, Hoàn chi phí, Cấp quyền),
+ * bao gồm lưu nháp, gửi phê duyệt, sửa và gửi lại hồ sơ bị trả về, thông báo và giao diện.
  */
-test.describe('@sprint4 @employee-regression Hồi quy luồng Nhân viên trên API thật', () => {
+test.describe('@sprint4 Hồi quy luồng Nhân viên trên API thật', () => {
   test.beforeEach(() => {
     const hasEmployee = Boolean(getRealCredentials('employee'));
     test.skip(

@@ -14,11 +14,14 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import com.flowops.workflowconfig.application.WorkflowValidationException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -165,6 +168,18 @@ public class GlobalExceptionHandler {
                 ErrorResponseDto.builder()
                         .code("UNAUTHORIZED")
                         .message("Xác thực không thành công hoặc phiên đã hết hạn")
+                        .traceId(UUID.randomUUID().toString())
+                        .build()
+        );
+    }
+
+    @ExceptionHandler({HttpRequestMethodNotSupportedException.class, NoResourceFoundException.class})
+    public ResponseEntity<ErrorResponseDto> handleUnsupportedRoute(ErrorResponse error) {
+        boolean methodNotAllowed = error.getStatusCode().value() == HttpStatus.METHOD_NOT_ALLOWED.value();
+        return ResponseEntity.status(error.getStatusCode()).headers(error.getHeaders()).body(
+                ErrorResponseDto.builder()
+                        .code(methodNotAllowed ? "METHOD_NOT_ALLOWED" : "NOT_FOUND")
+                        .message(methodNotAllowed ? "Phương thức HTTP không được hỗ trợ" : "Không tìm thấy tài nguyên")
                         .traceId(UUID.randomUUID().toString())
                         .build()
         );

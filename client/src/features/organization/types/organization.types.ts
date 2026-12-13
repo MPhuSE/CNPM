@@ -154,5 +154,6 @@ export interface UpdateApprovalGroupRequest {
   name?: string;
   isActive?: boolean;
   memberIds?: string[];
+  memberVersions?: Record<string, number>;
   lockVersion?: number;
 }
