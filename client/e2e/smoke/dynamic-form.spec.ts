@@ -322,10 +322,14 @@ test.describe('@smoke Biểu mẫu động (Dynamic Form) và tạo hồ sơ m�
     await expect(page.locator('#field-quantity')).toBeVisible();
     await expect(page.locator('#field-amount')).toBeVisible();
 
-    // 2. Lưu nháp thiếu trường được phép
+    // 2. Lưu nháp thiếu trường được phép và chờ PATCH hoàn tất trước khi nhập tiếp
     await page.locator('#field-item').fill('Máy chủ AI');
     await page.locator('#field-receiptUrl').fill('https://docs.example.com/quote.pdf');
-    await page.getByRole('button', { name: 'Lưu nháp' }).click();
+    await Promise.all([
+      page.waitForResponse((res) => res.url().includes('/api/v1/requests/101/draft') && res.request().method() === 'PATCH'),
+      page.getByRole('button', { name: 'Lưu nháp' }).click(),
+    ]);
+    await expect(page.locator('#field-item')).toHaveValue('Máy chủ AI');
 
     // 3. Nhập đủ 7 kiểu với số tiền VND cực lớn > Number.MAX_SAFE_INTEGER
     const hugeVnd = '9007199254740993123456';
@@ -338,6 +342,7 @@ test.describe('@smoke Biểu mẫu động (Dynamic Form) và tạo hồ sơ m�
 
     // 5. Gửi lần 1 -> API trả 422
     await page.getByRole('button', { name: 'Gửi phê duyệt' }).click();
+    await expect(page.getByText('Vượt hạn mức phê duyệt từ backend')).toBeVisible();
 
     // Kiểm tra payload gửi lên API giữ nguyên chuỗi VND chính xác và kiểu number/boolean chuẩn
     const lastSaved = savedPayloads[savedPayloads.length - 1];
