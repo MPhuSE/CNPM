@@ -51,7 +51,7 @@ test.describe('@sprint4 Hồi quy luồng Nhân viên trên API thật', () => {
     await test.step('Bước 4: Kiểm tra Revision #1 ở chế độ readonly & Timeline theo revision', async () => {
       await expect(page.getByTestId('readonly-revision-viewer')).toBeVisible();
       await expect(page.getByText(/Timeline theo Revision/i)).toBeVisible();
-      await captureSprint4Evidence(page, '01_procurement_submitted_history', 'PASS');
+      await captureSprint4Evidence(page, 'mua_sam_da_nop_va_lich_su_ho_so', 'PASS');
     });
 
     await test.step('Bước 5: Hủy hồ sơ đang PENDING có lý do và xác nhận ẩn nút hủy ở trạng thái CANCELLED', async () => {
@@ -62,7 +62,7 @@ test.describe('@sprint4 Hồi quy luồng Nhân viên trên API thật', () => {
       await dialog.getByRole('button', { name: /Xác nhận hủy/i }).click();
       await expect(page.getByRole('status', { name: 'Trạng thái hồ sơ' })).toHaveText('Đã hủy');
       await expect(page.getByRole('button', { name: /Hủy hồ sơ/i })).toHaveCount(0);
-      await captureSprint4Evidence(page, '02_procurement_cancelled_terminal', 'PASS');
+      await captureSprint4Evidence(page, 'huy_ho_so_mua_sam_trang_thai_ket_thuc', 'PASS');
     });
   });
 
@@ -90,7 +90,7 @@ test.describe('@sprint4 Hồi quy luồng Nhân viên trên API thật', () => {
       await expect(page.getByLabel(/Hóa đơn \/ Chứng từ/i)).toHaveAttribute('aria-invalid', 'true');
       // Input must not be wiped silently on validation failure
       await expect(page.getByLabel(/Mục đích chi/i)).toHaveValue('Kiểm thử biên ngày và URL');
-      await captureSprint4Evidence(page, '03_expense_date_url_boundary_validation', 'PASS');
+      await captureSprint4Evidence(page, 'hoan_ung_kiem_tra_bien_ngay_va_url', 'PASS');
     });
 
     await test.step('Bước 3: Sửa lại ngày hợp lệ & URL HTTPS hợp lệ -> gửi thành công', async () => {
@@ -98,7 +98,7 @@ test.describe('@sprint4 Hồi quy luồng Nhân viên trên API thật', () => {
       await page.getByLabel(/Hóa đơn \/ Chứng từ/i).fill('https://invoices.example.com/inv-001.pdf');
       await page.getByRole('button', { name: /Gửi phê duyệt/i }).click();
       await expect(page.getByRole('status', { name: 'Trạng thái hồ sơ' })).toHaveText('Đang chờ duyệt');
-      await captureSprint4Evidence(page, '04_expense_submitted_valid_https', 'PASS');
+      await captureSprint4Evidence(page, 'hoan_ung_nop_thanh_cong_voi_https', 'PASS');
     });
   });
 
@@ -130,8 +130,19 @@ test.describe('@sprint4 Hồi quy luồng Nhân viên trên API thật', () => {
       await page.getByRole('button', { name: /Đăng xuất/i }).click();
       await loginWithRealApi(page, 'manager');
       await page.goto('/inbox');
-      await page.getByRole('row').filter({ hasText: requestTitle })
-        .getByRole('link', { name: /Xem chi tiết/i }).click();
+      const taskRow = page.getByRole('row').filter({ hasText: requestTitle }).first();
+      const nextBtn = page.getByRole('button', { name: 'Trang sau' });
+      for (let p = 0; p < 10; p++) {
+        await page.waitForSelector('tbody tr');
+        if (await taskRow.isVisible()) break;
+        if (await nextBtn.isVisible() && (await nextBtn.isEnabled())) {
+          await nextBtn.click();
+          await page.waitForTimeout(300);
+        } else {
+          break;
+        }
+      }
+      await taskRow.getByRole('link', { name: /Xem chi tiết/i }).click();
       await expect(page.getByText('Hệ thống cần truy cập', { exact: true })).toBeVisible();
       await page.getByRole('button', { name: /Yêu cầu bổ sung/i }).click();
       const modal = page.getByRole('dialog');
@@ -149,10 +160,10 @@ test.describe('@sprint4 Hồi quy luồng Nhân viên trên API thật', () => {
       await page.getByLabel(/Mức quyền đề nghị/i).fill('WRITE_ADMIN');
       await expect(page.getByTestId('material-restart-warning')).toBeVisible();
       await page.getByLabel(/Lý do bổ sung/i).fill('Bổ sung đúng mức quyền theo yêu cầu');
-      await captureSprint4Evidence(page, '05_returned_material_restart_warning', 'PASS');
+      await captureSprint4Evidence(page, 'canh_bao_duyet_lai_tu_dau_khi_sua_truong_chinh', 'PASS');
       await page.getByRole('button', { name: /Gửi lại hồ sơ/i }).click();
       await expect(page.getByText(/Revision #2/i).first()).toBeVisible();
-      await captureSprint4Evidence(page, '06_resubmitted_revision_2', 'PASS');
+      await captureSprint4Evidence(page, 'nop_lai_ho_so_phien_ban_2', 'PASS');
     });
   });
 
@@ -169,13 +180,13 @@ test.describe('@sprint4 Hồi quy luồng Nhân viên trên API thật', () => {
       await loginWithRealApi(page, 'employee');
       await page.goto('/notifications');
       await expect(page.getByTestId('notification-unread-badge')).toBeVisible();
-      await captureSprint4Evidence(page, '07_notifications_center', 'PASS');
+      await captureSprint4Evidence(page, 'trung_tam_thong_bao', 'PASS');
     });
 
     await test.step('Bước 2: Mở URL hồ sơ ngoài quyền / đã mất quyền -> xác minh UI báo lỗi an toàn (403/404), không quay vô hạn', async () => {
       await page.goto('/my-requests/999999999');
       await expect(page.getByText(/Không có quyền truy cập hoặc liên kết không còn hiệu lực/i)).toBeVisible();
-      await captureSprint4Evidence(page, '08_lost_permission_safe_recovery', 'PASS');
+      await captureSprint4Evidence(page, 'xu_ly_an_toan_khi_mat_quyen_truy_cap', 'PASS');
     });
 
     await test.step('Bước 3: Đăng xuất -> xác minh chuyển về /login và cache người cũ không rò rỉ sang tài khoản Admin', async () => {
@@ -184,7 +195,7 @@ test.describe('@sprint4 Hồi quy luồng Nhân viên trên API thật', () => {
       await loginWithRealApi(page, 'admin');
       await page.goto('/notifications');
       await expect(page.getByText(/principal \(admin\)/i)).toBeVisible();
-      await captureSprint4Evidence(page, '09_logout_cache_isolation', 'PASS');
+      await captureSprint4Evidence(page, 'xoa_cache_sau_khi_dang_xuat', 'PASS');
     });
 
     await test.step('Bước 4: Admin lọc người dùng theo phòng ban từ dữ liệu API', async () => {
@@ -216,7 +227,7 @@ test.describe('@sprint4 Hồi quy luồng Nhân viên trên API thật', () => {
       await expect(page.getByRole('dialog', { name: /Menu điều hướng/i })).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(page.getByRole('dialog', { name: /Menu điều hướng/i })).toHaveCount(0);
-      await captureSprint4Evidence(page, '10_responsive_360px_my_requests', 'PASS');
+      await captureSprint4Evidence(page, 'giao_dien_di_dong_360px_ho_so_cua_toi', 'PASS');
     });
 
     await test.step('Bước 2: Kiểm tra viewport 1366x768 (Desktop) hiển thị sidebar cố định và focus bàn phím', async () => {
@@ -227,7 +238,7 @@ test.describe('@sprint4 Hồi quy luồng Nhân viên trên API thật', () => {
         () => document.documentElement.scrollWidth > window.innerWidth + 1
       );
       expect(hasOverflowDesktop).toBe(false);
-      await captureSprint4Evidence(page, '11_responsive_1366px_desktop', 'PASS');
+      await captureSprint4Evidence(page, 'giao_dien_may_tinh_1366px_va_ban_phim', 'PASS');
     });
   });
 });
