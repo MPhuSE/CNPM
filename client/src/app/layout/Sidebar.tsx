@@ -154,7 +154,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Desktop persistent sidebar (>= lg / 1366px) */}
       <aside
         aria-label="Thanh điều hướng chính"
-        className="hidden lg:flex w-64 bg-white border-r border-gray-200 min-h-[calc(100vh-4rem)] p-4 flex-col justify-between shrink-0"
+        className="hidden lg:flex w-64 bg-white border-r border-gray-200 h-full overflow-y-auto p-4 flex-col justify-between shrink-0"
       >
         {renderContent()}
       </aside>
