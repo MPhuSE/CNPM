@@ -51,14 +51,14 @@ public class TaskImpactAdapter implements TaskImpactPort {
         for (Long groupId : removedGroupIds) affected.addAll(tasks.findPendingRequestIdsForGroup(groupId));
         var actor = users.getReferenceById(actorId);
         for (Long requestId : affected) {
-            var task = lockPendingTask(requestId);
-            if (task == null) continue;
-            Long groupId = groupId(task);
-            if (task.getAssignee() != null && userId.equals(task.getAssignee().getId())
-                    && (disabled || lostApprover || (groupId != null && removedGroupIds.contains(groupId)))) {
-                markUnassigned(task, actor);
-            } else if (groupId != null && removedGroupIds.contains(groupId)) {
-                reconcileGroupTask(task, groupId, false, actor);
+            for (var task : lockPendingTasks(requestId)) {
+                Long groupId = groupId(task);
+                if (task.getAssignee() != null && userId.equals(task.getAssignee().getId())
+                        && (disabled || lostApprover || (groupId != null && removedGroupIds.contains(groupId)))) {
+                    markUnassigned(task, actor);
+                } else if (groupId != null && removedGroupIds.contains(groupId)) {
+                    reconcileGroupTask(task, groupId, false, actor);
+                }
             }
         }
     }
@@ -66,10 +66,11 @@ public class TaskImpactAdapter implements TaskImpactPort {
     @Override
     public void reconcileGroup(Long groupId, boolean deactivated, Set<Long> removedMemberIds, Set<Long> addedMemberIds, Long actorId) {
         var actor = users.getReferenceById(actorId);
-        for (Long requestId : tasks.findPendingRequestIdsForGroup(groupId)) {
-            var task = lockPendingTask(requestId);
-            if (task != null && Objects.equals(groupId, groupId(task))) {
-                reconcileGroupTask(task, groupId, !deactivated && (!addedMemberIds.isEmpty() || removedMemberIds.isEmpty()), actor);
+        for (Long requestId : new TreeSet<>(tasks.findPendingRequestIdsForGroup(groupId))) {
+            for (var task : lockPendingTasks(requestId)) {
+                if (Objects.equals(groupId, groupId(task))) {
+                    reconcileGroupTask(task, groupId, !deactivated && (!addedMemberIds.isEmpty() || removedMemberIds.isEmpty()), actor);
+                }
             }
         }
     }
@@ -117,9 +118,9 @@ public class TaskImpactAdapter implements TaskImpactPort {
         changes.recordTaskChange(task, actor, "GROUP_ASSIGNMENT_REOPENED", "Nhóm đã có người duyệt", null, null);
     }
 
-    private TaskJpaEntity lockPendingTask(Long requestId) {
+    private java.util.List<TaskJpaEntity> lockPendingTasks(Long requestId) {
         requests.lockById(requestId).orElseThrow();
-        return tasks.lockPendingByRequestId(requestId).orElse(null);
+        return tasks.lockAllPendingByRequestId(requestId);
     }
 
     private static Long groupId(TaskJpaEntity task) {

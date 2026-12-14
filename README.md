@@ -117,6 +117,8 @@ npm run dev
 
 ## 4. Tài khoản Demo trong V7
 
+Hướng dẫn cấu hình và nghiệm thu quy trình V2 nằm trong [Vận hành thử FlowOps V2](docs/Workflow_V2_Pilot.md).
+
 **Lưu ý:** hash BCrypt trong V7 hiện không khớp các mật khẩu minh họa dưới đây; login thủ công bằng những mật khẩu này chưa phải phép kiểm hợp lệ. Owner/Leader cần cung cấp fixture development hoặc chốt cách bootstrap Admin trước khi kiểm thử API có đăng nhập. Không sửa V7 đã áp dụng hoặc ghi mật khẩu demo vào migration production.
 
 | Tên đăng nhập | Mật khẩu | Vai trò | Chức danh / Nhóm |

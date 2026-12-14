@@ -66,6 +66,13 @@ public class TaskController {
         return ResponseEntity.ok().build();
     }
 
+    @PutMapping("/{id}/work-items/{number}")
+    public ResponseEntity<Void> updateWorkItem(@PathVariable long id, @PathVariable int number,
+            @RequestHeader("Idempotency-Key") UUID key, @Valid @RequestBody TaskService.WorkItemCommand command) {
+        taskService.updateWorkItem(id, number, command, SecurityUtils.getRequiredCurrentUserId(), key);
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/{id}/eligible-assignees")
     public ResponseEntity<EligibleAssigneesResponseDto> getEligibleAssignees(@PathVariable Long id) {
         return ResponseEntity.ok(taskService.getEligibleAssignees(id, SecurityUtils.getRequiredCurrentUserId()));

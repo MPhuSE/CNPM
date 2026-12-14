@@ -6,6 +6,9 @@ import { ControlledRequestForm } from '../components/ControlledRequestForm';
 import { AmendmentWorkspace } from '../components/AmendmentWorkspace';
 import { RevisionHistoryPanel } from '../components/RevisionHistoryPanel';
 import { RequestTimeline } from '../components/RequestTimeline';
+import { RequestCollaboration } from '../components/RequestCollaboration';
+import { ExecutionStatusGraph } from '../components/ExecutionStatusGraph';
+import { Link } from 'react-router-dom';
 import { CancelRequestModal } from '../components/CancelRequestModal';
 import { extractFieldErrorsFromApiError } from '../utils/dynamicFormSchema';
 import {
@@ -677,6 +680,10 @@ export const RequestDetailPage: React.FC = () => {
           )}
 
           {/* Revision-scoped Timeline */}
+          {request.modelVersion === 2 && request.status !== 'DRAFT' && <>
+            <ExecutionStatusGraph requestId={request.id} pending={request.status === 'PENDING'} />
+            <RequestCollaboration requestId={request.id} />
+          </>}
           <RequestTimeline
             requestId={request.id}
             principalId={principalId}
@@ -692,7 +699,20 @@ export const RequestDetailPage: React.FC = () => {
                 <span className="text-xs text-gray-500">Trạng thái:</span>
                 <div className="font-semibold text-gray-900">{meta.label}</div>
               </div>
-              {request.currentStepName && (
+              {request.modelVersion === 2 && !!request.activeSteps?.length && (
+                <div className="space-y-1">
+                  <span className="text-gray-500">Bước đang xử lý</span>
+                  <ul className="space-y-1">
+                    {request.activeSteps.map((step) => <li key={step.id}>
+                      {step.name}
+                      {step.dueAt && <span className="ml-2 text-gray-500">{formatDateTime(step.dueAt)}</span>}
+                      {step.childRequestId && <Link className="ml-2 text-blue-700 underline"
+                        to={`/my-requests/${step.childRequestId}`}>Hồ sơ con #{step.childRequestId}</Link>}
+                    </li>)}
+                  </ul>
+                </div>
+              )}
+              {request.modelVersion !== 2 && request.currentStepName && (
                 <div>
                   <span className="text-xs text-gray-500">Bước hiện tại:</span>
                   <div className="font-medium text-gray-800">{request.currentStepName}</div>

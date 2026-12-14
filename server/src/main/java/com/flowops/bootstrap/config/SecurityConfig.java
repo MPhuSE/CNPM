@@ -81,7 +81,7 @@ public class SecurityConfig {
                         // Role-specific endpoints
                         .requestMatchers("/api/v1/workflows/available").hasAnyAuthority("ROLE_EMPLOYEE", "ROLE_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/workflows/**").authenticated()
-                        .requestMatchers("/api/v1/workflows/**", "/api/v1/workflow-versions/**").hasAuthority("ROLE_ADMIN")
+                        .requestMatchers("/api/v1/workflows/**", "/api/v1/workflow-versions/**").authenticated()
                         .requestMatchers("/api/v1/users/**", "/api/v1/departments/**", "/api/v1/approval-groups/**").hasAuthority("ROLE_ADMIN")
                         .requestMatchers("/api/v1/dashboard/**", "/api/v1/audit-logs/**", "/api/v1/incidents/**").hasAuthority("ROLE_ADMIN")
 

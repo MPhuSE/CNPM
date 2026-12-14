@@ -17,7 +17,13 @@ public final class WorkflowCommands {
     public record CreateVersion(Long cloneFromVersionId) {}
     public record VersionCommand(@NotNull Long lockVersion) {}
     public record Draft(@NotNull Long lockVersion, @NotNull JsonNode formSchema, String startStepKey,
-                        String changeNote, @NotNull List<Step> steps, @NotNull List<Transition> transitions) implements StrictCommand {}
+                        String changeNote, @NotNull List<Step> steps, @NotNull List<Transition> transitions,
+                        ExecutionGraph graph) implements StrictCommand {
+        public Draft(Long lockVersion, JsonNode formSchema, String startStepKey, String changeNote,
+                     List<Step> steps, List<Transition> transitions) {
+            this(lockVersion, formSchema, startStepKey, changeNote, steps, transitions, null);
+        }
+    }
     public record Step(String stepKey, String stepName, Integer displayOrder, AssigneeType assigneeType,
                        Long assigneeUserId, Long assigneeGroupId, Integer slaHours, Boolean allowRequestChanges) implements StrictCommand {}
     public record Transition(String fromStepKey, TargetType targetType, String toStepKey,

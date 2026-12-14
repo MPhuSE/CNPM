@@ -141,6 +141,16 @@ public class WorkflowValidator {
         return fields;
     }
 
+    public boolean isValidCondition(JsonNode rule, JsonNode schema) {
+        return validRule(rule, fields(schema, new ArrayList<>()));
+    }
+
+    public boolean isValidSchema(JsonNode schema) {
+        List<Violation> errors = new ArrayList<>();
+        fields(schema, errors);
+        return errors.isEmpty();
+    }
+
     private boolean validFieldProperties(JsonNode field) {
         String type = field.path("type").asText();
         boolean numeric = type.equals("number") || type.equals("vnd");

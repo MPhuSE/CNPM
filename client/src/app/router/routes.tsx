@@ -6,11 +6,13 @@ import { LoginPage } from '@/features/auth/pages/LoginPage';
 import { MyRequestsPage } from '@/features/my-requests/pages/MyRequestsPage';
 import { CreateRequestPage } from '@/features/my-requests/pages/CreateRequestPage';
 import { RequestDetailPage } from '@/features/my-requests/pages/RequestDetailPage';
+import { FollowedRequestsPage } from '@/features/my-requests/pages/FollowedRequestsPage';
 import { TaskInboxPage } from '@/features/task-inbox/pages/TaskInboxPage';
 import { TaskDetailPage } from '@/features/task-inbox/pages/TaskDetailPage';
 import { CoordinationPage } from '@/features/coordination/pages/CoordinationPage';
 import { WorkflowListPage } from '@/features/workflow-builder/pages/WorkflowListPage';
 import { WorkflowEditorPage } from '@/features/workflow-builder/pages/WorkflowEditorPage';
+import { ExecutionDesignerPage, StageBoardPage } from '@/features/workflow-builder/pages/ExecutionDesignerPage';
 import { OrganizationPage } from '@/features/organization/pages/OrganizationPage';
 import { AuditLogsPage } from '@/features/audit/pages/AuditLogsPage';
 import { DashboardPage } from '@/features/dashboard/pages/DashboardPage';
@@ -45,7 +47,6 @@ export const router = createBrowserRouter([
         children: [
           { path: 'my-requests', element: <MyRequestsPage /> },
           { path: 'my-requests/new', element: <CreateRequestPage /> },
-          { path: 'my-requests/:id', element: <RequestDetailPage /> },
         ],
       },
       {
@@ -67,6 +68,11 @@ export const router = createBrowserRouter([
         ],
       },
       // Common
+      { path: 'workflow-designer', element: <ExecutionDesignerPage /> },
+      { path: 'workflow-designer/:id', element: <ExecutionDesignerPage /> },
+      { path: 'workflow-stages/:id', element: <StageBoardPage /> },
+      { path: 'my-requests/following', element: <FollowedRequestsPage /> },
+      { path: 'my-requests/:id', element: <RequestDetailPage /> },
       {
         path: 'notifications',
         element: <NotificationsPage />,

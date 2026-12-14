@@ -113,6 +113,8 @@ export interface RequestTimelineEvent {
 }
 
 export interface RequestDetail {
+  modelVersion?: number;
+  activeSteps?: { id: string; stepKey: string; name: string; kind: string; dueAt?: string; childRequestId?: string }[];
   id: string;
   requestCode?: string | null;
   workflowVersionId: string;

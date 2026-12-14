@@ -195,6 +195,36 @@ components:
         conditionExpression: { $ref: '#/components/schemas/WorkflowRule' }
         isDefault: { type: boolean, default: false, description: Place the default branch last for its source step. }
         priority: { type: integer, description: Unique per source step. Smaller values are evaluated first. }
+    ExecutionGraph:
+      type: object
+      required: [nodes]
+      properties:
+        nodes:
+          type: object
+          additionalProperties:
+            type: object
+            required: [kind, edges]
+            properties:
+              kind: { type: string, enum: [APPROVAL, WORK, CONDITION, FORK, JOIN, WAIT, CHILD, END] }
+              edges:
+                type: array
+                items:
+                  type: object
+                  required: [to]
+                  properties:
+                    to: { type: string }
+                    when: { $ref: '#/components/schemas/WorkflowRule' }
+              approvalMode: { type: string, enum: [SEQUENTIAL, ALL, ANY] }
+              approverIds: { type: array, items: { type: integer, format: int64 } }
+              checklist: { type: array, items: { type: string } }
+              workItems: { type: array, items: { type: string } }
+              inputSchema: { $ref: '#/components/schemas/WorkflowFormSchema' }
+              outputSchema: { $ref: '#/components/schemas/WorkflowFormSchema' }
+              joinKey: { type: string }
+              waitSeconds: { type: integer, minimum: 1, maximum: 2592000 }
+              childVersionId: { type: integer, format: int64 }
+              x: { type: integer }
+              y: { type: integer }
     WorkflowDraft:
       type: object
       required: [lockVersion, formSchema, steps, transitions]
@@ -204,6 +234,7 @@ components:
         formSchema: { $ref: '#/components/schemas/WorkflowFormSchema' }
         startStepKey: { type: string, nullable: true }
         changeNote: { type: string, nullable: true }
+        graph: { $ref: '#/components/schemas/ExecutionGraph' }
         steps: { type: array, items: { $ref: '#/components/schemas/WorkflowStep' } }
         transitions: { type: array, items: { $ref: '#/components/schemas/WorkflowTransition' } }
     WorkflowVersionDetail:
@@ -221,6 +252,8 @@ components:
             id: { type: string }
             workflowDefinitionId: { type: string }
             versionNo: { type: integer }
+            modelVersion: { type: integer, enum: [1, 2] }
+            graph: { $ref: '#/components/schemas/ExecutionGraph' }
             status: { $ref: '#/components/schemas/WorkflowVersionStatus' }
             publishedAt: { type: string, format: date-time, nullable: true }
     WorkflowSummary:
@@ -280,6 +313,105 @@ components:
       description: Invalid workflow configuration or version status
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
 paths:
+  /api/v1/requests/{id}/execution:
+    get:
+      summary: Read the pinned workflow graph and current revision step states
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '200': { description: Nodes, next edges and execution state }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+  /api/v1/requests/following:
+    get:
+      summary: List requests followed by the current user
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 0, minimum: 0 } }
+      responses:
+        '200': { description: Up to 30 followed requests }
+  /api/v1/requests/{id}/collaboration:
+    get:
+      summary: Read comments and collaboration capabilities
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: page, in: query, schema: { type: integer, default: 0, minimum: 0 } }
+      responses:
+        '200': { description: Comments, visible followers and caller capabilities }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+  /api/v1/requests/{id}/comments:
+    post:
+      summary: Add a comment as an authorized participant
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, minLength: 1, maxLength: 2000 }
+      responses:
+        '200': { description: Comment stored or replayed }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/requests/{id}/followers/{userId}:
+    put:
+      summary: Set a follower's read-only access
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: userId, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: enabled, in: query, required: true, schema: { type: boolean } }
+      responses:
+        '204': { description: Access applied }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/tasks/{id}/work-items/{number}:
+    put:
+      summary: Set completion state for a work item
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: number, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [complete, taskVersion, requestVersion]
+              properties:
+                complete: { type: boolean }
+                taskVersion: { type: integer, format: int64 }
+                requestVersion: { type: integer, format: int64 }
+      responses:
+        '204': { description: State applied or replayed }
+        '409': { description: Stale task or request snapshot }
+  /api/v1/workflows/{id}/stages:
+    get:
+      summary: View stage counts scoped to current management permissions
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '200': { description: Stage metrics }
+  /api/v1/workflows/{id}/permissions/{userId}:
+    put:
+      summary: Grant or revoke workflow or stage management
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: userId, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: stepKey, in: query, schema: { type: string, default: '' } }
+        - { name: grant, in: query, required: true, schema: { type: boolean } }
+      responses:
+        '204': { description: Permission applied by system admin }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/requests/{id}/submit:
     post:
       summary: Submit a draft for approval
@@ -669,6 +801,14 @@ paths:
                 revisionId: { type: string, pattern: '^[0-9]{1,19}$' }
                 action: { type: string, enum: [APPROVE, REJECT, REQUEST_CHANGES] }
                 reason: { type: string, nullable: true }
+                work:
+                  type: object
+                  description: Required for APPROVE on an execution work node.
+                  required: [completedItems]
+                  properties:
+                    completedItems: { type: array, items: { type: string } }
+                    input: { type: object, additionalProperties: true }
+                    output: { type: object, additionalProperties: true }
       responses:
         '200': { description: Decision committed or replayed }
         '400': { description: Invalid or missing required input }

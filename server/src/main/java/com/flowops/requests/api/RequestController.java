@@ -120,4 +120,8 @@ public class RequestController {
         return ResponseEntity.ok(requestService.cancelRequest(id, dto, requesterId, commandKey));
     }
 
+    @GetMapping("/{id}/execution")
+    public java.util.List<com.flowops.workflowruntime.application.ExecutionRuntime.RunStep> getExecution(@PathVariable Long id) {
+        return requestService.getExecution(id, SecurityUtils.getRequiredCurrentUserId());
+    }
 }

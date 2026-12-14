@@ -16,6 +16,10 @@ import com.flowops.shared.domain.BusinessRuleException;
 import com.flowops.shared.domain.ForbiddenActionException;
 import com.flowops.workflowruntime.application.RuleEvaluator;
 import com.flowops.workflowruntime.application.WorkflowTaskWriter;
+import com.flowops.workflowruntime.application.ExecutionRuntime.WorkCompletion;
+import com.flowops.workflowruntime.application.ExecutionWorker;
+import com.flowops.workflowconfig.api.dto.WorkflowCommands;
+import com.flowops.workflowconfig.application.WorkflowConfigService;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,6 +55,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(classes = FlowOpsApplication.class, properties = {
         "flowops.scheduler.sla-check-enabled=false",
         "flowops.auth.bcrypt-strength=4",
+        "flowops.workflow.worker-delay-ms=3600000",
         "spring.jpa.show-sql=false",
         "logging.level.org.hibernate.SQL=WARN"
 })
@@ -89,8 +94,111 @@ class WorkflowRuntimeIntegrationTest {
     @Autowired TaskService tasks;
     @Autowired MockMvc mvc;
     @Autowired PasswordEncoder passwords;
+    @Autowired WorkflowConfigService configurations;
+    @Autowired ExecutionWorker worker;
     @SpyBean WorkflowTaskWriter taskWriter;
     @SpyBean RuleEvaluator rules;
+
+    @Test
+    void v2JoinsParallelApprovalsExactlyOnceAndRequiresChecklist() throws Exception {
+        long workflow = publishGraph("""
+                {"nodes":{
+                  "START":{"kind":"FORK","joinKey":"MERGE","edges":[{"to":"FIN"},{"to":"IT"}]},
+                  "FIN":{"kind":"APPROVAL","approvalMode":"ALL","approverIds":[4,5],"edges":[{"to":"MERGE"}]},
+                  "IT":{"kind":"APPROVAL","approvalMode":"ANY","approverIds":[2,6],"edges":[{"to":"MERGE"}]},
+                  "MERGE":{"kind":"JOIN","edges":[{"to":"DELIVER"}]},
+                  "DELIVER":{"kind":"WORK","checklist":["Kiểm nhận"],"workItems":["Bàn giao"],"edges":[{"to":"END"}]},
+                  "END":{"kind":"END","edges":[]}
+                }}
+                """);
+        long request = send(workflow, procurement("5000000"));
+        assertEquals(2, requests.getRequestDetail(request, EMPLOYEE).getActiveSteps().size());
+        approve(pendingFor(request, MANAGER), MANAGER);
+        assertEquals(2, requests.getRequestDetail(request, EMPLOYEE).getActiveSteps().size());
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            long financeTask = pendingFor(request, FINANCE);
+            long itTask = pendingFor(request, IT);
+            var a = executor.submit(() -> approve(financeTask, FINANCE));
+            var b = executor.submit(() -> approve(itTask, IT));
+            a.get(10, TimeUnit.SECONDS);
+            b.get(10, TimeUnit.SECONDS);
+        }
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from workflow_activations where request_id = ? and step_key = 'DELIVER'
+                """, Integer.class, request));
+        long delivery = pendingFor(request, MANAGER);
+        var decision = decision(delivery);
+        decision.setWork(new WorkCompletion(List.of(), null, null));
+        assertThrows(BusinessRuleException.class, () -> tasks.decideTask(delivery, decision, MANAGER, UUID.randomUUID()));
+        assertFalse(tasks.getTaskDetail(delivery, MANAGER).getWorkItems().getFirst().complete());
+        tasks.updateWorkItem(delivery, 1, new TaskService.WorkItemCommand(true, decision.getTaskVersion(),
+                decision.getRequestVersion()), MANAGER, UUID.randomUUID());
+        decision.setTaskVersion(claim(delivery).getTaskVersion());
+        decision.setWork(new WorkCompletion(List.of("Kiểm nhận"), null, null));
+        tasks.decideTask(delivery, decision, MANAGER, UUID.randomUUID());
+        assertEquals("APPROVED", requestStatus(request));
+    }
+
+    @Test
+    void v2WaitAndChildPersistAcrossWorkerInvocations() throws Exception {
+        long workflow = publishGraph("""
+                {"nodes":{
+                  "START":{"kind":"WAIT","waitSeconds":1,"edges":[{"to":"CHILD"}]},
+                  "CHILD":{"kind":"CHILD","childVersionId":1,"edges":[{"to":"END"}]},
+                  "END":{"kind":"END","edges":[]}
+                }}
+                """);
+        long parent = send(workflow, procurement("5000000"));
+        assertEquals("WAIT", requests.getRequestDetail(parent, EMPLOYEE).getActiveSteps().getFirst().kind());
+        jdbc.update("update workflow_activations set due_at = now() - interval '1 second' where request_id = ?", parent);
+        worker.processReadySteps();
+        worker.processReadySteps();
+        var child = requests.getRequestDetail(parent, EMPLOYEE).getActiveSteps().getFirst();
+        assertEquals("CHILD", child.kind());
+        long childId = Long.parseLong(child.childRequestId());
+        approve(pendingTask(childId), MANAGER);
+        worker.processReadySteps();
+        worker.processReadySteps();
+        assertEquals("APPROVED", requestStatus(parent));
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from workflow_activations where request_id = ? and step_key = 'END'
+                """, Integer.class, parent));
+    }
+
+    private long publishGraph(String graphJson) throws Exception {
+        String code = "V2-" + UUID.randomUUID();
+        var definition = configurations.createDefinition(new WorkflowCommands.CreateDefinition(code, "Graph test", null), 1L);
+        var draft = configurations.createDraft(Long.valueOf(definition.getId()), new WorkflowCommands.CreateVersion(null), 1L);
+        var graph = mapper.readValue(graphJson, com.flowops.workflowconfig.api.dto.ExecutionGraph.class);
+        var schema = mapper.readTree("""
+                {"fields":[{"key":"item","label":"Thiết bị","type":"text","required":true},
+                {"key":"quantity","label":"Số lượng","type":"number","required":true},
+                {"key":"amount","label":"Số tiền","type":"vnd","required":true}]}
+                """);
+        var order = new java.util.concurrent.atomic.AtomicInteger();
+        var steps = graph.nodes().keySet().stream().map(key -> new WorkflowCommands.Step(key, key, order.incrementAndGet(),
+                com.flowops.workflowconfig.domain.AssigneeType.REQUESTER_MANAGER, null, null, 24, true)).toList();
+        long versionId = Long.parseLong(draft.getId());
+        var saved = configurations.updateDraft(versionId, new WorkflowCommands.Draft(draft.getLockVersion(), schema,
+                "START", null, steps, List.of(), graph));
+        configurations.publishVersion(versionId, saved.getLockVersion(), 1L);
+        return versionId;
+    }
+
+    private long pendingFor(long request, long user) {
+        return jdbc.queryForObject("select id from tasks where request_id = ? and assignee_id = ? and status = 'PENDING'",
+                Long.class, request, user);
+    }
+
+    private DecisionTaskRequest decision(long task) {
+        var snapshot = claim(task);
+        var command = new DecisionTaskRequest();
+        command.setAction(TaskAction.APPROVE);
+        command.setTaskVersion(snapshot.getTaskVersion());
+        command.setRequestVersion(snapshot.getRequestVersion());
+        command.setRevisionId(snapshot.getRevisionId());
+        return command;
+    }
 
     @Test
     void concurrentSubmitAndHttpReplayHaveOneSetOfEffects() throws Exception {

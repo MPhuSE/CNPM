@@ -5,6 +5,8 @@ import { useCommandKey } from '@/shared/api/useCommandKey';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { taskApi } from '../api/taskApi';
+import { WorkCompletionPanel } from '../components/WorkCompletionPanel';
+import { RequestCollaboration } from '@/features/my-requests/components/RequestCollaboration';
 import {
   canExecuteTaskAction,
   classifyTaskCommandError,
@@ -463,6 +465,12 @@ export const TaskDetailPage: React.FC = () => {
       {/* Main Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
+          {task.allowedActions.includes('COMPLETE_WORK') && <WorkCompletionPanel
+            key={task.id} task={task} onRefresh={refetch} onComplete={async () => {
+              await invalidateTaskRelatedQueries(queryClient, principalId, id, task.requestId);
+              handleBack();
+            }}
+          />}
           <Card title="Nội dung hồ sơ cần xét duyệt (Revision snapshot)">
             {orderedFormEntries.length === 0 ? (
               <p className="text-sm text-gray-400 italic">Không có dữ liệu trong biểu mẫu này.</p>
@@ -533,6 +541,7 @@ export const TaskDetailPage: React.FC = () => {
       </div>
 
       {/* Decision Modal */}
+      {task.modelVersion === 2 && <RequestCollaboration requestId={task.requestId} />}
       <Modal
         isOpen={decisionModalOpen}
         onClose={() => {

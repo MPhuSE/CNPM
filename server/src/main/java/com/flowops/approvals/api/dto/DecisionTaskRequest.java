@@ -6,12 +6,17 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.DecimalMax;
 import com.flowops.approvals.domain.TaskAction;
 import jakarta.validation.constraints.NotNull;
+import com.flowops.workflowruntime.application.ExecutionRuntime.WorkCompletion;
 
 public class DecisionTaskRequest {
     @NotNull(message = "action không được để trống")
     private TaskAction action;
 
     private String reason;
+    private WorkCompletion work;
+
+    public WorkCompletion getWork() { return work; }
+    public void setWork(WorkCompletion work) { this.work = work; }
     @NotNull @PositiveOrZero
     private Long taskVersion;
     @NotNull @PositiveOrZero

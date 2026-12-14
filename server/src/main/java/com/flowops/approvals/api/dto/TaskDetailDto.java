@@ -1,5 +1,8 @@
 package com.flowops.approvals.api.dto;
 
+import com.flowops.workflowconfig.api.dto.ExecutionGraph.Node;
+import com.flowops.workflowruntime.application.ExecutionRuntime.WorkItem;
+
 import com.flowops.approvals.domain.AssignmentState;
 import com.flowops.approvals.domain.TaskStatus;
 
@@ -30,6 +33,15 @@ public class TaskDetailDto {
     private Boolean allowRequestChanges;
     private List<String> allowedActions;
     private String actionLockReason;
+    private Node work;
+    private int modelVersion = 1;
+    private Object stageInput;
+    private List<WorkItem> workItems;
+
+    public Node getWork() { return work; }
+    public int getModelVersion() { return modelVersion; }
+    public Object getStageInput() { return stageInput; }
+    public List<WorkItem> getWorkItems() { return workItems; }
 
     public TaskDetailDto() {}
 
@@ -107,6 +119,10 @@ public class TaskDetailDto {
         public Builder allowRequestChanges(Boolean allow) { dto.setAllowRequestChanges(allow); return this; }
         public Builder allowedActions(List<String> actions) { dto.setAllowedActions(actions); return this; }
         public Builder actionLockReason(String reason) { dto.setActionLockReason(reason); return this; }
+        public Builder work(Node work) { dto.work = work; return this; }
+        public Builder modelVersion(int version) { dto.modelVersion = version; return this; }
+        public Builder stageInput(Object input) { dto.stageInput = input; return this; }
+        public Builder workItems(List<WorkItem> items) { dto.workItems = items; return this; }
         public TaskDetailDto build() { return dto; }
     }
 }

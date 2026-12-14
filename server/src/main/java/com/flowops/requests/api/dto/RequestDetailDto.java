@@ -1,5 +1,7 @@
 package com.flowops.requests.api.dto;
 
+import com.flowops.workflowruntime.application.ExecutionRuntime.ActiveStep;
+
 import com.flowops.requests.domain.RequestStatus;
 
 import java.time.Instant;
@@ -23,6 +25,11 @@ public class RequestDetailDto {
     private Instant lastSubmittedAt;
     private Instant completedAt;
     private String currentStepName;
+    private List<ActiveStep> activeSteps;
+    private int modelVersion = 1;
+
+    public List<ActiveStep> getActiveSteps() { return activeSteps; }
+    public int getModelVersion() { return modelVersion; }
     private String cancelReason;
     private Long requestVersion;
     private Long editVersion;
@@ -95,6 +102,8 @@ public class RequestDetailDto {
         public Builder lastSubmittedAt(Instant t) { dto.setLastSubmittedAt(t); return this; }
         public Builder completedAt(Instant t) { dto.completedAt = t; return this; }
         public Builder currentStepName(String name) { dto.currentStepName = name; return this; }
+        public Builder activeSteps(List<ActiveStep> steps) { dto.activeSteps = steps; return this; }
+        public Builder modelVersion(int version) { dto.modelVersion = version; return this; }
         public Builder cancelReason(String reason) { dto.setCancelReason(reason); return this; }
         public Builder requestVersion(Long v) { dto.setRequestVersion(v); return this; }
         public Builder editVersion(Long v) { dto.setEditVersion(v); return this; }

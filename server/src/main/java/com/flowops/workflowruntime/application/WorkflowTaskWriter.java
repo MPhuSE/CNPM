@@ -38,6 +38,11 @@ public class WorkflowTaskWriter {
 
     public TaskJpaEntity openTask(RequestJpaEntity request, RequestRevisionJpaEntity revision,
                                   RoutingResult routing, UUID eventKey, Instant now) {
+        return openTask(request, revision, routing, eventKey, now, null, null);
+    }
+
+    public TaskJpaEntity openTask(RequestJpaEntity request, RequestRevisionJpaEntity revision,
+                                  RoutingResult routing, UUID eventKey, Instant now, Long activationId, Integer slot) {
         var step = routing.getNextStep();
         var task = new TaskJpaEntity();
         task.setCreatedAt(now);
@@ -45,6 +50,7 @@ public class WorkflowTaskWriter {
         task.setWorkflowVersion(request.getWorkflowVersion());
         task.setWorkflowStep(step);
         task.setRevision(revision);
+        task.setActivation(activationId, slot);
         task.setAssignmentState(routing.getAssignmentState());
         task.setAssignee(routing.getAssignee());
         task.setCandidateGroup(routing.getCandidateGroup());

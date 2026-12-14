@@ -109,6 +109,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {hasRole('ROLE_EMPLOYEE') && renderSection('Nhân viên', employeeNav, onNavigate)}
         {hasRole('ROLE_APPROVER') && renderSection('Người phê duyệt', approverNav, onNavigate)}
         {hasRole('ROLE_ADMIN') && renderSection('Quản trị hệ thống', adminNav, onNavigate)}
+        {renderSection('Phối hợp', [
+          { to: '/my-requests/following', label: 'Hồ sơ theo dõi', icon: <FileText className="w-4 h-4" aria-hidden="true" /> },
+          { to: '/workflow-designer', label: 'Quy trình V2', icon: <GitBranch className="w-4 h-4" aria-hidden="true" /> },
+        ], onNavigate)}
 
         {/* Common general section */}
         <div className="mb-6">

@@ -30,6 +30,21 @@ public class WorkflowVersionJpaEntity extends BaseEntity {
     @Column(name = "form_schema", nullable = false, columnDefinition = "jsonb")
     private String formSchema;
 
+    @Column(name = "model_version", nullable = false)
+    private int modelVersion = 1;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(columnDefinition = "jsonb")
+    private String graph;
+
+    public int getModelVersion() { return modelVersion; }
+    public String getGraph() { return graph; }
+
+    public void setGraph(String graph) {
+        this.graph = graph;
+        this.modelVersion = graph == null ? 1 : 2;
+    }
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "start_step_id")
     private WorkflowStepJpaEntity startStep;

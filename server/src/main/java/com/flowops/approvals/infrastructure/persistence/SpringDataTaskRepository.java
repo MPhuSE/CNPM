@@ -52,10 +52,17 @@ public interface SpringDataTaskRepository extends JpaRepository<TaskJpaEntity, L
     Page<TaskJpaEntity> findByAssignmentStateAndStatus(AssignmentState assignmentState, TaskStatus status, Pageable pageable);
 
     Optional<TaskJpaEntity> findByRequestIdAndStatus(Long requestId, TaskStatus status);
+    List<TaskJpaEntity> findAllByRequestIdAndStatus(Long requestId, TaskStatus status);
+    List<TaskJpaEntity> findByActivationIdAndStatus(Long activationId, TaskStatus status);
+    boolean existsByActivationIdAndStatus(Long activationId, TaskStatus status);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from TaskJpaEntity t where t.request.id = :requestId and t.status = 'PENDING'")
     Optional<TaskJpaEntity> lockPendingByRequestId(Long requestId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from TaskJpaEntity t where t.request.id = :requestId and t.status = 'PENDING' order by t.id")
+    List<TaskJpaEntity> lockAllPendingByRequestId(Long requestId);
 
     @Query("select t.request.id from TaskJpaEntity t where t.status = 'PENDING' and t.assignee.id = :userId order by t.request.id")
     List<Long> findPendingRequestIdsForAssignee(Long userId);

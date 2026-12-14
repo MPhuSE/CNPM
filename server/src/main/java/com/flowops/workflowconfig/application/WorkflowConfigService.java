@@ -10,6 +10,7 @@ import com.flowops.audit.infrastructure.persistence.SpringDataAuditLogRepository
 import com.flowops.organization.infrastructure.persistence.SpringDataApprovalGroupRepository;
 import com.flowops.shared.domain.ConcurrencyConflictException;
 import com.flowops.workflowconfig.api.dto.WorkflowCommands.*;
+import com.flowops.workflowconfig.api.dto.ExecutionGraph;
 import com.flowops.identity.infrastructure.persistence.SpringDataUserRepository;
 import com.flowops.identity.infrastructure.persistence.UserJpaEntity;
 import com.flowops.shared.application.dto.PageResponse;
@@ -31,7 +32,8 @@ import java.util.stream.Collectors;
 @Service
 public class WorkflowConfigService {
     public WorkflowConfigService(SpringDataWorkflowDefinitionRepository definitionRepository, SpringDataWorkflowVersionRepository versionRepository, SpringDataWorkflowStepRepository stepRepository, SpringDataWorkflowTransitionRepository transitionRepository, SpringDataUserRepository userRepository, ObjectMapper objectMapper, WorkflowValidator validator,
-                                 SpringDataApprovalGroupRepository groupRepository, SpringDataAuditLogRepository auditRepository) {
+                                 SpringDataApprovalGroupRepository groupRepository, SpringDataAuditLogRepository auditRepository,
+                                 ExecutionGraphValidator graphValidator) {
         this.definitionRepository = definitionRepository;
         this.versionRepository = versionRepository;
         this.stepRepository = stepRepository;
@@ -41,6 +43,7 @@ public class WorkflowConfigService {
         this.validator = validator;
         this.groupRepository = groupRepository;
         this.auditRepository = auditRepository;
+        this.graphValidator = graphValidator;
     }
 
 
@@ -53,6 +56,7 @@ public class WorkflowConfigService {
     private final WorkflowValidator validator;
     private final SpringDataApprovalGroupRepository groupRepository;
     private final SpringDataAuditLogRepository auditRepository;
+    private final ExecutionGraphValidator graphValidator;
 
     @Transactional(readOnly = true)
     public List<WorkflowSummaryDto> getAvailableWorkflows() {
@@ -111,6 +115,7 @@ public class WorkflowConfigService {
                 .startStepKey(version.getStartStep() != null ? version.getStartStep().getStepKey() : null)
                 .changeNote(version.getChangeNote())
                 .lockVersion(version.getLockVersion())
+                .graph(readGraph(version))
                 .publishedAt(version.getPublishedAt())
                 .steps(steps.stream().map(s -> WorkflowVersionDetailDto.StepDto.builder()
                         .id(String.valueOf(s.getId()))
@@ -200,6 +205,8 @@ public class WorkflowConfigService {
     public WorkflowVersionDetailDto updateDraft(Long id, Draft command) {
         WorkflowVersionJpaEntity draft = lockVersion(id, command.lockVersion());
         requireDraft(draft);
+        if (draft.getModelVersion() == 2 && command.graph() == null)
+            throw new BusinessRuleException("GRAPH_REQUIRED", "Edit this draft in the version 2 workflow designer");
         rejectInvalid(validateConfig(command, false));
         clearConfig(draft);
         writeConfig(draft, command);
@@ -308,11 +315,15 @@ public class WorkflowConfigService {
                         t.getIsDefault(), t.getPriority())).toList();
         return new Draft(version.getLockVersion(), parseJson(version.getFormSchema()),
                 version.getStartStep() == null ? null : version.getStartStep().getStepKey(),
-                version.getChangeNote(), steps, transitions);
+                version.getChangeNote(), steps, transitions, readGraph(version));
+    }
+
+    private ExecutionGraph readGraph(WorkflowVersionJpaEntity version) {
+        return version.getGraph() == null ? null : objectMapper.convertValue(parseJson(version.getGraph()), ExecutionGraph.class);
     }
 
     private List<Violation> validateConfig(Draft draft, boolean ready) {
-        List<Violation> violations = new ArrayList<>(validator.validate(draft, ready));
+        List<Violation> violations = new ArrayList<>(validator.validate(draft, ready && draft.graph() == null));
         for (int i = 0; i < draft.steps().size(); i++) {
             Step step = draft.steps().get(i);
             if (step == null) continue;
@@ -322,6 +333,16 @@ public class WorkflowConfigService {
             if (step.assigneeGroupId() != null && !groupRepository.existsById(step.assigneeGroupId())) {
                 violations.add(new Violation("steps[" + i + "].assigneeGroupId", "Unknown approval group"));
             }
+        }
+        if (draft.graph() != null && violations.isEmpty()) {
+            violations.addAll(graphValidator.validate(draft));
+            if (violations.isEmpty()) draft.graph().nodes().forEach((key, node) -> {
+                if (node.approvers().stream().anyMatch(id -> !userRepository.existsById(id)))
+                    violations.add(new Violation("graph.nodes." + key + ".approverIds", "Unknown approver"));
+                if (node.kind() == ExecutionGraph.Kind.CHILD && versionRepository.findById(node.childVersionId())
+                        .filter(version -> version.getPublishedAt() != null).isEmpty())
+                    violations.add(new Violation("graph.nodes." + key + ".childVersionId", "Child version must have been published"));
+            });
         }
         return violations;
     }
@@ -369,6 +390,7 @@ public class WorkflowConfigService {
         }
         draft.setStartStep(steps.get(configuration.startStepKey()));
         draft.setChangeNote(configuration.changeNote());
+        draft.setGraph(configuration.graph() == null ? null : objectMapper.valueToTree(configuration.graph()).toString());
         var schema = configuration.formSchema().deepCopy();
         schema.path("fields").forEach(field -> {
             if (field instanceof ObjectNode object) object.put("affectsApproval", true);

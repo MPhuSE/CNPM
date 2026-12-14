@@ -33,6 +33,20 @@ public class TaskJpaEntity extends BaseEntity {
     @JoinColumn(name = "revision_id", nullable = false)
     private RequestRevisionJpaEntity revision;
 
+    @Column(name = "activation_id")
+    private Long activationId;
+
+    @Column(name = "approval_slot")
+    private Integer approvalSlot;
+
+    public Long getActivationId() { return activationId; }
+    public Integer getApprovalSlot() { return approvalSlot; }
+
+    public void setActivation(Long activationId, Integer approvalSlot) {
+        this.activationId = activationId;
+        this.approvalSlot = approvalSlot;
+    }
+
     @Enumerated(EnumType.STRING)
     @Column(name = "assignment_state", nullable = false, length = 20)
     private AssignmentState assignmentState;

@@ -3,6 +3,11 @@ import type { FormSchema } from './workflow';
 export type TaskStatus = 'PENDING' | 'COMPLETED' | 'CANCELLED';
 export type AssignmentState = 'ASSIGNED' | 'GROUP_OPEN' | 'NEEDS_ASSIGNMENT';
 export type TaskAction = 'APPROVE' | 'REJECT' | 'REQUEST_CHANGES';
+export interface WorkCompletion {
+  completedItems: string[];
+  input: Record<string, unknown>;
+  output: Record<string, unknown>;
+}
 
 export interface TaskSummary {
   id: string;
@@ -26,9 +31,13 @@ export interface TaskSummary {
 }
 
 export interface TaskDetail extends TaskSummary {
+  modelVersion?: number;
   formData: Record<string, any>;
   formSchema?: FormSchema | null;
   allowRequestChanges: boolean;
-  allowedActions: ('CLAIM' | 'APPROVE' | 'REJECT' | 'REQUEST_CHANGES' | 'VIEW')[];
+  allowedActions: ('CLAIM' | 'APPROVE' | 'REJECT' | 'REQUEST_CHANGES' | 'COMPLETE_WORK' | 'VIEW')[];
   actionLockReason?: string | null;
+  work?: { checklist?: string[]; inputSchema?: FormSchema; outputSchema?: FormSchema } | null;
+  stageInput?: Record<string, unknown> | null;
+  workItems?: { number: number; label: string; complete: boolean }[];
 }

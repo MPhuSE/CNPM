@@ -32,6 +32,16 @@ interface RequestTimelineProps {
 
 function getEventMeta(eventType: string) {
   switch (eventType) {
+    case 'STEP_STARTED':
+      return { label: 'Mở bước', color: 'blue' as const, icon: <GitCommit className="h-3.5 w-3.5" /> };
+    case 'STEP_COMPLETED':
+    case 'WORK_COMPLETED':
+    case 'WORKFLOW_COMPLETED':
+      return { label: 'Hoàn thành', color: 'emerald' as const, icon: <GitCommit className="h-3.5 w-3.5" /> };
+    case 'WORK_ITEM_COMPLETED':
+      return { label: 'Hoàn thành việc con', color: 'emerald' as const, icon: <GitCommit className="h-3.5 w-3.5" /> };
+    case 'WORK_ITEM_REOPENED':
+      return { label: 'Mở lại việc con', color: 'blue' as const, icon: <GitCommit className="h-3.5 w-3.5" /> };
     case 'SUBMITTED':
       return { label: 'Gửi lần đầu', color: 'blue' as const, icon: <Send className="w-3.5 h-3.5" /> };
     case 'RESUBMITTED':
@@ -169,6 +179,7 @@ export const RequestTimeline: React.FC<RequestTimelineProps> = ({
           <ol className="relative border-l border-gray-200 ml-3 space-y-5">
             {scopedEvents.map((event) => {
               const meta = getEventMeta(event.eventType);
+              const stepName = event.stepName ?? (typeof event.details?.stepKey === 'string' ? event.details.stepKey : null);
               const resolvedRevNo =
                 event.revisionNo ??
                 (event.revisionId ? revisionNoById.get(String(event.revisionId)) ?? null : null);
@@ -204,9 +215,9 @@ export const RequestTimeline: React.FC<RequestTimelineProps> = ({
                           </Badge>
                         )}
 
-                        {event.stepName && (
+                        {stepName && (
                           <span className="text-xs font-medium text-gray-700">
-                            · Bước: {event.stepName}
+                            · Bước: {stepName}
                           </span>
                         )}
                       </div>

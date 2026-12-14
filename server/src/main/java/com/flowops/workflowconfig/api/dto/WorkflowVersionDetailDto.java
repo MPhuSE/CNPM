@@ -16,6 +16,11 @@ public class WorkflowVersionDetailDto {
     private String startStepKey;
     private String changeNote;
     private Long lockVersion;
+    private int modelVersion = 1;
+    private ExecutionGraph graph;
+
+    public int getModelVersion() { return modelVersion; }
+    public ExecutionGraph getGraph() { return graph; }
     private Instant publishedAt;
     private List<StepDto> steps;
     private List<TransitionDto> transitions;
@@ -57,6 +62,11 @@ public class WorkflowVersionDetailDto {
         public Builder startStepKey(String startStepKey) { dto.setStartStepKey(startStepKey); return this; }
         public Builder changeNote(String changeNote) { dto.setChangeNote(changeNote); return this; }
         public Builder lockVersion(Long lockVersion) { dto.setLockVersion(lockVersion); return this; }
+        public Builder graph(ExecutionGraph graph) {
+            dto.graph = graph;
+            dto.modelVersion = graph == null ? 1 : 2;
+            return this;
+        }
         public Builder publishedAt(Instant publishedAt) { dto.setPublishedAt(publishedAt); return this; }
         public Builder steps(List<StepDto> steps) { dto.setSteps(steps); return this; }
         public Builder transitions(List<TransitionDto> transitions) { dto.setTransitions(transitions); return this; }

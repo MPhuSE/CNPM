@@ -44,6 +44,7 @@ export const taskApi = {
       taskVersion: number;
       requestVersion: number;
       revisionId: string;
+      work?: import('@/shared/types/task').WorkCompletion;
     },
     idempotencyKey: string
   ): Promise<any> => {

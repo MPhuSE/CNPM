@@ -44,8 +44,12 @@ export async function loginWithRealApi(page: Page, actor: RealActorKey): Promise
   await page.goto('/login');
   await page.getByLabel('Tên đăng nhập').fill(creds.username);
   await page.getByLabel('Mật khẩu').fill(creds.password);
+  const loginResponse = page.waitForResponse((response) =>
+    response.request().method() === 'POST' && response.url().endsWith('/api/v1/auth/login'),
+  { timeout: 15000 });
   await page.getByRole('button', { name: 'Đăng nhập' }).click();
-  await expect(page).not.toHaveURL(/\/login$/);
+  expect((await loginResponse).status()).toBe(200);
+  await expect(page).not.toHaveURL(/\/login$/, { timeout: 10000 });
 }
 
 export async function getRealApiHeaders(request: APIRequestContext, actor: RealActorKey) {

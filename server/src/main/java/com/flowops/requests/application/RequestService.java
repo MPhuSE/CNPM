@@ -29,6 +29,7 @@ import com.flowops.workflowconfig.infrastructure.persistence.SpringDataWorkflowV
 import com.flowops.workflowconfig.infrastructure.persistence.WorkflowStepJpaEntity;
 import com.flowops.workflowconfig.infrastructure.persistence.WorkflowVersionJpaEntity;
 import com.flowops.workflowruntime.application.WorkflowEngine;
+import com.flowops.workflowruntime.application.ExecutionRuntime;
 import com.flowops.workflowruntime.application.WorkflowTaskWriter;
 import com.flowops.workflowconfig.infrastructure.persistence.SpringDataWorkflowDefinitionRepository;
 import com.flowops.operations.application.CommandReceipts;
@@ -48,7 +49,8 @@ public class RequestService {
     public RequestService(SpringDataRequestRepository requestRepository, SpringDataRequestRevisionRepository revisionRepository, SpringDataRequestEditRepository editRepository, SpringDataWorkflowVersionRepository versionRepository, SpringDataTaskRepository taskRepository, SpringDataUserRepository userRepository, SpringDataIncidentRepository incidentRepository, SpringDataRequestEventRepository eventRepository, SpringDataAuditLogRepository auditLogRepository, WorkflowEngine workflowEngine, WorkflowTaskWriter taskWriter, ObjectMapper objectMapper, WorkflowValidator workflowValidator,
                           CommandReceipts receipts,
                           SpringDataWorkflowDefinitionRepository definitions, ContextualAuthorizationPolicy authorization,
-                          ClockPort clock) {
+                          ClockPort clock, ExecutionRuntime execution,
+                          com.flowops.workflowconfig.application.WorkflowPermissions permissions) {
         this.requestRepository = requestRepository;
         this.revisionRepository = revisionRepository;
         this.editRepository = editRepository;
@@ -66,6 +68,8 @@ public class RequestService {
         this.objectMapper = objectMapper;
         this.workflowValidator = workflowValidator;
         this.clock = clock;
+        this.execution = execution;
+        this.permissions = permissions;
     }
 
 
@@ -86,6 +90,8 @@ public class RequestService {
     private final ObjectMapper objectMapper;
     private final WorkflowValidator workflowValidator;
     private final ClockPort clock;
+    private final ExecutionRuntime execution;
+    private final com.flowops.workflowconfig.application.WorkflowPermissions permissions;
 
     @Transactional
     public RequestDetailDto createDraft(CreateDraftRequest req, Long requesterId) {
@@ -212,11 +218,6 @@ public class RequestService {
         source.put("managerId", request.getSourceManager() == null ? null : request.getSourceManager().getId().toString());
         source.put("departmentManagerId", request.getSourceDepartmentManager() == null ? null : request.getSourceDepartmentManager().getId().toString());
         request.setSourceContext(source.toString());
-        var routing = workflowEngine.start(request, startStep);
-        if (routing.isRoutingError()) {
-            throw new BusinessRuleException("ROUTING_ERROR", routing.getErrorMessage());
-        }
-
         request.setRequestCode(String.format(Locale.ROOT, "REQ-%d-%06d",
                 now.atZone(java.time.ZoneOffset.UTC).getYear(), requestId));
         request.setStatus(RequestStatus.PENDING);
@@ -237,7 +238,7 @@ public class RequestService {
         request.setCurrentRevision(rev1);
 
         UUID eventKey = UUID.randomUUID();
-        var task = taskWriter.openTask(request, rev1, routing, eventKey, now);
+        var task = startExecution(request, rev1, eventKey, now);
 
         RequestEventJpaEntity event = new RequestEventJpaEntity();
         event.setEventKey(eventKey);
@@ -313,12 +314,8 @@ public class RequestService {
         request.setCurrentStep(startStep);
         request = requestRepository.save(request);
 
-        var routing = workflowEngine.start(request, startStep);
-        if (routing.isRoutingError()) {
-            throw new BusinessRuleException("ROUTING_ERROR", routing.getErrorMessage());
-        }
         UUID eventKey = UUID.randomUUID();
-        var task = taskWriter.openTask(request, newRev, routing, eventKey, Instant.now());
+        var task = startExecution(request, newRev, eventKey, Instant.now());
         var event = new RequestEventJpaEntity();
         event.setEventKey(eventKey);
         event.setRequest(request);
@@ -359,8 +356,10 @@ public class RequestService {
             throw new ConcurrencyConflictException("REQUEST_STALE", "Hồ sơ đã thay đổi hoặc đã kết thúc");
         }
 
-        var task = taskRepository.lockPendingByRequestId(requestId).orElse(null);
         Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        var task = request.getWorkflowVersion().getModelVersion() == 1
+                ? taskRepository.lockPendingByRequestId(requestId).orElse(null) : null;
+        if (request.getWorkflowVersion().getModelVersion() == 2) execution.cancel(request, now);
         request.setStatus(RequestStatus.CANCELLED);
         request.setCancelReason(reason);
         request.setCompletedAt(now);
@@ -440,6 +439,11 @@ public class RequestService {
                 && authorization.currentActor(requesterId).has(RoleCode.ROLE_EMPLOYEE)
                 ? editRepository.findById(requestId).orElse(null) : null;
         return toDetailDto(request, edit, requesterId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ExecutionRuntime.RunStep> getExecution(Long requestId, Long callerId) {
+        return execution.runSteps(getReadableRequest(requestId, callerId));
     }
 
     @Transactional
@@ -560,17 +564,20 @@ public class RequestService {
         return result;
     }
 
-    private RequestJpaEntity getReadableRequest(Long id, Long callerId) {
+    public RequestJpaEntity getReadableRequest(Long id, Long callerId) {
         var caller = authorization.currentActor(callerId);
         var request = requestRepository.findById(id).orElseThrow(() -> new EntityNotFoundException("Hồ sơ", id));
-        var task = taskRepository.findByRequestIdAndStatus(id, TaskStatus.PENDING).orElse(null);
-        var context = task == null ? null : new ContextualAuthorizationPolicy.TaskContext(
+        boolean submitted = request.getFirstSubmittedAt() != null;
+        if (submitted && permissions.canRead(request, caller)) return request;
+        var context = taskRepository.findAllByRequestIdAndStatus(id, TaskStatus.PENDING).stream()
+                .map(task -> new ContextualAuthorizationPolicy.TaskContext(
                 request.getRequester().getId(), task.getAssignee() == null ? null : task.getAssignee().getId(),
                 task.getCandidateGroup() == null ? null : task.getCandidateGroup().getId(),
                 task.getAssignmentState() == com.flowops.approvals.domain.AssignmentState.ASSIGNED,
-                task.getAssignmentState() == com.flowops.approvals.domain.AssignmentState.GROUP_OPEN, true);
+                task.getAssignmentState() == com.flowops.approvals.domain.AssignmentState.GROUP_OPEN, true))
+                .filter(task -> authorization.canReadTask(caller, task)).findFirst().orElse(null);
         authorization.requireRequestRead(caller, id, new ContextualAuthorizationPolicy.RequestContext(
-                request.getRequester().getId(), request.getFirstSubmittedAt() != null, context));
+                request.getRequester().getId(), submitted, context));
         return request;
     }
 
@@ -621,6 +628,8 @@ public class RequestService {
                 .lastSubmittedAt(req.getLastSubmittedAt())
                 .completedAt(req.getCompletedAt())
                 .currentStepName(req.getCurrentStep() == null ? null : req.getCurrentStep().getStepName())
+                .activeSteps(execution.activeSteps(req))
+                .modelVersion(req.getWorkflowVersion().getModelVersion())
                 .cancelReason(req.getCancelReason())
                 .requestVersion(req.getLockVersion())
                 .editVersion(edit != null ? edit.getLockVersion() : 0L)
@@ -632,6 +641,17 @@ public class RequestService {
                         : List.of())
                 .allowedActions(allowedActions)
                 .build();
+    }
+
+    private com.flowops.approvals.infrastructure.persistence.TaskJpaEntity startExecution(
+            RequestJpaEntity request, RequestRevisionJpaEntity revision, UUID eventKey, Instant now) {
+        if (request.getWorkflowVersion().getModelVersion() == 2) {
+            revisionRepository.flush();
+            return execution.start(request, revision, now);
+        }
+        var routing = workflowEngine.start(request, request.getWorkflowVersion().getStartStep());
+        if (routing.isRoutingError()) throw new BusinessRuleException("ROUTING_ERROR", routing.getErrorMessage());
+        return taskWriter.openTask(request, revision, routing, eventKey, now);
     }
 
     private void validateFormData(WorkflowVersionJpaEntity version, JsonNode data, boolean requireFields) {
