@@ -11,6 +11,7 @@ interface RunStep {
   next: string[];
   x?: number;
   y?: number;
+  results?: { label: string; value: unknown }[];
 }
 
 const states = {
@@ -60,5 +61,16 @@ export function ExecutionStatusGraph({ requestId, pending }: { requestId: string
         </ul>
       </div>
     </div>}
+    {steps.filter((step) => step.results?.length).map((step) => <section
+      key={step.key} className="mt-4 border-t pt-3" aria-label={`Kết quả ${step.name}`}>
+      <h3 className="text-sm font-semibold">{step.name} · Kết quả</h3>
+      <dl className="mt-2 grid gap-2 sm:grid-cols-2">
+        {step.results?.map((result, index) => <div key={index} className="rounded border p-2 text-sm">
+          <dt className="text-gray-600">{result.label}</dt>
+          <dd className="break-words">{typeof result.value === 'boolean'
+            ? (result.value ? 'Có' : 'Không') : String(result.value ?? '')}</dd>
+        </div>)}
+      </dl>
+    </section>)}
   </Card>;
 }

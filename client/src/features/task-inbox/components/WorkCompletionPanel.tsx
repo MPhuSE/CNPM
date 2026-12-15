@@ -17,6 +17,7 @@ export function WorkCompletionPanel({ task, onComplete, onRefresh }: {
   const [output, setOutput] = useState<Record<string, unknown>>({});
   const key = useCommandKey();
   const checklist = task.work?.checklist ?? [];
+  const completeLabel = task.workflowKind === 'WORKFLOW' ? 'Hoàn thành giai đoạn' : 'Hoàn thành công việc';
   const clean = (values: Record<string, unknown>) =>
     Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined && value !== ''));
   const mutation = useMutation({
@@ -40,7 +41,7 @@ export function WorkCompletionPanel({ task, onComplete, onRefresh }: {
   });
 
   return (
-    <Card title="Hoàn thành công việc">
+    <Card title={completeLabel}>
       <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); mutation.mutate(); }}>
         {checklist.length > 0 && <fieldset className="space-y-2">
           <legend className="mb-2 text-sm font-semibold">Danh sách kiểm tra</legend>
@@ -73,7 +74,7 @@ export function WorkCompletionPanel({ task, onComplete, onRefresh }: {
         {(mutation.error || workItem.error) && <Alert variant="error">{(mutation.error ?? workItem.error)?.message}</Alert>}
         <Button type="submit" disabled={items.length !== checklist.length || workItem.isPending
           || task.workItems?.some((item) => !item.complete)}
-          isLoading={mutation.isPending}>Hoàn thành công việc</Button>
+          isLoading={mutation.isPending}>{completeLabel}</Button>
       </form>
     </Card>
   );

@@ -113,6 +113,7 @@ export interface RequestTimelineEvent {
 }
 
 export interface RequestDetail {
+  workflowKind?: import('./workflow').WorkflowKind;
   modelVersion?: number;
   activeSteps?: { id: string; stepKey: string; name: string; kind: string; dueAt?: string; childRequestId?: string }[];
   id: string;

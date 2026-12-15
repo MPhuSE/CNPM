@@ -3,6 +3,7 @@ package com.flowops.requests.api;
 import com.flowops.requests.api.dto.*;
 import com.flowops.requests.application.RequestService;
 import com.flowops.requests.domain.RequestStatus;
+import com.flowops.workflowconfig.domain.WorkflowKind;
 import com.flowops.shared.application.dto.PageResponse;
 import com.flowops.shared.infrastructure.SecurityUtils;
 import io.swagger.v3.oas.annotations.Operation;
@@ -31,13 +32,14 @@ public class RequestController {
     public ResponseEntity<PageResponse<RequestSummaryDto>> getMyRequests(
             @RequestParam(required = false) RequestStatus status,
             @RequestParam(required = false) String workflow,
+            @RequestParam(required = false) WorkflowKind kind,
             @RequestParam(required = false) LocalDate from,
             @RequestParam(required = false) LocalDate to,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
         Long requesterId = SecurityUtils.getRequiredCurrentUserId();
-        return ResponseEntity.ok(requestService.getMyRequests(requesterId, status, workflow, from, to, page, size));
+        return ResponseEntity.ok(requestService.getMyRequests(requesterId, status, workflow, from, to, page, size, kind));
     }
 
     @GetMapping("/{id}")

@@ -7,6 +7,7 @@ import {
   Inbox,
   LayoutDashboard,
   GitBranch,
+  ListChecks,
   Users,
   ShieldAlert,
   History,
@@ -69,7 +70,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const adminNav: NavItem[] = [
     { to: '/dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" aria-hidden="true" /> },
     { to: '/coordination', label: 'Điều phối & Sự cố', icon: <ShieldAlert className="w-4 h-4" aria-hidden="true" /> },
-    { to: '/workflows', label: 'Cấu hình quy trình', icon: <GitBranch className="w-4 h-4" aria-hidden="true" /> },
     { to: '/organization', label: 'Tài khoản & Nhóm', icon: <Users className="w-4 h-4" aria-hidden="true" /> },
     { to: '/audit', label: 'Nhật ký kiểm toán', icon: <History className="w-4 h-4" aria-hidden="true" /> },
   ];
@@ -106,13 +106,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const renderContent = (onNavigate?: () => void) => (
     <>
       <div>
-        {hasRole('ROLE_EMPLOYEE') && renderSection('Nhân viên', employeeNav, onNavigate)}
-        {hasRole('ROLE_APPROVER') && renderSection('Người phê duyệt', approverNav, onNavigate)}
-        {hasRole('ROLE_ADMIN') && renderSection('Quản trị hệ thống', adminNav, onNavigate)}
-        {renderSection('Phối hợp', [
+        {renderSection('Request', [
+          ...(hasRole('ROLE_EMPLOYEE') ? employeeNav : []),
+          ...(hasRole('ROLE_APPROVER') ? approverNav : []),
           { to: '/my-requests/following', label: 'Hồ sơ theo dõi', icon: <FileText className="w-4 h-4" aria-hidden="true" /> },
-          { to: '/workflow-designer', label: 'Quy trình V2', icon: <GitBranch className="w-4 h-4" aria-hidden="true" /> },
         ], onNavigate)}
+        {renderSection('Workflow', [
+          { to: '/workflow-board', label: 'Bảng giai đoạn', icon: <ListChecks className="w-4 h-4" aria-hidden="true" /> },
+        ], onNavigate)}
+        {renderSection('BPM', [
+          { to: '/bpm', label: 'Thiết kế quy trình', icon: <GitBranch className="w-4 h-4" aria-hidden="true" />, exact: true },
+          ...(hasRole('ROLE_ADMIN') ? [{
+            to: '/bpm/handoffs', label: 'Lịch sử bàn giao', icon: <History className="w-4 h-4" aria-hidden="true" />,
+          }] : []),
+        ], onNavigate)}
+        {hasRole('ROLE_ADMIN') && renderSection('Quản trị hệ thống', adminNav, onNavigate)}
 
         {/* Common general section */}
         <div className="mb-6">
@@ -146,10 +154,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       </div>
 
-      <div className="p-3 bg-gray-50 rounded-xl border border-gray-100 text-xs text-gray-500 text-center">
-        FlowOps Engine 2.0<br />
-        <span className="text-[10px] text-gray-400">Modular Monolith Arch</span>
-      </div>
     </>
   );
 

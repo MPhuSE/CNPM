@@ -7,6 +7,7 @@ import com.flowops.approvals.domain.TaskStatus;
 import com.flowops.approvals.infrastructure.persistence.SpringDataTaskRepository;
 import com.flowops.approvals.infrastructure.persistence.TaskJpaEntity;
 import com.flowops.identity.infrastructure.persistence.SpringDataUserRepository;
+import com.flowops.identity.infrastructure.persistence.UserJpaEntity;
 import com.flowops.operations.infrastructure.persistence.SpringDataIncidentRepository;
 import com.flowops.requests.domain.RequestStatus;
 import com.flowops.requests.infrastructure.persistence.*;
@@ -32,7 +33,9 @@ public class ExecutionRuntime {
     public record WorkCompletion(List<String> completedItems, JsonNode input, JsonNode output) {}
     public record WorkItem(int number, String label, boolean complete) {}
     public record ActiveStep(String id, String stepKey, String name, String kind, Instant dueAt, String childRequestId) {}
-    public record RunStep(String key, String name, String kind, String status, List<String> next, Integer x, Integer y) {}
+    public record WorkResult(String label, JsonNode value) {}
+    public record RunStep(String key, String name, String kind, String status, List<String> next, Integer x, Integer y,
+                          List<WorkResult> results) {}
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
@@ -167,7 +170,7 @@ public class ExecutionRuntime {
         if (request.getWorkflowVersion().getModelVersion() == 1 || request.getCurrentRevision() == null) return List.of();
         var graph = graph(request);
         return jdbc.query("""
-                SELECT s.step_key, s.step_name, COALESCE(a.status, 'NOT_STARTED')
+                SELECT s.step_key, s.step_name, COALESCE(a.status, 'NOT_STARTED'), a.output
                 FROM workflow_steps s LEFT JOIN workflow_activations a
                     ON a.step_key = s.step_key AND a.revision_id = ?
                 WHERE s.workflow_version_id = ? ORDER BY s.display_order
@@ -175,8 +178,20 @@ public class ExecutionRuntime {
                     var key = rs.getString(1);
                     var node = graph.nodes().get(key);
                     return new RunStep(key, rs.getString(2), node.kind().name(), rs.getString(3),
-                            node.outgoing().stream().map(Edge::to).toList(), node.x(), node.y());
+                            node.outgoing().stream().map(Edge::to).toList(), node.x(), node.y(),
+                            workResults(node, rs.getString(4)));
                 }, request.getCurrentRevision().getId(), request.getWorkflowVersion().getId());
+    }
+
+    private List<WorkResult> workResults(Node node, String stored) {
+        if (node.kind() != Kind.WORK || node.outputSchema() == null || stored == null) return List.of();
+        var output = read(stored).path("output");
+        List<WorkResult> results = new ArrayList<>();
+        node.outputSchema().path("fields").forEach(field -> {
+            var value = output.path(field.path("key").asText());
+            if (!value.isMissingNode() && !value.isNull()) results.add(new WorkResult(field.path("label").asText(), value));
+        });
+        return results;
     }
 
     public void cancel(RequestJpaEntity request, Instant now) {
@@ -296,16 +311,33 @@ public class ExecutionRuntime {
     private long launchChild(RequestJpaEntity parent, RequestRevisionJpaEntity parentRevision, long versionId, Instant now) {
         var version = versions.findById(versionId).orElseThrow();
         var form = project(read(version.getFormSchema()), read(parentRevision.getFormData()));
+        return launchSubmitted(version, parent.getRequester(), parent.getTitle(), form, parent, now).getId();
+    }
+
+    RequestJpaEntity launchSubmitted(WorkflowVersionJpaEntity version, UserJpaEntity requester, String title,
+                                     JsonNode form, RequestJpaEntity source, Instant now) {
         var errors = forms.validateFormData(read(version.getFormSchema()), form, true);
         if (!errors.isEmpty()) throw new WorkflowValidationException(errors);
         var child = new RequestJpaEntity();
-        child.setRequester(parent.getRequester());
+        child.setRequester(requester);
         child.setWorkflowVersion(version);
-        child.setTitle(parent.getTitle());
-        child.setSourceDepartment(parent.getSourceDepartment());
-        child.setSourceDepartmentManager(parent.getSourceDepartmentManager());
-        child.setSourceManager(parent.getSourceManager());
-        child.setSourceContext(parent.getSourceContext());
+        child.setTitle(title);
+        if (source != null) {
+            child.setSourceDepartment(source.getSourceDepartment());
+            child.setSourceDepartmentManager(source.getSourceDepartmentManager());
+            child.setSourceManager(source.getSourceManager());
+            child.setSourceContext(source.getSourceContext());
+        } else {
+            var department = requester.getDepartment();
+            child.setSourceDepartment(department);
+            child.setSourceDepartmentManager(department == null ? null : department.getManager());
+            child.setSourceManager(requester.getManager());
+            var context = mapper.createObjectNode();
+            context.put("departmentId", department == null ? null : department.getId().toString());
+            context.put("departmentManagerId", child.getSourceDepartmentManager() == null ? null : child.getSourceDepartmentManager().getId().toString());
+            context.put("managerId", child.getSourceManager() == null ? null : child.getSourceManager().getId().toString());
+            child.setSourceContext(context.toString());
+        }
         child.setCurrentStep(version.getStartStep());
         child.setStatus(RequestStatus.PENDING);
         child.setFirstSubmittedAt(now);
@@ -320,10 +352,10 @@ public class ExecutionRuntime {
         revision.setRestartRequired(true);
         revision.setResumeStep(version.getStartStep());
         revision.setSubmittedAt(now);
-        revision.setSubmittedBy(parent.getRequester());
+        revision.setSubmittedBy(requester);
         revision = revisions.saveAndFlush(revision);
         child.setCurrentRevision(revision);
-        record(child, revision, version.getStartStep().getStepKey(), "SUBMITTED");
+        record(child, revision, version.getStartStep().getStepKey(), "SUBMITTED", source == null ? requester.getId() : null);
         if (version.getModelVersion() == 2) {
             start(child, revision, now);
         } else {
@@ -331,7 +363,7 @@ public class ExecutionRuntime {
             if (routing.isRoutingError()) throw new BusinessRuleException("ROUTING_ERROR", routing.getErrorMessage());
             writer.openTask(child, revision, routing, UUID.randomUUID(), now);
         }
-        return child.getId();
+        return child;
     }
 
     public void resume(RequestJpaEntity request, long activation, String key, Instant now) {
@@ -387,16 +419,20 @@ public class ExecutionRuntime {
     }
 
     private void record(RequestJpaEntity request, RequestRevisionJpaEntity revision, String key, String action) {
+        record(request, revision, key, action, null);
+    }
+
+    private void record(RequestJpaEntity request, RequestRevisionJpaEntity revision, String key, String action, Long actorId) {
         UUID event = UUID.randomUUID();
         String details = mapper.createObjectNode().put("stepKey", key).toString();
         jdbc.update("""
-                INSERT INTO request_events (event_key, request_id, revision_id, event_type, details)
-                VALUES (?, ?, ?, ?, ?::jsonb)
-                """, event, request.getId(), revision.getId(), action, details);
+                INSERT INTO request_events (event_key, request_id, revision_id, actor_id, event_type, details)
+                VALUES (?, ?, ?, ?, ?, ?::jsonb)
+                """, event, request.getId(), revision.getId(), actorId, action, details);
         jdbc.update("""
-                INSERT INTO audit_logs (event_key, request_id, revision_id, action, entity_type, entity_id, details)
-                VALUES (?, ?, ?, ?, 'REQUEST', ?, ?::jsonb)
-                """, event, request.getId(), revision.getId(), action, request.getId().toString(), details);
+                INSERT INTO audit_logs (event_key, request_id, revision_id, actor_id, action, entity_type, entity_id, details)
+                VALUES (?, ?, ?, ?, ?, 'REQUEST', ?, ?::jsonb)
+                """, event, request.getId(), revision.getId(), actorId, action, request.getId().toString(), details);
         if ("WORKFLOW_COMPLETED".equals(action)) jdbc.update("""
                 INSERT INTO notifications (event_key, user_id, notification_type, request_id, title)
                 SELECT ?, recipient.user_id, 'REQUEST_APPROVED', ?, 'Hồ sơ đã hoàn thành'

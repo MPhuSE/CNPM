@@ -25,6 +25,7 @@ import com.flowops.shared.domain.EntityNotFoundException;
 import com.flowops.shared.domain.ForbiddenActionException;
 import com.flowops.workflowconfig.api.dto.WorkflowCommands.Violation;
 import com.flowops.workflowconfig.domain.VersionStatus;
+import com.flowops.workflowconfig.domain.WorkflowKind;
 import com.flowops.workflowconfig.infrastructure.persistence.SpringDataWorkflowVersionRepository;
 import com.flowops.workflowconfig.infrastructure.persistence.WorkflowStepJpaEntity;
 import com.flowops.workflowconfig.infrastructure.persistence.WorkflowVersionJpaEntity;
@@ -119,6 +120,9 @@ public class RequestService {
 
         if (version.getStatus() != VersionStatus.PUBLISHED || !Boolean.TRUE.equals(definition.getIsActive())) {
             throw new BusinessRuleException("WORKFLOW_VERSION_CLOSED", "Chỉ có thể tạo hồ sơ từ phiên bản quy trình đã PUBLISHED");
+        }
+        if (definition.getKind() != WorkflowKind.REQUEST) {
+            throw new BusinessRuleException("REQUEST_TEMPLATE_REQUIRED", "Chọn mẫu đề xuất để tạo hồ sơ nháp");
         }
 
         RequestJpaEntity request = new RequestJpaEntity();
@@ -406,8 +410,14 @@ public class RequestService {
     public PageResponse<RequestSummaryDto> getMyRequests(Long requesterId, RequestStatus status, String workflow,
                                                           java.time.LocalDate from, java.time.LocalDate to,
                                                           int page, int size) {
+        return getMyRequests(requesterId, status, workflow, from, to, page, size, null);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<RequestSummaryDto> getMyRequests(Long requesterId, RequestStatus status, String workflow,
+            java.time.LocalDate from, java.time.LocalDate to, int page, int size, WorkflowKind kind) {
         var zone = java.time.ZoneId.of("Asia/Bangkok");
-        Page<RequestJpaEntity> requestPage = requestRepository.findOwned(requesterId, status, workflow,
+        Page<RequestJpaEntity> requestPage = requestRepository.findOwned(requesterId, status, workflow, kind,
                 from == null ? null : from.atStartOfDay(zone).toInstant(),
                 to == null ? null : to.plusDays(1).atStartOfDay(zone).toInstant(),
                 PageRequest.of(Math.max(0, page), Math.clamp(size, 1, 100)));
@@ -569,16 +579,28 @@ public class RequestService {
         var request = requestRepository.findById(id).orElseThrow(() -> new EntityNotFoundException("Hồ sơ", id));
         boolean submitted = request.getFirstSubmittedAt() != null;
         if (submitted && permissions.canRead(request, caller)) return request;
-        var context = taskRepository.findAllByRequestIdAndStatus(id, TaskStatus.PENDING).stream()
+        authorization.requireRequestRead(caller, id, currentReadContext(request, caller));
+        return request;
+    }
+
+    public boolean canReadLinkedRequest(Long id, long callerId) {
+        var caller = authorization.currentActor(callerId);
+        return requestRepository.findById(id).filter(request ->
+                (request.getFirstSubmittedAt() != null && permissions.canRead(request, caller))
+                        || authorization.canReadRequest(caller, currentReadContext(request, caller))).isPresent();
+    }
+
+    private ContextualAuthorizationPolicy.RequestContext currentReadContext(
+            RequestJpaEntity request, ContextualAuthorizationPolicy.Actor caller) {
+        var context = taskRepository.findAllByRequestIdAndStatus(request.getId(), TaskStatus.PENDING).stream()
                 .map(task -> new ContextualAuthorizationPolicy.TaskContext(
                 request.getRequester().getId(), task.getAssignee() == null ? null : task.getAssignee().getId(),
                 task.getCandidateGroup() == null ? null : task.getCandidateGroup().getId(),
                 task.getAssignmentState() == com.flowops.approvals.domain.AssignmentState.ASSIGNED,
                 task.getAssignmentState() == com.flowops.approvals.domain.AssignmentState.GROUP_OPEN, true))
                 .filter(task -> authorization.canReadTask(caller, task)).findFirst().orElse(null);
-        authorization.requireRequestRead(caller, id, new ContextualAuthorizationPolicy.RequestContext(
-                request.getRequester().getId(), submitted, context));
-        return request;
+        return new ContextualAuthorizationPolicy.RequestContext(
+                request.getRequester().getId(), request.getFirstSubmittedAt() != null, context);
     }
 
     private RequestJpaEntity getOwnedRequest(Long requestId, Long requesterId) {
@@ -615,6 +637,7 @@ public class RequestService {
                 .requestCode(req.getRequestCode())
                 .workflowVersionId(String.valueOf(req.getWorkflowVersion().getId()))
                 .workflowName(req.getWorkflowVersion().getWorkflowDefinition().getName())
+                .workflowKind(req.getWorkflowVersion().getWorkflowDefinition().getKind())
                 .formSchema(parsedSchema)
                 .requesterId(String.valueOf(req.getRequester().getId()))
                 .requesterName(req.getRequester().getFullName())

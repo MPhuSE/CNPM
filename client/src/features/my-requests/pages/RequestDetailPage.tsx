@@ -8,6 +8,7 @@ import { RevisionHistoryPanel } from '../components/RevisionHistoryPanel';
 import { RequestTimeline } from '../components/RequestTimeline';
 import { RequestCollaboration } from '../components/RequestCollaboration';
 import { ExecutionStatusGraph } from '../components/ExecutionStatusGraph';
+import { RequestHandoffPanel } from '@/features/workflow-builder/pages/HandoffPanel';
 import { Link } from 'react-router-dom';
 import { CancelRequestModal } from '../components/CancelRequestModal';
 import { extractFieldErrorsFromApiError } from '../utils/dynamicFormSchema';
@@ -502,7 +503,12 @@ export const RequestDetailPage: React.FC = () => {
     );
   }
 
-  const meta = getRequestStatusMeta(request.status);
+  const statusMeta = getRequestStatusMeta(request.status);
+  const meta = request.workflowKind === 'WORKFLOW' && request.status === 'APPROVED'
+    ? { ...statusMeta, label: 'Hoàn thành' }
+    : request.workflowKind === 'WORKFLOW' && request.status === 'PENDING'
+      ? { ...statusMeta, label: 'Đang thực hiện' }
+      : statusMeta;
   const isTerminal = isTerminalRequestStatus(request.status);
   const canEdit = !isTerminal && Boolean(request.allowedActions?.includes('EDIT'));
   const canSubmit = request.status === 'DRAFT' && Boolean(request.allowedActions?.includes('SUBMIT'));
@@ -684,6 +690,8 @@ export const RequestDetailPage: React.FC = () => {
             <ExecutionStatusGraph requestId={request.id} pending={request.status === 'PENDING'} />
             <RequestCollaboration requestId={request.id} />
           </>}
+          {(request.status === 'APPROVED' || request.workflowKind === 'WORKFLOW')
+            && <RequestHandoffPanel requestId={request.id} />}
           <RequestTimeline
             requestId={request.id}
             principalId={principalId}

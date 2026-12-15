@@ -42,8 +42,8 @@ export async function loginWithRealApi(page: Page, actor: RealActorKey): Promise
   }
 
   await page.goto('/login');
-  await page.getByLabel('Tên đăng nhập').fill(creds.username);
-  await page.getByLabel('Mật khẩu').fill(creds.password);
+  await page.getByLabel('Tên đăng nhập', { exact: true }).fill(creds.username);
+  await page.getByLabel('Mật khẩu', { exact: true }).fill(creds.password);
   const loginResponse = page.waitForResponse((response) =>
     response.request().method() === 'POST' && response.url().endsWith('/api/v1/auth/login'),
   { timeout: 15000 });

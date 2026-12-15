@@ -1,5 +1,22 @@
 export const VERSION_STATUSES = ['DRAFT', 'PUBLISHED', 'ARCHIVED'] as const;
 export type VersionStatus = (typeof VERSION_STATUSES)[number];
+export type WorkflowKind = 'REQUEST' | 'WORKFLOW';
+
+export interface WorkflowHandoffConfig {
+  targetVersionId: string | null;
+  fieldMapping: Record<string, string>;
+}
+
+export interface WorkflowHandoff {
+  sourceRequestId: string;
+  sourceTitle: string;
+  targetRequestId: string | null;
+  targetTitle: string | null;
+  targetStatus: import('./request').RequestStatus | null;
+  status: 'PENDING' | 'DONE' | 'FAILED';
+  errorCode: string | null;
+  updatedAt: string;
+}
 
 export const ASSIGNEE_TYPES = ['USER', 'GROUP', 'REQUESTER_MANAGER', 'DEPARTMENT_MANAGER'] as const;
 export type AssigneeType = (typeof ASSIGNEE_TYPES)[number];
@@ -74,9 +91,11 @@ export interface WorkflowVersionDetail {
   changeNote?: string | null;
   lockVersion: number;
   publishedAt?: string | null;
+  handoff?: WorkflowHandoffConfig | null;
 }
 
 export interface WorkflowSummary {
+  kind?: WorkflowKind;
   id: string;
   code: string;
   name: string;

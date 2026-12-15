@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.flowops.audit.infrastructure.persistence.AuditLogJpaEntity;
 import com.flowops.audit.infrastructure.persistence.SpringDataAuditLogRepository;
 import com.flowops.organization.infrastructure.persistence.SpringDataApprovalGroupRepository;
@@ -19,6 +20,7 @@ import com.flowops.shared.domain.EntityNotFoundException;
 import com.flowops.workflowconfig.api.dto.WorkflowSummaryDto;
 import com.flowops.workflowconfig.api.dto.WorkflowVersionDetailDto;
 import com.flowops.workflowconfig.domain.VersionStatus;
+import com.flowops.workflowconfig.domain.WorkflowKind;
 import com.flowops.workflowconfig.infrastructure.persistence.*;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -60,14 +62,21 @@ public class WorkflowConfigService {
 
     @Transactional(readOnly = true)
     public List<WorkflowSummaryDto> getAvailableWorkflows() {
+        return getAvailableWorkflows(null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<WorkflowSummaryDto> getAvailableWorkflows(WorkflowKind kind) {
         return versionRepository.findByStatus(VersionStatus.PUBLISHED).stream()
                 .filter(v -> Boolean.TRUE.equals(v.getWorkflowDefinition().getIsActive()))
+                .filter(v -> kind == null || kind == v.getWorkflowDefinition().getKind())
                 .map(v -> WorkflowSummaryDto.builder()
                         .id(String.valueOf(v.getWorkflowDefinition().getId()))
                         .code(v.getWorkflowDefinition().getCode())
                         .name(v.getWorkflowDefinition().getName())
                         .description(v.getWorkflowDefinition().getDescription())
                         .isActive(v.getWorkflowDefinition().getIsActive())
+                        .kind(v.getWorkflowDefinition().getKind())
                         .activeVersionNo(v.getVersionNo())
                         .activeVersionId(String.valueOf(v.getId()))
                         .formSchema(parseJson(v.getFormSchema()))
@@ -77,7 +86,14 @@ public class WorkflowConfigService {
 
     @Transactional(readOnly = true)
     public PageResponse<WorkflowSummaryDto> getAllWorkflows(int page, int size) {
-        Page<WorkflowDefinitionJpaEntity> defPage = definitionRepository.findAll(PageRequest.of(page, size));
+        return getAllWorkflows(page, size, null);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<WorkflowSummaryDto> getAllWorkflows(int page, int size, WorkflowKind kind) {
+        var pageable = PageRequest.of(Math.max(0, page), Math.clamp(size, 1, 100));
+        Page<WorkflowDefinitionJpaEntity> defPage = kind == null
+                ? definitionRepository.findAll(pageable) : definitionRepository.findByKind(kind, pageable);
         List<WorkflowSummaryDto> items = defPage.getContent().stream()
                 .map(this::summary)
                 .collect(Collectors.toList());
@@ -89,12 +105,13 @@ public class WorkflowConfigService {
     public DefinitionDetail getDefinitionDetail(Long definitionId) {
         var definition = definitionRepository.findById(definitionId)
                 .orElseThrow(() -> new EntityNotFoundException("Quy trình", definitionId));
-        return new DefinitionDetail(definitionId.toString(), definition.getCode(), definition.getName(),
+        return new DefinitionDetail(definitionId.toString(), definition.getCode(), definition.getName(), definition.getKind(),
                 versionRepository.findByWorkflowDefinitionIdOrderByVersionNoDesc(definitionId).stream()
                         .map(version -> getVersionDetail(version.getId())).toList());
     }
 
-    public record DefinitionDetail(String id, String code, String name, List<WorkflowVersionDetailDto> versions) {}
+    public record DefinitionDetail(String id, String code, String name, WorkflowKind kind,
+                                   List<WorkflowVersionDetailDto> versions) {}
 
     @Transactional(readOnly = true)
     public WorkflowVersionDetailDto getVersionDetail(Long versionId) {
@@ -116,6 +133,7 @@ public class WorkflowConfigService {
                 .changeNote(version.getChangeNote())
                 .lockVersion(version.getLockVersion())
                 .graph(readGraph(version))
+                .handoff(readHandoff(version))
                 .publishedAt(version.getPublishedAt())
                 .steps(steps.stream().map(s -> WorkflowVersionDetailDto.StepDto.builder()
                         .id(String.valueOf(s.getId()))
@@ -149,6 +167,7 @@ public class WorkflowConfigService {
         definition.setCode(command.code());
         definition.setName(command.name());
         definition.setDescription(command.description());
+        if (command.kind() != null) definition.setKind(command.kind());
         definition.setCreatedBy(user(actorId));
         return summary(definitionRepository.saveAndFlush(definition));
     }
@@ -169,6 +188,7 @@ public class WorkflowConfigService {
         return WorkflowSummaryDto.builder()
                 .id(String.valueOf(def.getId())).code(def.getCode()).name(def.getName())
                 .description(def.getDescription()).isActive(def.getIsActive())
+                .kind(def.getKind())
                 .lockVersion(def.getLockVersion())
                 .activeVersionNo(published.map(WorkflowVersionJpaEntity::getVersionNo).orElse(null))
                 .activeVersionId(published.map(v -> String.valueOf(v.getId())).orElse(null))
@@ -207,7 +227,11 @@ public class WorkflowConfigService {
         requireDraft(draft);
         if (draft.getModelVersion() == 2 && command.graph() == null)
             throw new BusinessRuleException("GRAPH_REQUIRED", "Edit this draft in the version 2 workflow designer");
-        rejectInvalid(validateConfig(command, false));
+        var violations = validateConfig(command, false);
+        if (command.handoff() != null) {
+            violations.addAll(validateHandoff(draft, command.formSchema(), command.handoff()));
+        }
+        rejectInvalid(violations);
         clearConfig(draft);
         writeConfig(draft, command);
         return getVersionDetail(id);
@@ -217,7 +241,7 @@ public class WorkflowConfigService {
     public List<Violation> validateDraft(Long id, Long expectedVersion) {
         WorkflowVersionJpaEntity draft = lockVersion(id, expectedVersion);
         requireDraft(draft);
-        return validateConfig(configuration(draft), true);
+        return validateForPublication(draft);
     }
 
     @Transactional
@@ -242,7 +266,7 @@ public class WorkflowConfigService {
     public void publishVersion(Long id, Long expectedVersion, Long actorId) {
         WorkflowVersionJpaEntity draft = lockVersion(id, expectedVersion);
         requireDraft(draft);
-        rejectInvalid(validateConfig(configuration(draft), true));
+        rejectInvalid(validateForPublication(draft));
         UserJpaEntity publisher = user(actorId);
         Optional<WorkflowVersionJpaEntity> previous = versionRepository.findByWorkflowDefinitionIdAndStatus(
                 draft.getWorkflowDefinition().getId(), VersionStatus.PUBLISHED);
@@ -315,7 +339,58 @@ public class WorkflowConfigService {
                         t.getIsDefault(), t.getPriority())).toList();
         return new Draft(version.getLockVersion(), parseJson(version.getFormSchema()),
                 version.getStartStep() == null ? null : version.getStartStep().getStepKey(),
-                version.getChangeNote(), steps, transitions, readGraph(version));
+                version.getChangeNote(), steps, transitions, readGraph(version), readHandoff(version));
+    }
+
+    private Handoff readHandoff(WorkflowVersionJpaEntity version) {
+        return version.getHandoffTargetVersionId() == null ? null : new Handoff(version.getHandoffTargetVersionId(),
+                objectMapper.convertValue(parseJson(version.getHandoffFieldMapping()), new TypeReference<Map<String, String>>() {}));
+    }
+
+    private List<Violation> validateForPublication(WorkflowVersionJpaEntity version) {
+        var draft = configuration(version);
+        var violations = validateConfig(draft, true);
+        if (version.getWorkflowDefinition().getKind() == WorkflowKind.WORKFLOW
+                && (draft.graph() == null || draft.graph().nodes().values().stream()
+                    .noneMatch(node -> node.kind() == ExecutionGraph.Kind.WORK))) {
+            violations.add(new Violation("graph", "Workflow cần có ít nhất một bước thực hiện"));
+        }
+        violations.addAll(validateHandoff(version, draft.formSchema(), draft.handoff()));
+        return violations;
+    }
+
+    private List<Violation> validateHandoff(WorkflowVersionJpaEntity source, JsonNode sourceSchema, Handoff handoff) {
+        if (handoff == null || handoff.targetVersionId() == null) return List.of();
+        var target = versionRepository.findById(handoff.targetVersionId())
+                .filter(v -> v.getStatus() == VersionStatus.PUBLISHED && v.getWorkflowDefinition().getIsActive()
+                        && v.getWorkflowDefinition().getKind() == WorkflowKind.WORKFLOW);
+        if (source.getWorkflowDefinition().getKind() != WorkflowKind.REQUEST || target.isEmpty()) {
+            return List.of(new Violation("handoff.targetVersionId", "Chọn một mẫu Workflow đang phát hành để nhận đề xuất"));
+        }
+        var sourceFields = formFields(sourceSchema);
+        var targetFields = formFields(parseJson(target.get().getFormSchema()));
+        var mapping = handoff.fieldMapping() == null ? Map.<String, String>of() : handoff.fieldMapping();
+        List<Violation> violations = new ArrayList<>();
+        targetFields.forEach((key, field) -> {
+            if (field.path("required").asBoolean() && !mapping.containsKey(key)) {
+                violations.add(new Violation("handoff.fieldMapping." + key, "Cần ánh xạ trường bắt buộc"));
+            }
+        });
+        mapping.forEach((key, from) -> {
+            var toField = targetFields.get(key);
+            var fromField = sourceFields.get(from);
+            if (toField == null || fromField == null || !toField.path("type").equals(fromField.path("type"))
+                    || (toField.path("required").asBoolean() && !fromField.path("required").asBoolean())) {
+                violations.add(new Violation("handoff.fieldMapping." + key, "Chọn trường nguồn tương thích"));
+            }
+        });
+        return violations;
+    }
+
+    private Map<String, JsonNode> formFields(JsonNode schema) {
+        Map<String, JsonNode> fields = new LinkedHashMap<>();
+        schema.path("fields").forEach(field -> fields.put(field.path("key").asText(), field));
+        return fields;
     }
 
     private ExecutionGraph readGraph(WorkflowVersionJpaEntity version) {
@@ -391,6 +466,12 @@ public class WorkflowConfigService {
         draft.setStartStep(steps.get(configuration.startStepKey()));
         draft.setChangeNote(configuration.changeNote());
         draft.setGraph(configuration.graph() == null ? null : objectMapper.valueToTree(configuration.graph()).toString());
+        if (configuration.handoff() != null) {
+            var handoff = configuration.handoff();
+            var mapping = handoff.fieldMapping() == null ? Map.of() : handoff.fieldMapping();
+            draft.setHandoff(handoff.targetVersionId(), handoff.targetVersionId() == null
+                    ? null : objectMapper.valueToTree(mapping).toString());
+        }
         var schema = configuration.formSchema().deepCopy();
         schema.path("fields").forEach(field -> {
             if (field instanceof ObjectNode object) object.put("affectsApproval", true);

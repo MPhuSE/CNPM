@@ -18,9 +18,11 @@ public class WorkflowVersionDetailDto {
     private Long lockVersion;
     private int modelVersion = 1;
     private ExecutionGraph graph;
+    private WorkflowCommands.Handoff handoff;
 
     public int getModelVersion() { return modelVersion; }
     public ExecutionGraph getGraph() { return graph; }
+    public WorkflowCommands.Handoff getHandoff() { return handoff; }
     private Instant publishedAt;
     private List<StepDto> steps;
     private List<TransitionDto> transitions;
@@ -67,6 +69,7 @@ public class WorkflowVersionDetailDto {
             dto.modelVersion = graph == null ? 1 : 2;
             return this;
         }
+        public Builder handoff(WorkflowCommands.Handoff handoff) { dto.handoff = handoff; return this; }
         public Builder publishedAt(Instant publishedAt) { dto.setPublishedAt(publishedAt); return this; }
         public Builder steps(List<StepDto> steps) { dto.setSteps(steps); return this; }
         public Builder transitions(List<TransitionDto> transitions) { dto.setTransitions(transitions); return this; }

@@ -31,6 +31,7 @@ export interface TaskSummary {
 }
 
 export interface TaskDetail extends TaskSummary {
+  workflowKind?: import('./workflow').WorkflowKind;
   modelVersion?: number;
   formData: Record<string, any>;
   formSchema?: FormSchema | null;

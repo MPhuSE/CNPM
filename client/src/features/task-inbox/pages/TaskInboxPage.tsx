@@ -49,6 +49,7 @@ export const TaskInboxPage: React.FC = () => {
     queryKey: [...queryKeys.tasks.all(principalId), 'list', tab, slaFilter, page],
     queryFn: () =>
       taskApi.getTasks({
+        kind: 'REQUEST',
         scope: tab === 'group' ? 'group' : 'mine',
         assignmentState: tab === 'needs_assignment' ? 'NEEDS_ASSIGNMENT' : undefined,
         overdue: overdueParam,

@@ -1,6 +1,9 @@
 package com.flowops.workflowconfig.infrastructure.persistence;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import com.flowops.workflowconfig.domain.WorkflowKind;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import jakarta.persistence.LockModeType;
@@ -17,4 +20,5 @@ public interface SpringDataWorkflowDefinitionRepository extends JpaRepository<Wo
     @Query("select w from WorkflowDefinitionJpaEntity w where w.id = :id")
     Optional<WorkflowDefinitionJpaEntity> lockForRequestUse(Long id);
     Optional<WorkflowDefinitionJpaEntity> findByCode(String code);
+    Page<WorkflowDefinitionJpaEntity> findByKind(WorkflowKind kind, Pageable pageable);
 }

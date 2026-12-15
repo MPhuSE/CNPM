@@ -10,6 +10,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import com.flowops.workflowconfig.api.dto.WorkflowSummaryDto;
 import com.flowops.workflowconfig.application.WorkflowConfigService;
 import com.flowops.workflowconfig.application.WorkflowPermissions;
+import com.flowops.workflowconfig.domain.WorkflowKind;
 import org.springframework.transaction.annotation.Transactional;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -46,6 +47,17 @@ public class WorkflowController {
         return permissions.stageAccess(SecurityUtils.getRequiredCurrentUserId());
     }
 
+    @GetMapping("/boards")
+    public List<WorkflowPermissions.StageAccess> workflowBoards() {
+        return permissions.workflowBoards(SecurityUtils.getRequiredCurrentUserId());
+    }
+
+    @GetMapping("/{id}/stages/{step}/tasks")
+    public PageResponse<WorkflowPermissions.BoardTask> stageTasks(@PathVariable long id, @PathVariable String step,
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        return permissions.stageTasks(id, step, SecurityUtils.getRequiredCurrentUserId(), page, size);
+    }
+
     @GetMapping("/{id}/permissions")
     public List<WorkflowPermissions.Grant> permissions(@PathVariable Long id) {
         return permissions.grants(id, SecurityUtils.getRequiredCurrentUserId());
@@ -60,8 +72,8 @@ public class WorkflowController {
 
     @GetMapping("/available")
     @Operation(summary = "Lấy danh sách các quy trình đang có phiên bản PUBLISHED để nhân viên tạo hồ sơ")
-    public ResponseEntity<List<WorkflowSummaryDto>> getAvailableWorkflows() {
-        return ResponseEntity.ok(workflowConfigService.getAvailableWorkflows());
+    public ResponseEntity<List<WorkflowSummaryDto>> getAvailableWorkflows(@RequestParam(required = false) WorkflowKind kind) {
+        return ResponseEntity.ok(workflowConfigService.getAvailableWorkflows(kind == null ? WorkflowKind.REQUEST : kind));
     }
 
     @GetMapping
@@ -69,9 +81,10 @@ public class WorkflowController {
     @Operation(summary = "Lấy tất cả danh mục quy trình (Dành cho Admin)")
     public ResponseEntity<PageResponse<WorkflowSummaryDto>> getAllWorkflows(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) WorkflowKind kind
     ) {
-        return ResponseEntity.ok(workflowConfigService.getAllWorkflows(page, size));
+        return ResponseEntity.ok(workflowConfigService.getAllWorkflows(page, size, kind));
     }
 
 

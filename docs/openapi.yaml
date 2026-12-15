@@ -235,6 +235,7 @@ components:
         startStepKey: { type: string, nullable: true }
         changeNote: { type: string, nullable: true }
         graph: { $ref: '#/components/schemas/ExecutionGraph' }
+        handoff: { $ref: '#/components/schemas/WorkflowHandoffConfig' }
         steps: { type: array, items: { $ref: '#/components/schemas/WorkflowStep' } }
         transitions: { type: array, items: { $ref: '#/components/schemas/WorkflowTransition' } }
     WorkflowVersionDetail:
@@ -254,14 +255,35 @@ components:
             versionNo: { type: integer }
             modelVersion: { type: integer, enum: [1, 2] }
             graph: { $ref: '#/components/schemas/ExecutionGraph' }
+            handoff: { $ref: '#/components/schemas/WorkflowHandoffConfig' }
             status: { $ref: '#/components/schemas/WorkflowVersionStatus' }
             publishedAt: { type: string, format: date-time, nullable: true }
+    WorkflowKind:
+      type: string
+      enum: [REQUEST, WORKFLOW]
+    WorkflowHandoffConfig:
+      type: object
+      properties:
+        targetVersionId: { type: string, nullable: true, description: Null clears the handoff. }
+        fieldMapping: { type: object, additionalProperties: { type: string }, description: Map target field keys to source field keys. }
+    WorkflowHandoff:
+      type: object
+      properties:
+        sourceRequestId: { type: string }
+        sourceTitle: { type: string }
+        targetRequestId: { type: string, nullable: true }
+        targetTitle: { type: string, nullable: true }
+        targetStatus: { type: string, nullable: true }
+        status: { type: string, enum: [PENDING, DONE, FAILED] }
+        errorCode: { type: string, nullable: true }
+        updatedAt: { type: string, format: date-time }
     WorkflowSummary:
       type: object
       properties:
         id: { type: string }
         code: { type: string }
         name: { type: string }
+        kind: { $ref: '#/components/schemas/WorkflowKind' }
         description: { type: string, nullable: true }
         isActive: { type: boolean }
         lockVersion: { type: string, nullable: true }
@@ -392,6 +414,94 @@ paths:
       responses:
         '204': { description: State applied or replayed }
         '409': { description: Stale task or request snapshot }
+  /api/v1/workflows/boards:
+    get:
+      summary: List Workflow boards visible to the current actor
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Visible Workflow IDs and names }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/workflows/{id}/stages/{step}/tasks:
+    get:
+      summary: List pending tasks visible to the current actor in a stage
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: step, in: path, required: true, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        '200': { description: Page of visible tasks with request IDs, assignees, due dates and canOpenTask }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/workflows/work-items:
+    post:
+      summary: Start a task from a published Workflow template (Admin)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workflowVersionId, title, formData]
+              properties:
+                workflowVersionId: { type: string }
+                title: { type: string, maxLength: 250 }
+                formData: { type: object }
+      responses:
+        '201':
+          description: The ID of the submitted Workflow item
+          content:
+            application/json:
+              schema: { type: object, properties: { id: { type: string } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/WorkflowInvalid' }
+  /api/v1/bpm/handoffs:
+    get:
+      summary: List handoff history (Admin)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        '200':
+          description: Handoff page
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/WorkflowHandoff' } }
+                  page: { type: integer }
+                  size: { type: integer }
+                  total: { type: integer }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/bpm/handoffs/{sourceId}/retry:
+    post:
+      summary: Queue a failed handoff again (Admin)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: sourceId, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Requeued }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: The handoff is unavailable or is not failed }
+  /api/v1/requests/{id}/handoff:
+    get:
+      summary: Get the visible BPM handoff for a request or Workflow item
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Handoff status and links the caller has permission to read
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowHandoff' }
+        '204': { description: No visible handoff }
+        '404': { description: Source item unavailable }
   /api/v1/workflows/{id}/stages:
     get:
       summary: View stage counts scoped to current management permissions
@@ -655,6 +765,8 @@ paths:
       description: Employee-owned requests, all submitted requests for Admin, and submitted requests with a currently eligible Approver task. Apply the same DB predicate to page and count; no historical approval grant. Request owner integration pending.
       x-flowops-integration: pending-request-owner
       security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: kind, in: query, schema: { $ref: '#/components/schemas/WorkflowKind' } }
       responses:
         '200': { description: Permission-filtered request page }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -737,6 +849,7 @@ paths:
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: assignmentState, in: query, schema: { type: string, enum: [NEEDS_ASSIGNMENT] }, description: Admin coordination queue }
+        - { name: kind, in: query, schema: { $ref: '#/components/schemas/WorkflowKind' } }
         - { name: scope, in: query, schema: { type: string, enum: [mine, group], default: mine } }
         - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
         - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
@@ -955,6 +1068,7 @@ paths:
       summary: List workflows (Admin)
       security: [{ bearerAuth: [] }]
       parameters:
+        - { name: kind, in: query, schema: { $ref: '#/components/schemas/WorkflowKind' } }
         - { name: page, in: query, schema: { type: integer, default: 0 } }
         - { name: size, in: query, schema: { type: integer, default: 20 } }
       responses:
@@ -972,7 +1086,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [code, name], properties: { code: { type: string, maxLength: 100 }, name: { type: string, maxLength: 200 }, description: { type: string } } }
+            schema: { type: object, required: [code, name], properties: { code: { type: string, maxLength: 100 }, name: { type: string, maxLength: 200 }, description: { type: string }, kind: { $ref: '#/components/schemas/WorkflowKind' } } }
       responses:
         '201':
           description: Success
@@ -1006,8 +1120,10 @@ paths:
         '404': { description: Notification unavailable to the current recipient }
   /api/v1/workflows/available:
     get:
-      summary: List published workflows for new requests
+      summary: List published templates by kind (defaults to REQUEST)
       security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: kind, in: query, schema: { $ref: '#/components/schemas/WorkflowKind' } }
       responses:
         '200':
           description: Success

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useCommandKey } from '@/shared/api/useCommandKey';
+import { useAuth } from '@/app/providers/AuthProvider';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -25,7 +26,8 @@ const reassignSchema = z.object({
 type ReassignFormValues = z.infer<typeof reassignSchema>;
 
 interface ReassignTaskModalProps {
-  item: CoordinationItem | null;
+  item: Pick<CoordinationItem, 'requestId' | 'requestCode' | 'requestTitle' | 'requestVersion' | 'taskId'
+    | 'taskVersion' | 'assigneeName' | 'currentStepName' | 'dueAt'> | null;
   isOpen: boolean;
   onClose: () => void;
   onSuccessMessage?: (msg: string) => void;
@@ -38,6 +40,7 @@ export const ReassignTaskModal: React.FC<ReassignTaskModalProps> = ({
   onSuccessMessage,
 }) => {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const reassignKey = useCommandKey();
   const [apiError, setApiError] = useState<string | null>(null);
 
@@ -66,7 +69,7 @@ export const ReassignTaskModal: React.FC<ReassignTaskModalProps> = ({
     isLoading: loadingCandidates,
     error: eligibilityError,
   } = useQuery({
-    queryKey: ['eligible-assignees', taskId],
+    queryKey: ['eligible-assignees', user?.id, taskId],
     queryFn: () => coordinationApi.getEligibleAssignees(taskId),
     enabled: isOpen && Boolean(taskId),
   });
@@ -96,7 +99,8 @@ export const ReassignTaskModal: React.FC<ReassignTaskModalProps> = ({
             `Xung đột dữ liệu (409 Conflict): ${err.message}. Danh sách điều phối đã được làm mới tự động.`
           );
           queryClient.invalidateQueries({ queryKey: ['coordination-queue'] });
-          queryClient.invalidateQueries({ queryKey: ['eligible-assignees', taskId] });
+          queryClient.invalidateQueries({ queryKey: ['eligible-assignees', user?.id, taskId] });
+          queryClient.invalidateQueries({ queryKey: ['workflow-board-tasks'] });
           return;
         }
         if (err.status === 422) {

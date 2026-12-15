@@ -2,6 +2,7 @@ package com.flowops.workflowconfig.api.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.flowops.workflowconfig.domain.WorkflowKind;
 
 public class WorkflowSummaryDto {
     private String id;
@@ -13,6 +14,10 @@ public class WorkflowSummaryDto {
     private String activeVersionId;
     private Long lockVersion;
     private JsonNode formSchema;
+    private WorkflowKind kind;
+
+    public WorkflowKind getKind() { return kind; }
+    public void setKind(WorkflowKind kind) { this.kind = kind; }
 
     public WorkflowSummaryDto() {}
 
@@ -48,6 +53,7 @@ public class WorkflowSummaryDto {
         public Builder activeVersionId(String activeVersionId) { dto.setActiveVersionId(activeVersionId); return this; }
         public Builder lockVersion(Long lockVersion) { dto.lockVersion = lockVersion; return this; }
         public Builder formSchema(JsonNode formSchema) { dto.formSchema = formSchema; return this; }
+        public Builder kind(WorkflowKind kind) { dto.setKind(kind); return this; }
         public WorkflowSummaryDto build() { return dto; }
     }
 }

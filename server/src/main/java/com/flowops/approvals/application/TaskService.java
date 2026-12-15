@@ -102,7 +102,13 @@ public class TaskService {
 
     @Transactional(readOnly = true)
     public PageResponse<TaskSummaryDto> getTasks(String scope, AssignmentState assignmentState, Boolean overdue,
-                                                  Long callerId, int page, int size) {
+            Long callerId, int page, int size) {
+        return getTasks(scope, assignmentState, overdue, callerId, page, size, null);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<TaskSummaryDto> getTasks(String scope, AssignmentState assignmentState, Boolean overdue,
+            Long callerId, int page, int size, com.flowops.workflowconfig.domain.WorkflowKind kind) {
         var caller = authorization.currentActor(callerId);
         Page<TaskJpaEntity> taskPage;
 
@@ -116,9 +122,9 @@ public class TaskService {
         } else if (!caller.has(RoleCode.ROLE_APPROVER)) {
             taskPage = Page.empty(pageable);
         } else if ("group".equalsIgnoreCase(scope)) {
-            taskPage = taskRepository.findGroupOpenTasks(AssignmentState.GROUP_OPEN, TaskStatus.PENDING, callerId, overdue, now, pageable);
+            taskPage = taskRepository.findGroupOpenTasks(AssignmentState.GROUP_OPEN, TaskStatus.PENDING, callerId, kind, overdue, now, pageable);
         } else {
-            taskPage = taskRepository.findEligibleAssignedTasks(callerId, overdue, now, pageable);
+            taskPage = taskRepository.findEligibleAssignedTasks(callerId, kind, overdue, now, pageable);
         }
 
         List<TaskSummaryDto> dtos = taskPage.getContent().stream()
@@ -167,6 +173,7 @@ public class TaskService {
                 .requestTitle(task.getRequest().getTitle())
                 .requesterName(task.getRequest().getRequester().getFullName())
                 .workflowName(task.getWorkflowVersion().getWorkflowDefinition().getName())
+                .workflowKind(task.getWorkflowVersion().getWorkflowDefinition().getKind())
                 .stepName(task.getWorkflowStep().getStepName())
                 .revisionId(String.valueOf(task.getRevision().getId()))
                 .revisionNo(task.getRevision().getRevisionNo())

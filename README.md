@@ -92,7 +92,7 @@ Profile `dev` tự đọc `../infra/.env` khi chạy lệnh từ thư mục `ser
 
 * Backend chạy tại: `http://localhost:8080`
 * Swagger UI: `http://localhost:8080/swagger-ui/index.html`
-* Flyway migrations sẽ tự động khởi tạo 21 bảng, nạp dữ liệu V7 và áp dụng các forward migrations V8–V9.
+* Flyway chạy các migration đến V11, bao gồm cấu trúc thực thi V2 và bàn giao BPM.
 
 Kiểm tra DB local sau khi backend khởi động (không thay đổi dữ liệu):
 
@@ -117,7 +117,7 @@ npm run dev
 
 ## 4. Tài khoản Demo trong V7
 
-Hướng dẫn cấu hình và nghiệm thu quy trình V2 nằm trong [Vận hành thử FlowOps V2](docs/Workflow_V2_Pilot.md).
+Hướng dẫn cấu hình và chạy thử ba khu Request, Workflow và BPM nằm trong [Vận hành thử FlowOps](docs/Workflow_V2_Pilot.md).
 
 **Lưu ý:** hash BCrypt trong V7 hiện không khớp các mật khẩu minh họa dưới đây; login thủ công bằng những mật khẩu này chưa phải phép kiểm hợp lệ. Owner/Leader cần cung cấp fixture development hoặc chốt cách bootstrap Admin trước khi kiểm thử API có đăng nhập. Không sửa V7 đã áp dụng hoặc ghi mật khẩu demo vào migration production.
 

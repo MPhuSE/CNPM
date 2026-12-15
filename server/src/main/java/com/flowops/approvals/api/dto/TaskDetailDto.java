@@ -16,6 +16,9 @@ public class TaskDetailDto {
     private String requestTitle;
     private String requesterName;
     private String workflowName;
+    private com.flowops.workflowconfig.domain.WorkflowKind workflowKind;
+
+    public com.flowops.workflowconfig.domain.WorkflowKind getWorkflowKind() { return workflowKind; }
     private String stepName;
     private String revisionId;
     private Integer revisionNo;
@@ -102,6 +105,7 @@ public class TaskDetailDto {
         public Builder requestTitle(String title) { dto.setRequestTitle(title); return this; }
         public Builder requesterName(String name) { dto.setRequesterName(name); return this; }
         public Builder workflowName(String name) { dto.setWorkflowName(name); return this; }
+        public Builder workflowKind(com.flowops.workflowconfig.domain.WorkflowKind kind) { dto.workflowKind = kind; return this; }
         public Builder stepName(String name) { dto.setStepName(name); return this; }
         public Builder revisionId(String id) { dto.setRevisionId(id); return this; }
         public Builder revisionNo(Integer no) { dto.setRevisionNo(no); return this; }

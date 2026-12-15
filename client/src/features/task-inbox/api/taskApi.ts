@@ -5,6 +5,7 @@ import { PageResponse } from '@/shared/api/types';
 
 export const taskApi = {
   getTasks: async (params?: {
+    kind?: import('@/shared/types/workflow').WorkflowKind;
     scope?: 'mine' | 'group';
     assignmentState?: AssignmentState;
     overdue?: boolean;
@@ -13,6 +14,7 @@ export const taskApi = {
   }): Promise<PageResponse<TaskSummary>> => {
     const query = new URLSearchParams();
     if (params?.scope) query.set('scope', params.scope);
+    if (params?.kind) query.set('kind', params.kind);
     if (params?.assignmentState) query.set('assignmentState', params.assignmentState);
     if (params?.overdue !== undefined) query.set('overdue', String(params.overdue));
     if (params?.page !== undefined) query.set('page', params.page.toString());

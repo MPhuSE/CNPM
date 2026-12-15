@@ -65,6 +65,7 @@ export const MyRequestsPage: React.FC = () => {
     ],
     queryFn: () =>
       requestApi.getMyRequests({
+        kind: 'REQUEST',
         page,
         size,
         status: statusFilter || undefined,

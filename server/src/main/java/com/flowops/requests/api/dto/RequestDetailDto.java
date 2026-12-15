@@ -3,6 +3,7 @@ package com.flowops.requests.api.dto;
 import com.flowops.workflowruntime.application.ExecutionRuntime.ActiveStep;
 
 import com.flowops.requests.domain.RequestStatus;
+import com.flowops.workflowconfig.domain.WorkflowKind;
 
 import java.time.Instant;
 import java.util.List;
@@ -12,6 +13,10 @@ public class RequestDetailDto {
     private String requestCode;
     private String workflowVersionId;
     private String workflowName;
+    private WorkflowKind workflowKind;
+
+    public WorkflowKind getWorkflowKind() { return workflowKind; }
+    public void setWorkflowKind(WorkflowKind kind) { this.workflowKind = kind; }
     private Object formSchema;
     private String requesterId;
     private String requesterName;
@@ -89,6 +94,7 @@ public class RequestDetailDto {
         public Builder requestCode(String code) { dto.setRequestCode(code); return this; }
         public Builder workflowVersionId(String vId) { dto.setWorkflowVersionId(vId); return this; }
         public Builder workflowName(String name) { dto.setWorkflowName(name); return this; }
+        public Builder workflowKind(WorkflowKind kind) { dto.setWorkflowKind(kind); return this; }
         public Builder formSchema(Object schema) { dto.setFormSchema(schema); return this; }
         public Builder requesterId(String id) { dto.setRequesterId(id); return this; }
         public Builder requesterName(String name) { dto.setRequesterName(name); return this; }

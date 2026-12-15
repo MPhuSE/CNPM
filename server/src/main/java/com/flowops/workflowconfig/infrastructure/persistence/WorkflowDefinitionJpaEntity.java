@@ -2,6 +2,7 @@ package com.flowops.workflowconfig.infrastructure.persistence;
 
 import com.flowops.identity.infrastructure.persistence.UserJpaEntity;
 import com.flowops.shared.domain.BaseEntity;
+import com.flowops.workflowconfig.domain.WorkflowKind;
 import jakarta.persistence.*;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,6 +22,13 @@ public class WorkflowDefinitionJpaEntity extends BaseEntity {
 
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 12)
+    private WorkflowKind kind = WorkflowKind.REQUEST;
+
+    public WorkflowKind getKind() { return kind; }
+    public void setKind(WorkflowKind kind) { this.kind = kind; }
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "created_by", nullable = false)

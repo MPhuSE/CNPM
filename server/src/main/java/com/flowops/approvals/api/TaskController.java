@@ -29,11 +29,12 @@ public class TaskController {
             @RequestParam(defaultValue = "mine") String scope,
             @RequestParam(required = false) AssignmentState assignmentState,
             @RequestParam(required = false) Boolean overdue,
+            @RequestParam(required = false) com.flowops.workflowconfig.domain.WorkflowKind kind,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
         Long callerId = SecurityUtils.getRequiredCurrentUserId();
-        return ResponseEntity.ok(taskService.getTasks(scope, assignmentState, overdue, callerId, page, size));
+        return ResponseEntity.ok(taskService.getTasks(scope, assignmentState, overdue, callerId, page, size, kind));
     }
 
     @GetMapping("/{id}")

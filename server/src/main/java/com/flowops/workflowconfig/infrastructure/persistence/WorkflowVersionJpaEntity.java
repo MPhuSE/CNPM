@@ -37,6 +37,21 @@ public class WorkflowVersionJpaEntity extends BaseEntity {
     @Column(columnDefinition = "jsonb")
     private String graph;
 
+    @Column(name = "handoff_target_version_id")
+    private Long handoffTargetVersionId;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "handoff_field_mapping", columnDefinition = "jsonb")
+    private String handoffFieldMapping;
+
+    public Long getHandoffTargetVersionId() { return handoffTargetVersionId; }
+    public String getHandoffFieldMapping() { return handoffFieldMapping; }
+
+    public void setHandoff(Long targetVersionId, String fieldMapping) {
+        this.handoffTargetVersionId = targetVersionId;
+        this.handoffFieldMapping = fieldMapping;
+    }
+
     public int getModelVersion() { return modelVersion; }
     public String getGraph() { return graph; }
 

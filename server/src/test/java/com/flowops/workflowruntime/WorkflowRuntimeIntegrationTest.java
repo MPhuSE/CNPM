@@ -1,6 +1,7 @@
 package com.flowops.workflowruntime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.flowops.approvals.api.dto.ClaimTaskRequest;
 import com.flowops.approvals.api.dto.DecisionTaskRequest;
 import com.flowops.approvals.application.TaskService;
@@ -13,6 +14,7 @@ import com.flowops.requests.api.dto.SubmitRequestDto;
 import com.flowops.requests.api.dto.UpdateDraftDto;
 import com.flowops.requests.application.RequestService;
 import com.flowops.shared.domain.BusinessRuleException;
+import com.flowops.shared.domain.EntityNotFoundException;
 import com.flowops.shared.domain.ForbiddenActionException;
 import com.flowops.workflowruntime.application.RuleEvaluator;
 import com.flowops.workflowruntime.application.WorkflowTaskWriter;
@@ -20,6 +22,11 @@ import com.flowops.workflowruntime.application.ExecutionRuntime.WorkCompletion;
 import com.flowops.workflowruntime.application.ExecutionWorker;
 import com.flowops.workflowconfig.api.dto.WorkflowCommands;
 import com.flowops.workflowconfig.application.WorkflowConfigService;
+import com.flowops.workflowconfig.application.WorkflowPermissions;
+import com.flowops.workflowconfig.application.WorkflowValidationException;
+import com.flowops.workflowconfig.domain.AssigneeType;
+import com.flowops.workflowconfig.domain.WorkflowKind;
+import com.flowops.workflowruntime.application.WorkflowHandoffs;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -56,6 +63,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "flowops.scheduler.sla-check-enabled=false",
         "flowops.auth.bcrypt-strength=4",
         "flowops.workflow.worker-delay-ms=3600000",
+        "flowops.workflow.handoff-worker-enabled=false",
         "spring.jpa.show-sql=false",
         "logging.level.org.hibernate.SQL=WARN"
 })
@@ -96,6 +104,8 @@ class WorkflowRuntimeIntegrationTest {
     @Autowired PasswordEncoder passwords;
     @Autowired WorkflowConfigService configurations;
     @Autowired ExecutionWorker worker;
+    @Autowired WorkflowPermissions workflowPermissions;
+    @Autowired WorkflowHandoffs handoffs;
     @SpyBean WorkflowTaskWriter taskWriter;
     @SpyBean RuleEvaluator rules;
 
@@ -163,6 +173,108 @@ class WorkflowRuntimeIntegrationTest {
         assertEquals(1, jdbc.queryForObject("""
                 select count(*) from workflow_activations where request_id = ? and step_key = 'END'
                 """, Integer.class, parent));
+    }
+
+    @Test
+    void approvedRequestHandsOffOnceAndKeepsTheOutcomesSeparate() throws Exception {
+        var sourceSchema = mapper.readTree("""
+                {"fields":[{"key":"item","label":"Thiết bị","type":"text","required":true}]}
+                """);
+        var targetSchema = mapper.readTree("""
+                {"fields":[{"key":"equipment","label":"Thiết bị nhận","type":"text","required":true}]}
+                """);
+        long targetDefinition = workspaceDefinition(WorkflowKind.WORKFLOW);
+        long targetVersion = handoffVersion(targetDefinition, targetSchema, """
+                {"nodes":{"START":{"kind":"WORK","checklist":["Kiểm tra"],"workItems":["Bàn giao"],
+                  "outputSchema":{"fields":[{"key":"result","label":"Kết quả","type":"text","required":true}]},
+                  "edges":[{"to":"END"}]},"END":{"kind":"END","edges":[]}}}
+                """, IT, null);
+        long sourceDefinition = workspaceDefinition(WorkflowKind.REQUEST);
+        long sourceVersion = handoffVersion(sourceDefinition, sourceSchema, """
+                {"nodes":{"START":{"kind":"APPROVAL","edges":[{"to":"END"}]},
+                  "END":{"kind":"END","edges":[]}}}
+                """, MANAGER, new WorkflowCommands.Handoff(targetVersion, Map.of("equipment", "item")));
+        var form = "{\"item\":\"Màn hình\"}";
+
+        long rejected = send(sourceVersion, form);
+        var reject = decision(pendingTask(rejected));
+        reject.setAction(TaskAction.REJECT);
+        reject.setReason("Không còn nhu cầu");
+        tasks.decideTask(pendingTask(rejected), reject, MANAGER, UUID.randomUUID());
+        assertNull(handoffs.forRequest(rejected, EMPLOYEE));
+
+        long source = send(sourceVersion, form);
+        approve(pendingTask(source), MANAGER);
+        assertEquals("APPROVED", requestStatus(source));
+        assertEquals("PENDING", handoffs.forRequest(source, EMPLOYEE).status());
+
+        jdbc.update("UPDATE workflow_definitions SET is_active = false WHERE id = ?", targetDefinition);
+        handoffs.processBatch();
+        assertEquals("WORKFLOW_DISABLED", handoffs.forRequest(source, EMPLOYEE).errorCode());
+        assertEquals("APPROVED", requestStatus(source));
+        assertThrows(ForbiddenActionException.class, () -> handoffs.retry(source, EMPLOYEE));
+
+        jdbc.update("UPDATE workflow_definitions SET is_active = true WHERE id = ?", targetDefinition);
+        handoffs.retry(source, 1L);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var a = executor.submit(handoffs::processBatch);
+            var b = executor.submit(handoffs::processBatch);
+            a.get(10, TimeUnit.SECONDS);
+            b.get(10, TimeUnit.SECONDS);
+        }
+        var transferred = handoffs.forRequest(source, EMPLOYEE);
+        assertEquals("DONE", transferred.status());
+        long work = Long.parseLong(transferred.targetRequestId());
+        assertEquals("PENDING", transferred.targetStatus());
+        assertEquals(1, count("tasks", work));
+        assertEquals("Màn hình", jdbc.queryForObject("""
+                SELECT v.form_data->>'equipment' FROM request_revisions v WHERE v.request_id = ?
+                """, String.class, work));
+        assertThrows(EntityNotFoundException.class, () -> handoffs.forRequest(source, FINANCE));
+        assertNull(handoffs.forRequest(work, IT), "The assignee cannot see the linked source without its read permission");
+        assertEquals(1, workflowPermissions.stages(targetDefinition, IT).getFirst().active());
+        assertTrue(workflowPermissions.stageTasks(targetDefinition, "START", IT, 0, 20).getItems().getFirst().canOpenTask());
+        assertTrue(workflowPermissions.stageTasks(targetDefinition, "START", FINANCE, 0, 20).getItems().isEmpty());
+
+        long task = pendingFor(work, IT);
+        var incomplete = decision(task);
+        incomplete.setWork(new WorkCompletion(List.of("Kiểm tra"), null, null));
+        assertThrows(BusinessRuleException.class, () -> tasks.decideTask(task, incomplete, IT, UUID.randomUUID()));
+        tasks.updateWorkItem(task, 1, new TaskService.WorkItemCommand(true, incomplete.getTaskVersion(),
+                incomplete.getRequestVersion()), IT, UUID.randomUUID());
+        var completion = decision(task);
+        completion.setWork(new WorkCompletion(List.of("Kiểm tra"), null, null));
+        assertThrows(WorkflowValidationException.class, () -> tasks.decideTask(task, completion, IT, UUID.randomUUID()));
+        completion.setWork(new WorkCompletion(List.of("Kiểm tra"), null, mapper.readTree("{\"result\":\"Đã bàn giao\"}")));
+        tasks.decideTask(task, completion, IT, UUID.randomUUID());
+        assertEquals("APPROVED", handoffs.forRequest(source, EMPLOYEE).targetStatus());
+        assertEquals("Đã bàn giao", requests.getExecution(work, EMPLOYEE).getFirst().results().getFirst().value().asText());
+
+        var start = new WorkflowHandoffs.StartCommand(
+                targetVersion, "Bàn giao thủ công", mapper.readTree("{\"equipment\":\"Máy tính\"}"));
+        var key = UUID.randomUUID();
+        assertThrows(ForbiddenActionException.class, () -> handoffs.start(start, EMPLOYEE, key));
+        var manual = handoffs.start(start, 1L, key);
+        assertEquals(manual, handoffs.start(start, 1L, key));
+        assertEquals("PENDING", requestStatus(Long.parseLong(manual.id())));
+    }
+
+    private long workspaceDefinition(WorkflowKind kind) {
+        return Long.parseLong(configurations.createDefinition(
+                new WorkflowCommands.CreateDefinition("SPACE-" + UUID.randomUUID(), "Workspace test", null, kind), 1L).getId());
+    }
+
+    private long handoffVersion(long definition, JsonNode schema, String graphJson, long assignee,
+                                WorkflowCommands.Handoff handoff) throws Exception {
+        var draft = configurations.createDraft(definition, new WorkflowCommands.CreateVersion(null), 1L);
+        var graph = mapper.readValue(graphJson, com.flowops.workflowconfig.api.dto.ExecutionGraph.class);
+        var steps = List.of("START", "END").stream().map(key -> new WorkflowCommands.Step(key, key,
+                "START".equals(key) ? 1 : 2, AssigneeType.USER, assignee, null, 24, true)).toList();
+        long id = Long.parseLong(draft.getId());
+        var saved = configurations.updateDraft(id, new WorkflowCommands.Draft(draft.getLockVersion(), schema,
+                "START", null, steps, List.of(), graph, handoff));
+        configurations.publishVersion(id, saved.getLockVersion(), 1L);
+        return id;
     }
 
     private long publishGraph(String graphJson) throws Exception {

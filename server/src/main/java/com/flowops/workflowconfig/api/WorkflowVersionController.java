@@ -49,7 +49,11 @@ public class WorkflowVersionController {
     @PatchMapping("/{id}")
     @Transactional
     public WorkflowVersionDetailDto updateDraft(@PathVariable Long id, @Valid @RequestBody Draft command) {
-        permissions.requireVersionManager(SecurityUtils.getRequiredCurrentUserId(), id, true);
+        long actor = SecurityUtils.getRequiredCurrentUserId();
+        permissions.requireVersionManager(actor, id, true);
+        if (command.handoff() != null && command.handoff().targetVersionId() != null) {
+            permissions.requireVersionManager(actor, command.handoff().targetVersionId(), false);
+        }
         return workflowConfigService.updateDraft(id, command);
     }
 

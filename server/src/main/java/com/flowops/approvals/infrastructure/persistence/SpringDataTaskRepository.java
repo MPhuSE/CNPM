@@ -2,6 +2,7 @@ package com.flowops.approvals.infrastructure.persistence;
 
 import com.flowops.approvals.domain.AssignmentState;
 import com.flowops.approvals.domain.TaskStatus;
+import com.flowops.workflowconfig.domain.WorkflowKind;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -27,21 +28,23 @@ public interface SpringDataTaskRepository extends JpaRepository<TaskJpaEntity, L
             select t from TaskJpaEntity t left join t.candidateGroup g
             where t.assignee.id = :assigneeId and t.status = 'PENDING' and t.assignmentState = 'ASSIGNED'
                 and t.request.requester.id <> :assigneeId
+                and (:kind is null or t.workflowVersion.workflowDefinition.kind = :kind)
                 and (:overdue is null or (case when t.dueAt < :now then true else false end) = :overdue)
                 and (g.id is null or (g.isActive = true and exists (
                     select m.id from ApprovalGroupMemberJpaEntity m where m.group.id = g.id and m.user.id = :assigneeId
                 )))
             """)
-    Page<TaskJpaEntity> findEligibleAssignedTasks(Long assigneeId, Boolean overdue, Instant now, Pageable pageable);
+    Page<TaskJpaEntity> findEligibleAssignedTasks(Long assigneeId, WorkflowKind kind, Boolean overdue, Instant now, Pageable pageable);
     
     @Query("""
             select t from TaskJpaEntity t join t.candidateGroup g join g.members m
             where t.assignmentState = :assignmentState and t.status = :status
                 and g.isActive = true and m.user.id = :callerId and t.request.requester.id <> :callerId
+                and (:kind is null or t.workflowVersion.workflowDefinition.kind = :kind)
                 and (:overdue is null or (case when t.dueAt < :now then true else false end) = :overdue)
             """)
     Page<TaskJpaEntity> findGroupOpenTasks(AssignmentState assignmentState, TaskStatus status, Long callerId,
-                                         Boolean overdue, Instant now, Pageable pageable);
+                                         WorkflowKind kind, Boolean overdue, Instant now, Pageable pageable);
 
     @Query("""
             select t from TaskJpaEntity t where t.status = 'PENDING' and t.assignmentState = :state
