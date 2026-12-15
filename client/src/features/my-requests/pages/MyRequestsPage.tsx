@@ -90,7 +90,7 @@ export const MyRequestsPage: React.FC = () => {
   const totalPages = Math.max(1, Math.ceil(totalItems / size));
 
   return (
-    <div className="min-h-[calc(100vh-6.5rem)] flex flex-col space-y-5">
+    <div className="h-full flex flex-col space-y-4 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Hồ sơ của tôi</h1>
@@ -106,9 +106,9 @@ export const MyRequestsPage: React.FC = () => {
         </Link>
       </div>
 
-      <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden p-6 flex-1 flex flex-col">
+      <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden p-5 flex-1 flex flex-col min-h-0">
         {/* Server-driven Filters */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mb-5 items-end shrink-0">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mb-4 items-end shrink-0">
           <div>
             <label htmlFor="filter-status" className="block text-xs font-medium text-gray-600 mb-1">
               Trạng thái
@@ -265,8 +265,9 @@ export const MyRequestsPage: React.FC = () => {
             )}
           </div>
         ) : (
-          <div className="flex-1 flex flex-col justify-between gap-4">
-            <Table>
+          <div className="flex-1 flex flex-col min-h-0 gap-3">
+            <div className="flex-1 min-h-0 overflow-auto">
+              <Table>
               <TableHead>
                 <TableRow>
                   <TableHeaderCell>Mã hồ sơ</TableHeaderCell>
@@ -309,12 +310,13 @@ export const MyRequestsPage: React.FC = () => {
                   );
                 })}
               </TableBody>
-            </Table>
+              </Table>
+            </div>
 
             {/* Pagination Footer */}
             <div
               data-testid="my-requests-pagination"
-              className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-100 text-xs text-gray-600"
+              className="shrink-0 flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-100 text-xs text-gray-600"
             >
               <div className="flex items-center gap-3">
                 <span>

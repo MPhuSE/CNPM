@@ -127,7 +127,7 @@ test.describe('@smoke Hộp thư duyệt — Phê duyệt, từ chối và yêu 
     });
 
     await test.step('Bước 4: Chụp ảnh bằng chứng nghiệm thu', async () => {
-      await captureEvidence(page, 'SCRUM-121', '01_payload_and_allow_request_changes_guard', 'PASS');
+      await captureEvidence(page, 'SCRUM-121', 'chan_yeu_cau_bo_sung_khi_khong_cho_phep', 'PASS');
     });
   });
 
@@ -238,7 +238,7 @@ test.describe('@smoke Hộp thư duyệt — Phê duyệt, từ chối và yêu 
     });
 
     await test.step('Bước 4: Chụp ảnh trạng thái lỗi transient trước khi bấm Thử lại an toàn', async () => {
-      await captureEvidence(page, 'SCRUM-121', '02_timeout_retry_same_key', 'PASS');
+      await captureEvidence(page, 'SCRUM-121', 'thu_lai_sau_timeout_giu_nguyen_idempotency_key', 'PASS');
     });
 
     await test.step('Bước 5: Bấm Thử lại an toàn -> giữ nguyên Idempotency-Key và invalidate inbox/notifications', async () => {
@@ -333,7 +333,7 @@ test.describe('@smoke Hộp thư duyệt — Phê duyệt, từ chối và yêu 
       await expect(page.getByRole('button', { name: /Tải lại nhiệm vụ/i })).toBeVisible();
       await page.waitForTimeout(300);
       expect(sentPayloads).toHaveLength(1);
-      await captureEvidence(page, 'SCRUM-121', '03_conflict_409_no_auto_retry', 'PASS');
+      await captureEvidence(page, 'SCRUM-121', 'xu_ly_xung_dot_409_khong_tu_gui_lai', 'PASS');
     });
 
     await test.step('Bước 3: Bấm Tải lại nhiệm vụ -> cập nhật taskVersion 4 và giữ nguyên lý do để xác nhận lại', async () => {
@@ -388,7 +388,7 @@ test.describe('@smoke Hộp thư duyệt — Phê duyệt, từ chối và yêu 
     await test.step('Bước 1: Kiểm tra trạng thái 403 No Access', async () => {
       await page.goto('/inbox/t-403');
       await expect(page.getByRole('heading', { name: 'Không có quyền truy cập nhiệm vụ' })).toBeVisible();
-      await captureEvidence(page, 'SCRUM-121', '04_forbidden_no_access', 'PASS');
+      await captureEvidence(page, 'SCRUM-121', 'phan_biet_loi_403_khong_co_quyen', 'PASS');
     });
 
     await test.step('Bước 2: Kiểm tra trạng thái 404 Not Found', async () => {

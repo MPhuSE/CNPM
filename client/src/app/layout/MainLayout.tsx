@@ -37,7 +37,7 @@ export const MainLayout: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50">
+    <div className="h-screen flex flex-col bg-slate-50 overflow-hidden">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[120] focus:bg-indigo-600 focus:text-white focus:px-3 focus:py-2 focus:rounded-lg focus:text-xs focus:font-semibold"
@@ -55,7 +55,7 @@ export const MainLayout: React.FC = () => {
           role="status"
           aria-live="polite"
           data-testid="offline-network-banner"
-          className="bg-amber-50 border-b border-amber-200 px-3 sm:px-6 py-2 text-xs text-amber-900 flex items-center gap-2"
+          className="bg-amber-50 border-b border-amber-200 px-3 sm:px-6 py-2 text-xs text-amber-900 flex items-center gap-2 shrink-0"
         >
           <WifiOff className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
           <span>
@@ -64,7 +64,7 @@ export const MainLayout: React.FC = () => {
         </div>
       )}
 
-      <div className="flex flex-1 min-w-0">
+      <div className="flex flex-1 min-w-0 min-h-0 overflow-hidden">
         <Sidebar
           isMobileOpen={mobileNavOpen}
           onCloseMobile={() => setMobileNavOpen(false)}
@@ -72,7 +72,7 @@ export const MainLayout: React.FC = () => {
         <main
           id="main-content"
           tabIndex={-1}
-          className="flex-1 p-3 sm:p-6 lg:p-8 overflow-y-auto min-w-0 focus:outline-none"
+          className="flex-1 p-3 sm:p-5 lg:p-6 overflow-y-auto min-w-0 focus:outline-none"
         >
           <Outlet />
         </main>

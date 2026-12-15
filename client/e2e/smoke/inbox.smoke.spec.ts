@@ -138,7 +138,7 @@ test.describe('@smoke Hộp thư duyệt và chi tiết nhiệm vụ', () => {
     });
 
     await test.step('Bước 5: Chụp ảnh màn hình lưu bằng chứng nghiệm thu (Evidence)', async () => {
-      await captureEvidence(page, 'SCRUM-84', '01_inbox_tabs_view', 'PASS');
+      await captureEvidence(page, 'SCRUM-84', 'hop_thu_duyet_hai_tab_ca_nhan_va_nhom', 'PASS');
     });
   });
 
@@ -159,7 +159,7 @@ test.describe('@smoke Hộp thư duyệt và chi tiết nhiệm vụ', () => {
     });
 
     await test.step('Bước 4: Chụp ảnh màn hình lưu bằng chứng nghiệm thu (Evidence)', async () => {
-      await captureEvidence(page, 'SCRUM-84', '02_inbox_group_tab', 'PASS');
+      await captureEvidence(page, 'SCRUM-84', 'hop_thu_duyet_tab_nhom_cho_nhan', 'PASS');
     });
   });
 
@@ -190,7 +190,7 @@ test.describe('@smoke Hộp thư duyệt và chi tiết nhiệm vụ', () => {
     });
 
     await test.step('Bước 5: Chụp ảnh màn hình lưu bằng chứng nghiệm thu (Evidence)', async () => {
-      await captureEvidence(page, 'SCRUM-84', '03_task_detail_snapshot', 'PASS');
+      await captureEvidence(page, 'SCRUM-84', 'chi_tiet_tac_vu_va_du_lieu_phien_ban', 'PASS');
     });
   });
 
@@ -205,7 +205,7 @@ test.describe('@smoke Hộp thư duyệt và chi tiết nhiệm vụ', () => {
     });
 
     await test.step('Bước 3: Chụp ảnh màn hình lưu bằng chứng nghiệm thu (Evidence)', async () => {
-      await captureEvidence(page, 'SCRUM-84', '04_needs_assignment_alert', 'PASS');
+      await captureEvidence(page, 'SCRUM-84', 'canh_bao_tac_vu_can_phan_cong', 'PASS');
     });
   });
 
@@ -232,7 +232,7 @@ test.describe('@smoke Hộp thư duyệt và chi tiết nhiệm vụ', () => {
     });
 
     await test.step('Bước 5: Chụp ảnh màn hình lưu bằng chứng nghiệm thu (Evidence)', async () => {
-      await captureEvidence(page, 'SCRUM-84', '05_claim_task_success', 'PASS');
+      await captureEvidence(page, 'SCRUM-84', 'nhan_viec_tu_nhom_thanh_cong', 'PASS');
     });
   });
 
@@ -261,7 +261,7 @@ test.describe('@smoke Hộp thư duyệt và chi tiết nhiệm vụ', () => {
     });
 
     await test.step('Bước 5: Chụp ảnh màn hình lưu bằng chứng nghiệm thu (Evidence)', async () => {
-      await captureEvidence(page, 'SCRUM-84', '06_reject_reason_validation', 'PASS');
+      await captureEvidence(page, 'SCRUM-84', 'bat_buoc_nhap_ly_do_khi_tu_choi', 'PASS');
     });
   });
 

@@ -245,6 +245,6 @@ test.describe('@smoke Race harness và nghiệm thu luồng ngoại lệ', () =>
     await expect(page.getByText(/Cần phân công/i).first()).toBeVisible();
     await expect(page.getByRole('button', { name: /^Chấp thuận$/i })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^Từ chối$/i })).toHaveCount(0);
-    await captureEvidence(page, 'SCRUM-123', '01_missing_assignee_incident', 'PASS');
+    await captureEvidence(page, 'SCRUM-123', 'canh_bao_su_co_thieu_nguoi_duyet', 'PASS');
   });
 });
