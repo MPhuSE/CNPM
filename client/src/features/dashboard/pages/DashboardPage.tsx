@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { Card } from '@/shared/ui/Card';
 import { Input } from '@/shared/ui/Input';
 import { Select } from '@/shared/ui/Select';
@@ -7,6 +17,9 @@ import { Button } from '@/shared/ui/Button';
 import { Badge } from '@/shared/ui/Badge';
 import { Alert } from '@/shared/ui/Alert';
 import { Modal } from '@/shared/ui/Modal';
+import { PageHeader } from '@/shared/ui/PageHeader';
+import { StatCard3D } from '@/shared/ui/StatCard3D';
+import type { SquircleTone } from '@/shared/ui/SquircleIcon3D';
 import { Table, TableHead, TableBody, TableRow, TableHeaderCell, TableCell } from '@/shared/ui/Table';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
 import { ApiError } from '@/shared/api/client';
@@ -25,6 +38,8 @@ import {
   Ban,
   RefreshCw,
   ArrowUpRight,
+  LayoutDashboard,
+  BarChart3,
 } from 'lucide-react';
 
 interface MetricCardDef {
@@ -33,7 +48,8 @@ interface MetricCardDef {
   value: number;
   sub: string;
   icon: React.ReactNode;
-  bg: string;
+  tone: SquircleTone;
+  chartColor: string;
 }
 
 export const DashboardPage: React.FC = () => {
@@ -121,7 +137,7 @@ export const DashboardPage: React.FC = () => {
     setActiveMetric(null);
   };
 
-  const openDrillDown = (card: MetricCardDef) => {
+  const openDrillDown = (card: Pick<MetricCardDef, 'key' | 'title' | 'value'>) => {
     setDrillPage(0);
     setActiveMetric({
       key: card.key,
@@ -137,48 +153,54 @@ export const DashboardPage: React.FC = () => {
           title: 'Hồ sơ đã gửi',
           value: metrics.totalSubmittedRequests,
           sub: 'Đếm 1 lần theo first_submitted_at (loại DRAFT)',
-          icon: <FileText className="w-6 h-6 text-indigo-600" />,
-          bg: 'bg-indigo-50',
+          icon: <FileText className="w-5 h-5" aria-hidden="true" />,
+          tone: 'indigo',
+          chartColor: '#6366f1',
         },
         {
           key: 'PENDING_REQUESTS',
           title: 'Đang chờ duyệt',
           value: metrics.pendingRequests,
           sub: 'Hồ sơ ở trạng thái PENDING',
-          icon: <Clock className="w-6 h-6 text-blue-600" />,
-          bg: 'bg-blue-50',
+          icon: <Clock className="w-5 h-5" aria-hidden="true" />,
+          tone: 'blue',
+          chartColor: '#3b82f6',
         },
         {
           key: 'APPROVED_REQUESTS',
           title: 'Đã phê duyệt',
           value: metrics.approvedRequests,
           sub: 'Hoàn tất luồng APPROVED',
-          icon: <CheckCircle className="w-6 h-6 text-emerald-600" />,
-          bg: 'bg-emerald-50',
+          icon: <CheckCircle className="w-5 h-5" aria-hidden="true" />,
+          tone: 'emerald',
+          chartColor: '#10b981',
         },
         {
           key: 'REJECTED_REQUESTS',
           title: 'Bị từ chối',
           value: metrics.rejectedRequests,
           sub: 'Trạng thái REJECTED',
-          icon: <XCircle className="w-6 h-6 text-rose-600" />,
-          bg: 'bg-rose-50',
+          icon: <XCircle className="w-5 h-5" aria-hidden="true" />,
+          tone: 'rose',
+          chartColor: '#f43f5e',
         },
         {
           key: 'RETURNED_REQUESTS',
           title: 'Yêu cầu bổ sung',
           value: metrics.returnedRequests,
           sub: 'Trạng thái RETURNED',
-          icon: <RotateCcw className="w-6 h-6 text-amber-600" />,
-          bg: 'bg-amber-50',
+          icon: <RotateCcw className="w-5 h-5" aria-hidden="true" />,
+          tone: 'amber',
+          chartColor: '#f59e0b',
         },
         {
           key: 'CANCELLED_REQUESTS',
           title: 'Đã hủy',
           value: metrics.cancelledRequests,
           sub: 'Trạng thái CANCELLED',
-          icon: <Ban className="w-6 h-6 text-gray-600" />,
-          bg: 'bg-gray-100',
+          icon: <Ban className="w-5 h-5" aria-hidden="true" />,
+          tone: 'slate',
+          chartColor: '#64748b',
         },
       ]
     : [];
@@ -190,52 +212,76 @@ export const DashboardPage: React.FC = () => {
           title: 'Sắp đến hạn (0–4h)',
           value: metrics.dueSoonTasks,
           sub: 'Task PENDING còn 0–4 giờ trước hạn SLA',
-          icon: <Timer className="w-6 h-6 text-amber-600" />,
-          bg: 'bg-amber-50',
+          icon: <Timer className="w-5 h-5" aria-hidden="true" />,
+          tone: 'amber',
+          chartColor: '#f59e0b',
         },
         {
           key: 'OVERDUE_TASKS',
           title: 'Quá hạn SLA (Overdue)',
           value: metrics.overdueTasks,
           sub: 'Task PENDING có dueAt < hiện tại',
-          icon: <AlertTriangle className="w-6 h-6 text-rose-600" />,
-          bg: 'bg-rose-50',
+          icon: <AlertTriangle className="w-5 h-5" aria-hidden="true" />,
+          tone: 'rose',
+          chartColor: '#e11d48',
         },
         {
           key: 'NEEDS_ASSIGNMENT_TASKS',
           title: 'Cần phân công (NEEDS_ASSIGNMENT)',
           value: metrics.needsAssignmentTasks,
           sub: 'Task thiếu người duyệt hợp lệ',
-          icon: <ShieldAlert className="w-6 h-6 text-orange-600" />,
-          bg: 'bg-orange-50',
+          icon: <ShieldAlert className="w-5 h-5" aria-hidden="true" />,
+          tone: 'amber',
+          chartColor: '#ea580c',
         },
         {
           key: 'ROUTING_ERROR_INCIDENTS',
           title: 'Lỗi định tuyến (ROUTING_ERROR)',
           value: metrics.routingErrorIncidents,
           sub: 'Sự cố định tuyến đang OPEN',
-          icon: <ShieldAlert className="w-6 h-6 text-rose-700" />,
-          bg: 'bg-rose-100',
+          icon: <ShieldAlert className="w-5 h-5" aria-hidden="true" />,
+          tone: 'rose',
+          chartColor: '#be123c',
         },
       ]
     : [];
+
+  const statusChartData = requestCards
+    .filter((card) => card.key !== 'TOTAL_SUBMITTED')
+    .map((card) => ({
+      name: card.title,
+      value: card.value,
+      color: card.chartColor,
+      key: card.key,
+    }));
+
+  const flagChartData = flagCards.map((card) => ({
+    name: card.title.replace(/\s*\(.*?\)/g, ''),
+    value: card.value,
+    color: card.chartColor,
+    key: card.key,
+  }));
 
   const drillTotalPages = Math.ceil((drillDown?.total ?? 0) / (drillDown?.size || 20));
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Dashboard Quản trị</h1>
-          <p className="text-sm text-gray-500 mt-1">
+      <PageHeader
+        title="Dashboard Quản trị"
+        subtitle={
+          <>
             Thống kê vận hành theo chuẩn múi giờ <strong>UTC+7 (Asia/Ho_Chi_Minh)</strong> và drill-down chi tiết.
-          </p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
-          <RefreshCw className={`w-4 h-4 mr-1.5 ${isFetching ? 'animate-spin' : ''}`} />
-          Làm mới
-        </Button>
-      </div>
+          </>
+        }
+        icon={<LayoutDashboard className="w-6 h-6" aria-hidden="true" />}
+        tone="violet"
+        actions={
+          <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
+            <RefreshCw className={`w-4 h-4 mr-1.5 ${isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
+            Làm mới
+          </Button>
+        }
+      />
 
       {/* Filters (UTC+7 Date Range & Workflow) */}
       <Card title="Bộ lọc thống kê (UTC+7)">
@@ -274,7 +320,7 @@ export const DashboardPage: React.FC = () => {
           </div>
         </form>
         {metrics?.appliedFilters?.fromUtc && (
-          <p className="text-xs text-gray-500 mt-3">
+          <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-3">
             Khoảng UTC quy đổi: [{formatDateTime(metrics.appliedFilters.fromUtc)} →{' '}
             {metrics.appliedFilters.toExclusiveUtc
               ? formatDateTime(metrics.appliedFilters.toExclusiveUtc)
@@ -312,62 +358,154 @@ export const DashboardPage: React.FC = () => {
             </Alert>
           )}
 
-          {/* Request Status Metrics */}
+          {/* Request Status Metrics (3D StatCards) */}
           <div>
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-gray-500 mb-3">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
               Chỉ số Hồ sơ (Bấm vào thẻ để Drill-down)
             </h2>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
               {requestCards.map((card) => (
-                <button
+                <StatCard3D
                   key={card.key}
-                  type="button"
+                  title={card.title}
+                  value={card.value}
+                  subtitle={card.sub}
+                  icon={card.icon}
+                  tone={card.tone}
+                  active={activeMetric?.key === card.key}
                   onClick={() => openDrillDown(card)}
-                  className="text-left bg-white rounded-2xl border border-gray-200 p-5 shadow-sm hover:border-indigo-300 hover:shadow-md transition-all flex items-start justify-between group"
-                >
-                  <div>
-                    <p className="text-sm font-medium text-gray-500 flex items-center gap-1">
-                      {card.title}
-                      <ArrowUpRight className="w-3.5 h-3.5 text-gray-300 group-hover:text-indigo-500" />
-                    </p>
-                    <h3 className="text-3xl font-extrabold text-gray-900 mt-2">{card.value}</h3>
-                    <p className="text-xs text-gray-400 mt-1">{card.sub}</p>
-                  </div>
-                  <div className={`p-3 rounded-xl ${card.bg}`}>{card.icon}</div>
-                </button>
+                  actionHint={
+                    <>
+                      <span>Xem danh sách chi tiết</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </>
+                  }
+                />
               ))}
             </div>
           </div>
 
           {/* Independent SLA & Incident Flags */}
           <div>
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-gray-500 mb-3">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
               Cảnh báo SLA &amp; Cờ Vận hành Độc lập (Bấm để Drill-down)
             </h2>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
               {flagCards.map((card) => (
-                <button
+                <StatCard3D
                   key={card.key}
-                  type="button"
+                  title={card.title}
+                  value={card.value}
+                  subtitle={card.sub}
+                  icon={card.icon}
+                  tone={card.tone}
+                  active={activeMetric?.key === card.key}
                   onClick={() => openDrillDown(card)}
-                  className="text-left bg-white rounded-2xl border border-gray-200 p-5 shadow-sm hover:border-rose-300 hover:shadow-md transition-all flex items-start justify-between group"
-                >
-                  <div>
-                    <p className="text-sm font-medium text-gray-600 flex items-center gap-1">
-                      {card.title}
-                      <ArrowUpRight className="w-3.5 h-3.5 text-gray-300 group-hover:text-rose-500" />
-                    </p>
-                    <h3 className="text-3xl font-extrabold text-gray-900 mt-2">{card.value}</h3>
-                    <p className="text-xs text-gray-400 mt-1">{card.sub}</p>
-                  </div>
-                  <div className={`p-3 rounded-xl ${card.bg}`}>{card.icon}</div>
-                </button>
+                  actionHint={
+                    <>
+                      <span>Drill-down chi tiết</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </>
+                  }
+                />
               ))}
             </div>
           </div>
 
+          {/* Interactive Recharts Analytics */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <Card
+              title="Biểu đồ phân bố trạng thái hồ sơ"
+              subtitle="Tổng hợp trực tiếp từ dữ liệu API hiện hành"
+              icon={<BarChart3 className="w-5 h-5 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />}
+            >
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={statusChartData} margin={{ top: 10, right: 12, left: -16, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.25)" vertical={false} />
+                    <XAxis
+                      dataKey="name"
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip
+                      cursor={{ fill: 'rgba(99,102,241,0.08)' }}
+                      contentStyle={{
+                        borderRadius: 12,
+                        border: '1px solid rgba(148,163,184,0.35)',
+                        backgroundColor: 'rgba(15,23,42,0.92)',
+                        color: '#f8fafc',
+                        fontSize: 12,
+                      }}
+                    />
+                    <Bar dataKey="value" name="Số lượng" radius={[10, 10, 0, 0]} maxBarSize={44}>
+                      {statusChartData.map((entry) => (
+                        <Cell key={entry.key} fill={entry.color} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </Card>
+
+            <Card
+              title="Biểu đồ cảnh báo SLA & Sự cố điều phối"
+              subtitle="Theo dõi điểm nghẽn xử lý theo thời gian thực"
+              icon={<ShieldAlert className="w-5 h-5 text-rose-600 dark:text-rose-400" aria-hidden="true" />}
+            >
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={flagChartData}
+                    layout="vertical"
+                    margin={{ top: 8, right: 18, left: 10, bottom: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.25)" horizontal={false} />
+                    <XAxis
+                      type="number"
+                      allowDecimals={false}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      type="category"
+                      dataKey="name"
+                      width={120}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip
+                      cursor={{ fill: 'rgba(244,63,94,0.08)' }}
+                      contentStyle={{
+                        borderRadius: 12,
+                        border: '1px solid rgba(148,163,184,0.35)',
+                        backgroundColor: 'rgba(15,23,42,0.92)',
+                        color: '#f8fafc',
+                        fontSize: 12,
+                      }}
+                    />
+                    <Bar dataKey="value" name="Số lượng" radius={[0, 10, 10, 0]} maxBarSize={28}>
+                      {flagChartData.map((entry) => (
+                        <Cell key={entry.key} fill={entry.color} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </Card>
+          </div>
+
           <Card title="Ghi chú đối soát chỉ tiêu SRS 2.0">
-            <div className="text-xs text-gray-600 space-y-1 leading-relaxed">
+            <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
               <p>• Dữ liệu metric loại trừ toàn bộ các bản nháp chưa từng gửi (DRAFT).</p>
               <p>• Hồ sơ bị yêu cầu bổ sung và nộp lại (resubmit) chỉ được đếm 01 lần theo mốc <code>first_submitted_at</code>.</p>
               <p>• Sắp hạn là task PENDING còn 0–4 giờ trước <code>due_at</code>; Quá hạn khi <code>due_at &lt; hiện tại</code>.</p>
@@ -401,12 +539,12 @@ export const DashboardPage: React.FC = () => {
             </div>
           </Alert>
         ) : !drillDown || drillDown.items.length === 0 ? (
-          <div className="text-sm text-gray-500 py-6 text-center">
+          <div className="text-sm text-slate-500 dark:text-slate-400 py-6 text-center">
             Không có bản ghi nào khớp tiêu chí (Tổng = 0).
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="flex items-center justify-between text-xs bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+            <div className="flex items-center justify-between text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5">
               <span>
                 Tổng bản ghi API trả về: <strong>{drillDown.total}</strong>
               </span>
@@ -431,17 +569,17 @@ export const DashboardPage: React.FC = () => {
                 {drillDown.items.map((row, idx) => (
                   <TableRow key={`${row.requestId}-${row.taskId || ''}-${row.incidentId || idx}`}>
                     <TableCell>
-                      <div className="font-mono text-xs text-gray-500">
+                      <div className="font-mono text-xs text-slate-500 dark:text-slate-400">
                         {row.requestCode || `#${row.requestId}`}
                       </div>
-                      <div className="font-medium text-gray-900">{row.requestTitle}</div>
-                      <div className="text-xs text-gray-500">{row.requesterName || '—'}</div>
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">{row.requestTitle}</div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">{row.requesterName || '—'}</div>
                     </TableCell>
                     <TableCell>
-                      <div className="text-xs font-medium text-gray-800">
+                      <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
                         {row.workflowName || '—'} {row.workflowVersionNo ? `v${row.workflowVersionNo}` : ''}
                       </div>
-                      <div className="text-xs text-gray-500">{row.stepName || '—'}</div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">{row.stepName || '—'}</div>
                     </TableCell>
                     <TableCell>
                       <Badge color="indigo">{row.requestStatus}</Badge>
@@ -453,11 +591,11 @@ export const DashboardPage: React.FC = () => {
                         {row.needsAssignment && <Badge color="amber">NEEDS_ASSIGNMENT</Badge>}
                         {row.hasRoutingError && <Badge color="rose">ROUTING_ERROR</Badge>}
                         {!row.dueSoon && !row.overdue && !row.needsAssignment && !row.hasRoutingError && (
-                          <span className="text-xs text-gray-400">—</span>
+                          <span className="text-xs text-slate-400">—</span>
                         )}
                       </div>
                     </TableCell>
-                    <TableCell className="text-xs text-gray-600">
+                    <TableCell className="text-xs text-slate-600 dark:text-slate-300">
                       <div>Gửi: {row.firstSubmittedAt ? formatDateTime(row.firstSubmittedAt) : '—'}</div>
                       {row.dueAt && <div>Hạn: {formatDateTime(row.dueAt)}</div>}
                     </TableCell>
@@ -467,7 +605,7 @@ export const DashboardPage: React.FC = () => {
             </Table>
 
             {drillTotalPages > 1 && (
-              <div className="flex items-center justify-between pt-2 text-xs text-gray-600">
+              <div className="flex items-center justify-between pt-2 text-xs text-slate-600 dark:text-slate-400">
                 <span>
                   Trang {drillPage + 1} / {drillTotalPages}
                 </span>

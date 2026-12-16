@@ -6,7 +6,9 @@ import { Badge } from '@/shared/ui/Badge';
 import { Button } from '@/shared/ui/Button';
 import { Select } from '@/shared/ui/Select';
 import { Alert } from '@/shared/ui/Alert';
+import { EmptyState3D } from '@/shared/ui/EmptyState3D';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
+import { PageHeader } from '@/shared/ui/PageHeader';
 import { ApiError } from '@/shared/api/client';
 import { formatDateTime } from '@/shared/utils/formatters';
 import { coordinationApi } from '../api/coordinationApi';
@@ -71,18 +73,18 @@ export const CoordinationPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Điều phối Admin &amp; Xử lý Sự cố</h1>
-          <p className="text-sm text-gray-500 mt-1">
-            Mỗi hồ sơ hiển thị duy nhất 01 dòng với các cờ độc lập (NEEDS_ASSIGNMENT, ROUTING_ERROR, Quá hạn SLA).
-          </p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
-          <RefreshCw className={`w-4 h-4 mr-1.5 ${isFetching ? 'animate-spin' : ''}`} />
-          Làm mới
-        </Button>
-      </div>
+      <PageHeader
+        title="Điều phối Admin & Xử lý Sự cố"
+        subtitle="Mỗi hồ sơ hiển thị duy nhất 01 dòng với các cờ độc lập (NEEDS_ASSIGNMENT, ROUTING_ERROR, Quá hạn SLA)."
+        icon={<ShieldAlert className="w-6 h-6" aria-hidden="true" />}
+        tone="amber"
+        actions={
+          <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
+            <RefreshCw className={`w-4 h-4 mr-1.5 ${isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
+            Làm mới
+          </Button>
+        }
+      />
 
       {successMessage && (
         <Alert variant="success">
@@ -171,10 +173,17 @@ export const CoordinationPage: React.FC = () => {
         {isLoading ? (
           <LoadingSpinner label="Đang tải hàng đợi điều phối..." />
         ) : items.length === 0 ? (
-          <div className="flex items-center gap-2 text-emerald-700 py-6 text-sm font-medium">
-            <CheckCircle className="w-5 h-5" />
-            Không có hồ sơ nào cần điều phối hoặc đang gặp sự cố theo bộ lọc hiện tại.
-          </div>
+          <EmptyState3D
+            variant="inbox"
+            title="Hàng đợi điều phối sạch sẽ"
+            description="Không có hồ sơ nào cần điều phối hoặc đang gặp sự cố theo bộ lọc hiện tại."
+            action={
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                <CheckCircle className="w-4 h-4" aria-hidden="true" />
+                Tất cả luồng đang vận hành bình thường
+              </span>
+            }
+          />
         ) : (
           <>
             <Table>
@@ -192,34 +201,34 @@ export const CoordinationPage: React.FC = () => {
                 {items.map((item) => (
                   <TableRow key={item.requestId}>
                     <TableCell>
-                      <div className="font-mono text-xs text-gray-500">
+                      <div className="font-mono text-xs text-slate-500 dark:text-slate-400">
                         {item.requestCode || `#${item.requestId}`}
                       </div>
-                      <div className="font-medium text-gray-900">{item.requestTitle}</div>
-                      <div className="text-xs text-gray-500">Người gửi: {item.requesterName}</div>
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">{item.requestTitle}</div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">Người gửi: {item.requesterName}</div>
                     </TableCell>
 
                     <TableCell>
-                      <div className="text-sm font-medium text-gray-800">
-                        {item.workflowName} <span className="text-xs text-gray-400">v{item.pinnedWorkflowVersionNo}</span>
+                      <div className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                        {item.workflowName} <span className="text-xs text-slate-400">v{item.pinnedWorkflowVersionNo}</span>
                       </div>
-                      <div className="text-xs text-gray-600 mt-0.5">
+                      <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                         Bước: <strong>{item.currentStepName || '—'}</strong>
                       </div>
                       {item.candidateGroupName && (
-                        <div className="text-xs text-indigo-700 mt-0.5">
+                        <div className="text-xs text-indigo-700 dark:text-indigo-300 mt-0.5">
                           Nhóm: {item.candidateGroupName}
                         </div>
                       )}
                       {item.assigneeName && (
-                        <div className="text-xs text-gray-600 mt-0.5">
+                        <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                           Đang giao: {item.assigneeName}
                         </div>
                       )}
                     </TableCell>
 
                     <TableCell>
-                      <Badge color={REQUEST_STATUS_COLORS[item.requestStatus] || 'gray'}>
+                      <Badge color={REQUEST_STATUS_COLORS[item.requestStatus] || 'gray'} dot>
                         {item.requestStatus}
                       </Badge>
                     </TableCell>
@@ -227,20 +236,20 @@ export const CoordinationPage: React.FC = () => {
                     <TableCell>
                       <div className="flex flex-wrap gap-1.5">
                         {item.needsAssignment && (
-                          <Badge color="amber">NEEDS_ASSIGNMENT</Badge>
+                          <Badge color="amber" dot>NEEDS_ASSIGNMENT</Badge>
                         )}
                         {item.hasRoutingError && (
-                          <Badge color="rose">ROUTING_ERROR</Badge>
+                          <Badge color="rose" dot>ROUTING_ERROR</Badge>
                         )}
                         {item.overdue && (
-                          <Badge color="rose">Quá hạn SLA</Badge>
+                          <Badge color="rose" dot>Quá hạn SLA</Badge>
                         )}
                       </div>
                     </TableCell>
 
                     <TableCell>
-                      <div className="flex items-center gap-1 text-xs text-gray-600">
-                        <Clock className="w-3.5 h-3.5 text-gray-400" />
+                      <div className="flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300">
+                        <Clock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
                         <span>{item.dueAt ? formatDateTime(item.dueAt) : '—'}</span>
                       </div>
                     </TableCell>
@@ -293,7 +302,7 @@ export const CoordinationPage: React.FC = () => {
             </Table>
 
             {totalPages > 1 && (
-              <div className="flex items-center justify-between pt-4 border-t border-gray-100 mt-4 text-sm text-gray-600">
+              <div className="flex items-center justify-between pt-4 border-t border-slate-200/75 dark:border-slate-700/70 mt-4 text-sm text-slate-600 dark:text-slate-400">
                 <span>
                   Trang {page + 1} / {totalPages} (Tổng {totalItems} hồ sơ)
                 </span>
