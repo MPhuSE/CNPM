@@ -34,6 +34,7 @@ public class ExecutionGraphValidator {
         if (!acyclic(draft.startStepKey(), nodes, new HashSet<>(), reachable) || reachable.size() != nodes.size())
             return error("graph.nodes", "All nodes must be reachable and the graph must be acyclic");
         validateForks(draft.startStepKey(), nodes, violations);
+        validateConditions(draft, nodes, violations);
         return violations;
     }
 
@@ -54,9 +55,7 @@ public class ExecutionGraphValidator {
             case FORK -> edges.size() >= 2 && edges.stream().allMatch(edge -> edge.isDefault())
                     && edges.stream().map(edge -> edge.to()).distinct().count() == edges.size();
             case CONDITION -> edges.size() >= 2 && edges.getLast().isDefault()
-                    && edges.stream().filter(edge -> edge.isDefault()).count() == 1
-                    && edges.stream().filter(edge -> !edge.isDefault())
-                            .allMatch(edge -> forms.isValidCondition(edge.when(), draft.formSchema()));
+                    && edges.stream().filter(edge -> edge.isDefault()).count() == 1;
             default -> edges.size() == 1 && edges.getFirst().isDefault();
         };
         if (!validEdges) errors.add(new Violation(path + ".edges", "Invalid outgoing edges for " + node.kind()));
@@ -70,6 +69,8 @@ public class ExecutionGraphValidator {
         if ((!node.checks().isEmpty() || !node.items().isEmpty() || node.inputSchema() != null || node.outputSchema() != null)
                 && node.kind() != Kind.WORK)
             errors.add(new Violation(path, "Checklist and stage forms belong to work nodes"));
+        if (node.returnSla() != null && node.kind() != Kind.WORK)
+            errors.add(new Violation(path + ".returnSla", "Return SLA applies to work nodes"));
         if (node.checks().size() > 30 || node.checks().stream().anyMatch(item -> item == null || item.isBlank() || item.length() > 200)
                 || new HashSet<>(node.checks()).size() != node.checks().size())
             errors.add(new Violation(path + ".checklist", "Checklist items must be distinct non-empty labels"));
@@ -79,10 +80,46 @@ public class ExecutionGraphValidator {
         if ((node.inputSchema() != null && !forms.isValidSchema(node.inputSchema()))
                 || (node.outputSchema() != null && !forms.isValidSchema(node.outputSchema())))
             errors.add(new Violation(path, "Invalid stage form schema"));
+        if (hasAttachments(node.inputSchema()) || hasAttachments(node.outputSchema()))
+            errors.add(new Violation(path, "Attachments belong to the request form"));
         if (node.kind() == Kind.WAIT && (node.waitSeconds() == null || node.waitSeconds() < 1 || node.waitSeconds() > 2_592_000))
             errors.add(new Violation(path + ".waitSeconds", "Wait must be between 1 second and 30 days"));
         if (node.kind() == Kind.CHILD && (node.childVersionId() == null || node.childVersionId() < 1))
             errors.add(new Violation(path + ".childVersionId", "Select a published workflow version"));
+    }
+
+    private void validateConditions(Draft draft, Map<String, Node> nodes, List<Violation> errors) {
+        nodes.forEach((key, node) -> {
+            if (node.kind() != Kind.CONDITION) return;
+            Map<String, com.fasterxml.jackson.databind.JsonNode> outputs = new HashMap<>();
+            nodes.forEach((source, step) -> {
+                if (step.kind() == Kind.WORK && step.outputSchema() != null
+                        && !reachableWithout(draft.startStepKey(), key, source, nodes, new HashSet<>())) {
+                    outputs.put(source, step.outputSchema());
+                }
+            });
+            for (int index = 0; index < node.outgoing().size() - 1; index++) {
+                if (!forms.isValidExecutionCondition(node.outgoing().get(index).when(), draft.formSchema(), outputs))
+                    errors.add(new Violation("graph.nodes." + key + ".edges[" + index + "].when",
+                            "Use a compatible form field or an output of a step completed on every incoming path"));
+            }
+        });
+    }
+
+    private boolean reachableWithout(String start, String target, String excluded, Map<String, Node> nodes,
+                                     Set<String> visited) {
+        if (start.equals(excluded) || !visited.add(start)) return false;
+        if (start.equals(target)) return true;
+        return nodes.get(start).outgoing().stream()
+                .anyMatch(edge -> reachableWithout(edge.to(), target, excluded, nodes, visited));
+    }
+
+    private boolean hasAttachments(com.fasterxml.jackson.databind.JsonNode schema) {
+        if (schema == null) return false;
+        for (var field : schema.path("fields")) {
+            if ("attachment".equals(field.path("type").asText())) return true;
+        }
+        return false;
     }
 
     private boolean acyclic(String key, Map<String, Node> nodes, Set<String> visiting, Set<String> visited) {

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
+import { useAuth } from '@/app/providers/AuthProvider';
 import { Card } from '@/shared/ui/Card';
 import { Button } from '@/shared/ui/Button';
 import { Alert } from '@/shared/ui/Alert';
@@ -12,6 +13,7 @@ import { taskApi } from '../api/taskApi';
 export function WorkCompletionPanel({ task, onComplete, onRefresh }: {
   task: TaskDetail; onComplete: () => Promise<void>; onRefresh: () => Promise<unknown>;
 }) {
+  const { user } = useAuth();
   const [items, setItems] = useState<string[]>([]);
   const [input, setInput] = useState<Record<string, unknown>>(task.stageInput ?? {});
   const [output, setOutput] = useState<Record<string, unknown>>({});
@@ -90,7 +92,7 @@ export function WorkCompletionPanel({ task, onComplete, onRefresh }: {
                   <input
                     type="checkbox"
                     checked={isChecked}
-                    disabled={!!pendingItem}
+                    disabled={!!pendingItem || (!!item.assigneeId && item.assigneeId !== user?.id)}
                     className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                     onChange={(event) => {
                       const change = { number: item.number, complete: event.target.checked };
@@ -98,7 +100,7 @@ export function WorkCompletionPanel({ task, onComplete, onRefresh }: {
                       workItem.mutate(change);
                     }}
                   />
-                  <span>{item.label}</span>
+                  <span>{item.label}{item.assigneeName && ` · ${item.assigneeName}`}</span>
                 </label>
               );
             })}

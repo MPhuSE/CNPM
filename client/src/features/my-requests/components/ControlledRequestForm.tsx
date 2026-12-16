@@ -4,6 +4,7 @@ import { Input } from '@/shared/ui/Input';
 import { Select } from '@/shared/ui/Select';
 import { formatVND } from '@/shared/utils/formatters';
 import { ExternalLink } from 'lucide-react';
+import { AttachmentField, type AttachmentContext } from './AttachmentField';
 
 interface ControlledRequestFormProps {
   schema: FormSchema;
@@ -11,6 +12,7 @@ interface ControlledRequestFormProps {
   onChange?: (key: string, value: any) => void;
   readOnly?: boolean;
   errors?: Record<string, string>;
+  attachments?: AttachmentContext;
 }
 
 export const ControlledRequestForm: React.FC<ControlledRequestFormProps> = ({
@@ -19,6 +21,7 @@ export const ControlledRequestForm: React.FC<ControlledRequestFormProps> = ({
   onChange,
   readOnly = false,
   errors = {},
+  attachments,
 }) => {
   if (!schema?.fields || schema.fields.length === 0) {
     return <p className="text-sm text-gray-500 italic">Quy trình không có biểu mẫu nhập liệu.</p>;
@@ -28,6 +31,13 @@ export const ControlledRequestForm: React.FC<ControlledRequestFormProps> = ({
     const val = values[field.key] ?? '';
     const error = errors[field.key];
     const fieldId = `field-${field.key}`;
+    if (field.type === 'attachment') {
+      return <div key={field.key}>
+        <AttachmentField fieldKey={field.key} label={field.label} value={val} context={attachments}
+          onChange={readOnly ? undefined : (files) => onChange?.(field.key, files)} />
+        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      </div>;
+    }
 
     if (readOnly) {
       let displayVal: React.ReactNode = val;

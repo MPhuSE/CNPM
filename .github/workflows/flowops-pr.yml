@@ -1,0 +1,126 @@
+name: FlowOps PR checks
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: flowops
+          POSTGRES_PASSWORD: flowops_ci
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U flowops"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      FLOWOPS_TEST_POSTGRES_URL: jdbc:postgresql://localhost:5432/postgres
+      FLOWOPS_TEST_POSTGRES_USER: flowops
+      FLOWOPS_TEST_POSTGRES_PASSWORD: flowops_ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: bash ./mvnw --batch-mode --no-transfer-progress verify
+        working-directory: server
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install 'moto[server]==5.2.7'
+      - run: npm ci
+        working-directory: client
+      - run: npx playwright install --with-deps chromium
+        working-directory: client
+      - name: Test the API and attachment flow
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5432/flowops_e2e
+          SPRING_DATASOURCE_USERNAME: flowops
+          SPRING_DATASOURCE_PASSWORD: flowops_ci
+          SPRING_JPA_SHOW_SQL: 'false'
+          LOGGING_LEVEL_ORG_HIBERNATE_SQL: WARN
+          FLOWOPS_CORS_ORIGINS: http://localhost:5173
+          FLOWOPS_LOGIN_IP_LIMIT: '200'
+          FLOWOPS_ATTACHMENTS_BUCKET: flowops-e2e
+          FLOWOPS_ATTACHMENTS_ENDPOINT: http://127.0.0.1:5000
+          FLOWOPS_ATTACHMENTS_REGION: us-east-1
+          AWS_ACCESS_KEY_ID: local-ci
+          AWS_SECRET_ACCESS_KEY: local-ci
+          FLOWOPS_E2E_ATTACHMENTS: 'true'
+          FLOWOPS_E2E_VIDEO: 'off'
+          FLOWOPS_E2E_ADMIN_USER: admin
+          FLOWOPS_E2E_EMPLOYEE_USER: employee
+          FLOWOPS_E2E_MANAGER_USER: manager_alice
+          FLOWOPS_E2E_FINANCE_USER: finance_bob
+          FLOWOPS_E2E_IT_USER: it_charlie
+        run: |
+          set -euo pipefail
+          docker exec "$POSTGRES_CONTAINER" createdb -U flowops flowops_e2e
+          moto_server -H 127.0.0.1 -p 5000 > "$RUNNER_TEMP/flowops-s3.log" 2>&1 &
+          s3_pid=$!
+          trap 'kill "$s3_pid"' EXIT
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused \
+            --request PUT "$FLOWOPS_ATTACHMENTS_ENDPOINT/$FLOWOPS_ATTACHMENTS_BUCKET"
+
+          export FLOWOPS_JWT_SECRET="$(openssl rand -hex 32)"
+          java -jar server/target/flowops-server-1.0.0-SNAPSHOT.jar --server.address=127.0.0.1 \
+            > "$RUNNER_TEMP/flowops-server.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" "$s3_pid"' EXIT
+          curl --fail --silent --show-error --retry 60 --retry-delay 1 --retry-connrefused \
+            http://127.0.0.1:8080/actuator/health
+
+          demo_password="$(openssl rand -hex 18)"
+          docker exec -i "$POSTGRES_CONTAINER" psql -U flowops -d flowops_e2e -v ON_ERROR_STOP=1 <<SQL
+          CREATE EXTENSION pgcrypto;
+          UPDATE users SET password_hash = crypt('$demo_password', gen_salt('bf', 10))
+          WHERE username IN ('admin', 'employee', 'manager_alice', 'finance_bob', 'it_charlie');
+          SQL
+          for actor in ADMIN EMPLOYEE MANAGER FINANCE IT; do
+            export "FLOWOPS_E2E_${actor}_PASS=$demo_password"
+          done
+          cd client
+          npx playwright test e2e/real-api
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: flowops-api-e2e-failure
+          path: |
+            client/playwright-report
+            client/test-results
+            ${{ runner.temp }}/flowops-server.log
+            ${{ runner.temp }}/flowops-s3.log
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:smoke -- --reporter=list

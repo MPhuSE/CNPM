@@ -53,9 +53,18 @@ public class WorkflowController {
     }
 
     @GetMapping("/{id}/stages/{step}/tasks")
-    public PageResponse<WorkflowPermissions.BoardTask> stageTasks(@PathVariable long id, @PathVariable String step,
-            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
-        return permissions.stageTasks(id, step, SecurityUtils.getRequiredCurrentUserId(), page, size);
+    @org.springframework.transaction.annotation.Transactional(readOnly = true,
+            isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public org.springframework.http.ResponseEntity<?> stageTasks(@PathVariable long id, @PathVariable String step,
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) com.flowops.reporting.api.TableExport.Format format) {
+        long actor = SecurityUtils.getRequiredCurrentUserId();
+        if (format == null) return org.springframework.http.ResponseEntity.ok(permissions.stageTasks(id, step, actor, page, size));
+        var rows = com.flowops.reporting.api.TableExport.allPages(index -> permissions.stageTasks(id, step, actor, index, 100));
+        return com.flowops.reporting.api.TableExport.write(format, "workflow-tasks",
+                com.flowops.reporting.api.TableExport.row("ID nhiệm vụ", "ID hồ sơ", "Tiêu đề", "Người xử lý", "Phân công", "Hạn"),
+                rows.stream().map(row -> com.flowops.reporting.api.TableExport.row(row.id(), row.requestId(),
+                        row.title(), row.assignee(), row.assignmentState(), row.dueAt())).toList());
     }
 
     @GetMapping("/{id}/permissions")

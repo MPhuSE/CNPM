@@ -88,15 +88,15 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
                 type="button"
                 aria-pressed={isSelected}
                 onClick={() => setSelectedRevisionId(rev.id)}
-                className={`w-full text-left p-3 rounded-xl border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                className={`w-full text-left p-3.5 rounded-2xl border transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                   isSelected
-                    ? 'bg-indigo-50/70 border-indigo-300 ring-1 ring-indigo-200'
-                    : 'bg-gray-50 border-gray-200 hover:bg-gray-100/70'
+                    ? 'surface-3d ring-2 ring-indigo-500/60 border-indigo-300 dark:border-indigo-500/60'
+                    : 'bg-slate-50/75 dark:bg-slate-800/45 border-slate-200/80 dark:border-slate-700/70 hover:bg-white dark:hover:bg-slate-800/70'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-gray-900 flex items-center gap-1.5">
-                    <History className="w-3.5 h-3.5 text-indigo-600" />
+                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    <History className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                     Revision #{rev.revisionNo}
                   </span>
                   <div className="flex items-center gap-1">
@@ -112,10 +112,10 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
                   </div>
                 </div>
 
-                <div className="text-xs text-gray-600 mt-1">
+                <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">
                   Gửi bởi: <span className="font-medium">{rev.submittedByName}</span>
                 </div>
-                <div className="text-[11px] text-gray-400 mt-0.5">{formatDateTime(rev.submittedAt)}</div>
+                <div className="text-[11px] font-mono text-slate-400 dark:text-slate-500 mt-0.5">{formatDateTime(rev.submittedAt)}</div>
 
                 <div className="mt-2 flex flex-wrap gap-1">
                   {rev.revisionNo === 1 ? (
@@ -149,14 +149,14 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
         <div className="lg:col-span-2">
           {selectedSummary && (
             <div
-              className="rounded-xl border border-gray-200 bg-gray-50/60 p-4 space-y-4"
+              className="rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-4"
               data-testid="readonly-revision-viewer"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-gray-200">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200/80 dark:border-slate-700/70">
                 <div>
                   <div className="flex items-center gap-2">
-                    <Eye className="w-4 h-4 text-gray-600" />
-                    <h4 className="text-sm font-bold text-gray-900">
+                    <Eye className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+                    <h4 className="font-heading text-sm font-bold text-slate-900 dark:text-slate-100">
                       Snapshot Revision #{selectedSummary.revisionNo}
                     </h4>
                     <Badge color="slate" size="sm">
@@ -164,7 +164,7 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
                       {isHistorical ? 'Lịch sử · Không thể chỉnh sửa' : 'Đã gửi · Chỉ đọc'}
                     </Badge>
                   </div>
-                  <p className="text-xs text-gray-500 mt-0.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                     {selectedSummary.resumeStepName
                       ? `Bước xử lý: ${selectedSummary.resumeStepName}`
                       : 'Dữ liệu snapshot đã khóa bất biến trong request_revisions'}
@@ -181,8 +181,8 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
               </div>
 
               {selectedSummary.reason && (
-                <div className="text-xs bg-white border border-gray-200 rounded-lg p-3 text-gray-700">
-                  <span className="font-semibold text-gray-900">Lý do gửi lại: </span>
+                <div className="text-xs bg-white/95 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-slate-700 dark:text-slate-200">
+                  <span className="font-semibold text-slate-900 dark:text-white">Lý do gửi lại: </span>
                   {selectedSummary.reason}
                 </div>
               )}
@@ -190,11 +190,12 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
               {isDetailLoading ? (
                 <LoadingSpinner label="Đang tải snapshot revision..." />
               ) : resolvedFormData ? (
-                <div className="bg-white rounded-lg border border-gray-200 p-4 pointer-events-auto">
+                <div className="bg-white/95 dark:bg-slate-900/90 rounded-xl border border-slate-200/80 dark:border-slate-700/70 p-4 pointer-events-auto">
                   {/* ALWAYS readOnly={true}: historical & submitted revisions must never be editable */}
                   <ControlledRequestForm
                     schema={resolvedSchema}
                     values={resolvedFormData}
+                    attachments={{ requestId, revisionId: selectedSummary.id }}
                     readOnly={true}
                   />
                 </div>
@@ -208,15 +209,15 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
 
               {/* Effective / Inherited Approvals for this revision */}
               {effectiveApprovals.length > 0 && (
-                <div className="bg-white rounded-lg border border-gray-200 p-3 space-y-2">
-                  <div className="text-xs font-semibold text-gray-700">
+                <div className="bg-white/95 dark:bg-slate-900/85 rounded-xl border border-slate-200/80 dark:border-slate-700/70 p-3.5 space-y-2">
+                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                     Quyết định duyệt hiệu lực trên Revision #{selectedSummary.revisionNo}
                   </div>
                   <div className="space-y-1.5">
                     {effectiveApprovals.map((app) => (
                       <div
                         key={`${app.workflowStepId}-${app.sourceTaskId}`}
-                        className="flex items-center justify-between text-xs text-gray-600 bg-gray-50 px-2.5 py-1.5 rounded"
+                        className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/70 px-3 py-2 rounded-lg"
                       >
                         <span>
                           Bước: <strong>{app.stepName || app.stepKey || app.workflowStepId}</strong> (Task #{app.sourceTaskId})

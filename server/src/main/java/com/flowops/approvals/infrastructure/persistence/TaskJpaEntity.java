@@ -63,6 +63,12 @@ public class TaskJpaEntity extends BaseEntity {
     @Column(nullable = false, length = 20)
     private TaskStatus status = TaskStatus.PENDING;
 
+    @Column(name = "delegation_id")
+    private Long delegationId;
+
+    public Long getDelegationId() { return delegationId; }
+    public void setDelegationId(Long delegationId) { this.delegationId = delegationId; }
+
     @Enumerated(EnumType.STRING)
     @Column(name = "action_taken", length = 30)
     private TaskAction actionTaken;

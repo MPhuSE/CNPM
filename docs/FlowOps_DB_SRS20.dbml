@@ -1,6 +1,6 @@
 // FlowOps DB 2.0 DRAFT - synchronized with supplied SRS 2.0
 // Historical 21-table baseline. Current design: docs/FlowOps_System_Design.md.
-// Runtime schema: server/src/main/resources/db/migration (V1-V11).
+// Runtime schema: server/src/main/resources/db/migration (V1-V21).
 // Paste all content into https://dbdiagram.io
 // Diagram source, NOT a complete production migration.
 // See document for partial indexes, checks, immutable guards and transactions.

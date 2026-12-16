@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { SlaCalendar } from '@/shared/types/workflow';
+import { SlaCalendarEditor } from './SlaCalendarEditor';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/shared/api/client';
@@ -45,8 +47,7 @@ interface EditorFormState {
   category: string;
   changeNote: string;
   formSchemaJson: string;
-  affectsApproval: boolean;
-  nonmaterialEnabled: boolean;
+  slaCalendar: SlaCalendar | null;
   steps: WorkflowStepItem[];
 }
 
@@ -167,8 +168,7 @@ function syncStepsIntoSchemaJson(schemaJson: string, steps: WorkflowStepItem[]):
 
 function buildFormFromVersion(
   ver: any,
-  workflowName: string,
-  dec01Confirmed: boolean
+  workflowName: string
 ): EditorFormState {
   let formattedSchema = DEFAULT_SCHEMA;
   let parsedSteps: WorkflowStepItem[] = [];
@@ -206,8 +206,7 @@ function buildFormFromVersion(
     category: ver?.category ?? 'General',
     changeNote: ver?.changeNote ?? '',
     formSchemaJson: formattedSchema,
-    affectsApproval: Boolean(ver?.affectsApproval),
-    nonmaterialEnabled: dec01Confirmed ? Boolean(ver?.nonmaterialEnabled) : false,
+    slaCalendar: ver?.slaCalendar ?? null,
     steps: parsedSteps,
   };
 }
@@ -295,12 +294,40 @@ function validateStepsAndBranches(steps: WorkflowStepItem[]): ValidationViolatio
   return list;
 }
 
+function ApprovalFieldSettings({ schemaJson, disabled, onChange }: {
+  schemaJson: string;
+  disabled: boolean;
+  onChange: (json: string) => void;
+}) {
+  let schema: { fields?: { key: string; label: string; affectsApproval?: boolean }[] };
+  try {
+    schema = JSON.parse(schemaJson);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(schema?.fields) || !schema.fields.length) return null;
+  const fields = schema.fields;
+  return <fieldset className="space-y-2">
+    <legend className="text-sm font-medium">Trường ảnh hưởng phê duyệt</legend>
+    {fields.map((field, index) => field && typeof field.key === 'string' && (
+      <label key={index} className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={field.affectsApproval !== false} disabled={disabled}
+          onChange={(event) => onChange(JSON.stringify({
+            ...schema,
+            fields: fields.map((item, row) => row === index
+              ? { ...item, affectsApproval: event.target.checked } : item),
+          }, null, 2))} />
+        {field.label || field.key}
+      </label>
+    ))}
+  </fieldset>;
+}
+
 export const WorkflowEditorPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const dec01Confirmed = false;
 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -314,8 +341,7 @@ export const WorkflowEditorPage: React.FC = () => {
     category: 'General',
     changeNote: '',
     formSchemaJson: DEFAULT_SCHEMA,
-    affectsApproval: false,
-    nonmaterialEnabled: false,
+    slaCalendar: null,
     steps: [],
   });
 
@@ -364,10 +390,10 @@ export const WorkflowEditorPage: React.FC = () => {
     if (hydratedVersionKeyRef.current === versionKey) return;
 
     hydratedVersionKeyRef.current = versionKey;
-    setFormState(buildFormFromVersion(activeVersion, workflow.name, dec01Confirmed));
+    setFormState(buildFormFromVersion(activeVersion, workflow.name));
     setError(null);
     setViolations([]);
-  }, [workflow, activeVersion, dec01Confirmed]);
+  }, [workflow, activeVersion]);
 
   const publishMutation = useMutation({
     mutationFn: (versionId: string) =>
@@ -400,6 +426,7 @@ export const WorkflowEditorPage: React.FC = () => {
         body: JSON.stringify({
           lockVersion: activeVersion.lockVersion,
           formSchema: JSON.parse(payload.formSchemaJson),
+          slaCalendar: payload.slaCalendar,
           startStepKey: payload.steps.some((step) => step.stepKey === activeVersion.startStepKey)
             ? activeVersion.startStepKey : payload.steps[0]?.stepKey.trim(),
           changeNote: payload.changeNote,
@@ -1174,38 +1201,14 @@ export const WorkflowEditorPage: React.FC = () => {
                   ))}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-6 pt-1">
-                  <label className="flex items-center gap-2 text-sm text-gray-700">
-                    <input
-                      type="checkbox"
-                      checked={formState.affectsApproval}
-                      disabled={!isDraftEditable || saveDraftMutation.isPending}
-                      onChange={(e) =>
-                        handleFieldChange('affectsApproval', e.target.checked)
-                      }
-                    />
-                    <span>affectsApproval</span>
-                  </label>
-
-                  <label
-                    className="flex items-center gap-2 text-sm text-gray-700"
-                    title={!dec01Confirmed ? 'Khóa chờ xác nhận DEC01' : undefined}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={dec01Confirmed ? formState.nonmaterialEnabled : false}
-                      disabled={
-                        !isDraftEditable ||
-                        !dec01Confirmed ||
-                        saveDraftMutation.isPending
-                      }
-                      onChange={(e) =>
-                        handleFieldChange('nonmaterialEnabled', e.target.checked)
-                      }
-                    />
-                    <span>nonmaterial (chờ DEC01)</span>
-                  </label>
-                </div>
+                <ApprovalFieldSettings
+                  schemaJson={formState.formSchemaJson}
+                  disabled={!isDraftEditable || saveDraftMutation.isPending}
+                  onChange={(json) => handleFieldChange('formSchemaJson', json)}
+                />
+                <SlaCalendarEditor calendar={formState.slaCalendar}
+                  disabled={!isDraftEditable || saveDraftMutation.isPending}
+                  onChange={(calendar) => handleFieldChange('slaCalendar', calendar)} />
 
                 {isDraftEditable && (
                   <div className="pt-2">

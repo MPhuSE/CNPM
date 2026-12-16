@@ -36,9 +36,10 @@ export interface TaskDetail extends TaskSummary {
   formData: Record<string, any>;
   formSchema?: FormSchema | null;
   allowRequestChanges: boolean;
-  allowedActions: ('CLAIM' | 'APPROVE' | 'REJECT' | 'REQUEST_CHANGES' | 'COMPLETE_WORK' | 'VIEW')[];
+  allowedActions: ('CLAIM' | 'APPROVE' | 'REJECT' | 'REQUEST_CHANGES' | 'COMPLETE_WORK'
+    | 'RETURN_PREVIOUS_STAGE' | 'ASSIGN_WORK_ITEMS' | 'HANDLE_WORK_ITEMS' | 'VIEW')[];
   actionLockReason?: string | null;
   work?: { checklist?: string[]; inputSchema?: FormSchema; outputSchema?: FormSchema } | null;
   stageInput?: Record<string, unknown> | null;
-  workItems?: { number: number; label: string; complete: boolean }[];
+  workItems?: { number: number; label: string; complete: boolean; assigneeId?: string; assigneeName?: string }[];
 }

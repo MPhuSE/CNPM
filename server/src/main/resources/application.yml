@@ -6,6 +6,10 @@ server:
 spring:
   application:
     name: flowops-server
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 11MB
   profiles:
     active: dev
   datasource:
@@ -30,6 +34,15 @@ spring:
     locations: classpath:db/migration
 
 flowops:
+  email:
+    enabled: ${FLOWOPS_EMAIL_ENABLED:false}
+    endpoint: ${FLOWOPS_EMAIL_ENDPOINT:}
+    token: ${FLOWOPS_EMAIL_TOKEN:}
+    from: ${FLOWOPS_EMAIL_FROM:}
+  attachments:
+    bucket: ${FLOWOPS_ATTACHMENTS_BUCKET:}
+    endpoint: ${FLOWOPS_ATTACHMENTS_ENDPOINT:}
+    region: ${FLOWOPS_ATTACHMENTS_REGION:ap-southeast-1}
   jwt:
     secret: ${FLOWOPS_JWT_SECRET}
     access-token-expiration-ms: 900000 # 15 minutes

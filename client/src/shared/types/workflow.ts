@@ -24,8 +24,17 @@ export type AssigneeType = (typeof ASSIGNEE_TYPES)[number];
 export const TARGET_TYPES = ['STEP', 'END_APPROVED'] as const;
 export type TargetType = (typeof TARGET_TYPES)[number];
 
-export const WORKFLOW_FIELD_TYPES = ['text', 'number', 'vnd', 'date', 'select', 'bool', 'url'] as const;
+export const WORKFLOW_FIELD_TYPES = ['text', 'number', 'vnd', 'date', 'select', 'bool', 'url', 'attachment'] as const;
 export type WorkflowFieldType = (typeof WORKFLOW_FIELD_TYPES)[number];
+
+export type SlaWeekday = 'MONDAY' | 'TUESDAY' | 'WEDNESDAY' | 'THURSDAY' | 'FRIDAY' | 'SATURDAY' | 'SUNDAY';
+export interface SlaCalendar {
+  zone: string;
+  opensAt: string;
+  closesAt: string;
+  weekends: SlaWeekday[];
+  holidays: string[];
+}
 
 export interface FormFieldOption {
   label: string;
@@ -50,6 +59,7 @@ export interface FormSchema {
 }
 
 export interface TransitionRuleCondition {
+  sourceStep?: string;
   field?: string;
   op?: 'EQ' | 'NE' | 'GT' | 'GTE' | 'LT' | 'LTE' | 'IN';
   value?: string | number | boolean | (string | number | boolean)[];
@@ -80,6 +90,7 @@ export interface WorkflowStep {
 }
 
 export interface WorkflowVersionDetail {
+  slaCalendar?: SlaCalendar | null;
   id: string;
   workflowDefinitionId: string;
   versionNo: number;

@@ -9,6 +9,13 @@ import java.time.Instant;
 import java.util.List;
 
 public class RequestDetailDto {
+    public record AmendmentOutcome(boolean restartRequired, String resumeStepName, String restartReason) {}
+
+    private AmendmentOutcome amendmentOutcome;
+    private List<String> routingFields;
+
+    public AmendmentOutcome getAmendmentOutcome() { return amendmentOutcome; }
+    public List<String> getRoutingFields() { return routingFields; }
     private String id;
     private String requestCode;
     private String workflowVersionId;
@@ -102,6 +109,8 @@ public class RequestDetailDto {
         public Builder status(RequestStatus status) { dto.setStatus(status); return this; }
         public Builder currentRevisionId(String id) { dto.setCurrentRevisionId(id); return this; }
         public Builder currentRevisionNo(Integer no) { dto.setCurrentRevisionNo(no); return this; }
+        public Builder amendmentOutcome(AmendmentOutcome outcome) { dto.amendmentOutcome = outcome; return this; }
+        public Builder routingFields(List<String> fields) { dto.routingFields = fields; return this; }
         public Builder formData(Object data) { dto.setFormData(data); return this; }
         public Builder workingCopyData(Object data) { dto.setWorkingCopyData(data); return this; }
         public Builder firstSubmittedAt(Instant t) { dto.setFirstSubmittedAt(t); return this; }

@@ -11,6 +11,7 @@ async function publishTemplate(api: APIRequestContext, headers: Headers, templat
   fieldKey: string;
   approvalMode?: 'SEQUENTIAL' | 'ALL' | 'ANY';
   approverIds?: string[];
+  withAttachment?: boolean;
   handoff?: { targetVersionId: string; fieldMapping: Record<string, string> };
 }) {
   const definition = await api.post('/api/v1/workflows', {
@@ -28,11 +29,14 @@ async function publishTemplate(api: APIRequestContext, headers: Headers, templat
   const saved = await api.patch(`/api/v1/workflow-versions/${versionId}`, {
     headers, data: {
       lockVersion, handoff: template.handoff,
-      formSchema: { fields: [{ key: template.fieldKey, label: 'Thiết bị', type: 'text', required: true }] },
+      formSchema: { fields: [
+        { key: template.fieldKey, label: 'Thiết bị', type: 'text', required: true },
+        ...(template.withAttachment ? [{ key: 'receipts', label: 'Chứng từ', type: 'attachment', affectsApproval: false }] : []),
+      ] },
       startStepKey: 'START',
       steps: [
         { stepKey: 'START', stepName: 'Xử lý', displayOrder: 1, assigneeType: 'USER',
-          assigneeUserId: template.assigneeId, slaHours: 24 },
+          assigneeUserId: template.assigneeId, slaHours: 24, allowRequestChanges: template.withAttachment },
         { stepKey: 'END', stepName: 'Kết thúc', displayOrder: 2, assigneeType: 'REQUESTER_MANAGER' },
       ],
       transitions: [], graph: { nodes: { START: { ...start, edges: [{ to: 'END' }] }, END: { kind: 'END', edges: [] } } },
@@ -47,6 +51,7 @@ async function publishTemplate(api: APIRequestContext, headers: Headers, templat
 }
 
 test('@real-api BPM bàn giao đề xuất sang Workflow và hiển thị kết quả', async ({ page, request }) => {
+  const withAttachment = process.env.FLOWOPS_E2E_ATTACHMENTS === 'true';
   const actors = ['admin', 'employee', 'manager', 'it'] as const;
   test.skip(actors.some((actor) => !getRealCredentials(actor)), 'Cần tài khoản kiểm thử API thật.');
   const admin = await getRealApiHeaders(request, 'admin');
@@ -59,7 +64,7 @@ test('@real-api BPM bàn giao đề xuất sang Workflow và hiển thị kết 
   });
   const source = await publishTemplate(request, admin, {
     kind: 'REQUEST', name: `Mua thiết bị ${randomUUID()}`, assigneeId: await idOf(manager), fieldKey: 'item',
-    handoff: { targetVersionId: target.versionId, fieldMapping: { equipment: 'item' } },
+    handoff: { targetVersionId: target.versionId, fieldMapping: { equipment: 'item' } }, withAttachment,
   });
   const command = (headers: Headers) => ({ ...headers, 'Idempotency-Key': randomUUID() });
   const title = `Mua màn hình ${randomUUID()}`;
@@ -68,14 +73,55 @@ test('@real-api BPM bàn giao đề xuất sang Workflow và hiển thị kết 
   });
   expect(draft.status()).toBe(201);
   const { id, requestVersion, editVersion } = await draft.json();
+  const upload = async (name: string) => {
+    const buffer = Buffer.from(`%PDF-1.7\n% ${name}\n%%EOF\n`, 'utf-8');
+    const uploaded = await request.post(`/api/v1/requests/${id}/attachments`, { headers: employee,
+      multipart: { field: 'receipts', file: { name, mimeType: 'application/pdf', buffer } },
+    });
+    expect(uploaded.status(), await uploaded.text()).toBe(201);
+    return { reference: await uploaded.json(), buffer };
+  };
+  const original = withAttachment ? await upload('chung-tu.pdf') : null;
   const edit = await request.patch(`/api/v1/requests/${id}/draft`, {
-    headers: employee, data: { requestVersion, editVersion, formData: { item: 'Màn hình' } },
+    headers: employee, data: { requestVersion, editVersion, formData: {
+      item: 'Màn hình', ...(original ? { receipts: [original.reference] } : {}),
+    } },
   });
   const saved = await edit.json();
   expect((await request.post(`/api/v1/requests/${id}/submit`, {
     headers: command(employee), data: { requestVersion: saved.requestVersion, editVersion: saved.editVersion },
   })).status()).toBe(200);
-  const task = await getAssignedTask(request, manager, id);
+  let task = await getAssignedTask(request, manager, id);
+  if (original) {
+    const submittedRevision = task.revisionId;
+    const download = `/api/v1/requests/${id}/attachments/${original.reference.id}?revisionId=${submittedRevision}`;
+    expect((await request.get(download, { headers: it })).status()).toBe(404);
+    expect((await request.get(download, { headers: manager })).status()).toBe(200);
+    expect((await request.post(`/api/v1/tasks/${task.id}/decisions`, {
+      headers: command(manager), data: { action: 'REQUEST_CHANGES', reason: 'Bổ sung biên bản',
+        taskVersion: task.taskVersion, requestVersion: task.requestVersion, revisionId: task.revisionId },
+    })).status()).toBe(200);
+    const second = await upload('bien-ban.pdf');
+    const detail = await (await request.get(`/api/v1/requests/${id}`, { headers: employee })).json();
+    const amended = await request.patch(`/api/v1/requests/${id}/edit`, {
+      headers: employee, data: { requestVersion: detail.requestVersion, editVersion: detail.editVersion,
+        formData: { item: 'Màn hình', receipts: [original.reference, second.reference] } },
+    });
+    expect(amended.status(), await amended.text()).toBe(200);
+    const amendedDetail = await amended.json();
+    const resubmitted = await request.post(`/api/v1/requests/${id}/resubmit`, {
+      headers: command(employee), data: { requestVersion: amendedDetail.requestVersion, editVersion: amendedDetail.editVersion,
+        baseRevisionId: submittedRevision },
+    });
+    expect(resubmitted.status(), await resubmitted.text()).toBe(200);
+    const revision = await resubmitted.json();
+    expect(revision.amendmentOutcome).toMatchObject({ restartRequired: false, resumeStepName: 'Xử lý' });
+    expect(await (await request.get(download, { headers: employee })).body()).toEqual(original.buffer);
+    const latest = await request.get(`/api/v1/requests/${id}/attachments/${original.reference.id}?revisionId=${revision.currentRevisionId}`,
+      { headers: employee });
+    expect(await latest.body()).toEqual(original.buffer);
+    task = await getAssignedTask(request, manager, id);
+  }
   expect((await request.post(`/api/v1/tasks/${task.id}/decisions`, {
     headers: command(manager), data: { action: 'APPROVE', taskVersion: task.taskVersion,
       requestVersion: task.requestVersion, revisionId: task.revisionId },

@@ -1,80 +1,32 @@
-# Quy ước Bằng chứng Nghiệm thu Kiểm thử E2E (E2E Test Evidence Convention)
+# FlowOps V21 — Kiểm thử trình duyệt và bằng chứng
 
-Trong bản hiện hành, ảnh chạy tự động lưu mặc định dưới `client/test-results/evidence/`. Đặt `FLOWOPS_E2E_EVIDENCE_DIR` khi cần xuất ảnh sang nơi khác. Bộ test hiện có hai thư mục `client/e2e/smoke/` và `client/e2e/real-api/`. Xem [cách chạy](../README.md#kiểm-thử) và [kết quả gần nhất](release_acceptance_report.md).
+Playwright dùng hai nhóm ca. Smoke kiểm tra giao diện với API mô phỏng. Nhóm `real-api` dùng giao diện, backend và PostgreSQL thật. Biến thể chứng từ gọi một bucket S3 riêng hoặc dịch vụ giả lập tương thích S3.
 
-## Quy ước Sprint 1 lưu để truy vết
+## Chạy
 
-## 1. Mục đích và Quy chuẩn Evidence
+Trong `client`, cài phụ thuộc bằng `npm ci` và trình duyệt bằng `npx playwright install chromium`.
 
-Quy ước này định nghĩa cấu trúc lưu trữ và cách thức thu thập các bằng chứng kiểm thử (Evidence Artifacts) nhằm phục vụ việc nghiệm thu Pull Request (PR) và cập nhật tiến độ Jira cho Sprint 1 (Ticket `SCRUM-15` & `SCRUM-84`).
+| Lệnh | Phạm vi |
+|---|---|
+| `npm run test:smoke` | Tương tác giao diện với dữ liệu và phản hồi API mô phỏng. |
+| `npx playwright test e2e/real-api` | Các ca API thật. |
+| `npm run test:e2e` | Cả smoke và API thật. |
+| `npm run test:report` | Mở báo cáo HTML đã sinh. |
 
-### 1.1. Thư mục lưu trữ bằng chứng
-* **Thư mục ảnh chụp màn hình nghiệm thu (Evidence Screenshots):** `client/e2e-evidence/`.
-* **Thư mục Báo cáo kiểm thử HTML (HTML Report):** `client/playwright-report/`.
-* **Thư mục Trace / Video / Kết quả chi tiết:** `client/test-results/`.
+Mặc định Playwright mở Vite tại `http://localhost:5173`, chuyển `/api` tới backend tại cổng 8080. Đặt `FLOWOPS_DEV_API_TARGET` nếu backend chạy trên cổng khác. Nếu đã chạy frontend ở địa chỉ khác, đặt `FLOWOPS_E2E_BASE_URL` và cho phép đúng origin đó trên backend. Có thể đặt `FLOWOPS_E2E_BROWSER_CHANNEL=msedge` để dùng Edge đã cài và `FLOWOPS_E2E_VIDEO=off` để tắt ghi video.
 
----
+## Chuẩn bị API thật
 
-### 1.2. Quy tắc đặt tên tệp ảnh Evidence
-Mọi ảnh chụp màn hình bằng chứng nghiệm thu tự động phải tuân thủ đúng cú pháp chuẩn:
-```text
-[MÃ_TICKET]_[SỐ_THỨ_TỰ]_[TÊN_HÀNH_ĐỘNG]_[TRẠNG_THÁI].png
-```
+1. Chạy backend V21 với cơ sở dữ liệu kiểm thử và tài khoản mẫu đã được cấp mật khẩu. Các ca tạo mẫu, hồ sơ và tác vụ trong cơ sở dữ liệu đó.
+2. Đặt hai biến `FLOWOPS_E2E_<VAI_TRÒ>_USER` và `FLOWOPS_E2E_<VAI_TRÒ>_PASS` cho `ADMIN`, `EMPLOYEE`, `MANAGER`, `FINANCE`, `IT`. Kiểm tra số ca bỏ qua trong báo cáo. Thiếu thông tin đăng nhập có thể khiến ca API thật bị bỏ qua.
+3. Bật `FLOWOPS_E2E_ATTACHMENTS=true` để chạy nhánh tệp của ca bàn giao. Backend cần bucket riêng còn truy cập được và quyền đọc/ghi. CI tạo bucket bằng Moto để kiểm tra API S3; staging dùng kho của môi trường đích.
+4. Ca API thật đăng nhập nhiều lần từ cùng IP. Trên backend kiểm thử riêng, có thể dùng `FLOWOPS_LOGIN_IP_LIMIT=200` để tránh bộ test tự chạm giới hạn. Kiểm tra chính sách giới hạn mặc định trong các test backend về xác thực.
 
-* **Danh sách 6 bằng chứng kiểm thử chuẩn của Sprint 1 (`SCRUM-84`):**
-  1. `SCRUM-84_01_inbox_tabs_view_PASS.png`: Xác minh Hộp thư hiển thị đủ 2 tab Cá nhân và Nhóm.
-  2. `SCRUM-84_02_inbox_group_tab_PASS.png`: Xác minh chuyển tab Nhiệm vụ nhóm và trạng thái Chờ nhận việc (`GROUP_OPEN`).
-  3. `SCRUM-84_03_task_detail_snapshot_PASS.png`: Xác minh chi tiết Snapshot hồ sơ và bộ 3 nút hành động.
-  4. `SCRUM-84_04_needs_assignment_alert_PASS.png`: Xác minh cảnh báo missing assignment (`NEEDS_ASSIGNMENT`).
-  5. `SCRUM-84_05_claim_task_success_PASS.png`: Xác minh nút Claim biến mất và mở quyền Chấp thuận sau khi nhận việc.
-  6. `SCRUM-84_06_reject_reason_validation_PASS.png`: Xác minh Modal bắt buộc nhập lý do khi Từ chối hồ sơ.
+## Lưu bằng chứng
 
----
+- Test artifacts mặc định nằm trong `client/test-results/`. Báo cáo HTML ở `client/playwright-report/`. Dùng `FLOWOPS_E2E_EVIDENCE_DIR` để đổi chỗ lưu ảnh đính kèm phục vụ nghiệm thu.
+- Mỗi lần nghiệm thu, lưu bản mã, môi trường, migration cuối cùng, lệnh, số ca đạt/lỗi/bỏ qua và liên kết report hoặc trace. Ghi rõ S3 mô phỏng hay hạ tầng thật.
+- Tên ảnh nên nêu ca, thao tác và kết quả. Gắn bảng số liệu tải, sao lưu và khôi phục với đúng bản mã và môi trường đã chạy.
+- Dùng dữ liệu thử trong ảnh và trace. Trước khi chia sẻ, kiểm tra các tệp không chứa thông tin xác thực hoặc hồ sơ thật.
 
-### 1.3. Quy chuẩn đặt tên Test Step bằng tiếng Việt (Test Steps Standard)
-Nhằm giúp Báo cáo HTML trực quan, dễ hiểu đối với toàn bộ thành viên nhóm, Giảng viên và Product Owner, tất cả các ca kiểm thử E2E phải được bọc trong hàm `test.step()` có đánh số thứ tự rõ ràng bằng tiếng Việt:
-
-```typescript
-await test.step('Chuẩn bị: Đăng nhập hệ thống với quyền Người duyệt (Approver)', async () => { ... });
-await test.step('Bước 1: Điều hướng vào trang Hộp thư duyệt (/inbox)', async () => { ... });
-await test.step('Bước 2: Kiểm tra tiêu đề trang "Hộp thư duyệt"', async () => { ... });
-await test.step('Bước 3: Chụp ảnh màn hình lưu bằng chứng nghiệm thu (Evidence)', async () => { ... });
-```
-
----
-
-## 2. Quy tắc xử lý các ca chưa có API Backend (Pending Policy)
-
-Tuân thủ nghiêm ngặt nguyên tắc nghiệm thu của vé **SCRUM-15**:
-> *"Chạy smoke trên môi trường test; case chưa có API đánh dấu pending, không ghi pass."*
-
-* **Quy định triển khai:**
-  1. Tuyệt đối **không được tạo mock giả vờ để ép test pass** đối với các tính năng backend chưa được TV1 / TV3 bàn giao.
-  2. Các ca kiểm thử liên quan đến chức năng chưa có API được tổ chức riêng tại thư mục `client/e2e/pending/` và sử dụng cờ **`test.fixme()`**.
-  3. Tất cả 4 ca pending (`[PENDING-01]` đến `[PENDING-04]`) đã được thiết kế sẵn khung kịch bản từng bước (Step tiếng Việt) theo hướng tiếp cận *Spec-First Testing*, sẵn sàng kích hoạt ngay khi Backend bàn giao ở Sprint 2:
-     - `[PENDING-01]`: Xuất bản quy trình v2 và kiểm tra tính bất biến (FR04, FR07, AT08).
-     - `[PENDING-02]`: Admin điều phối reassign task sự cố qua API `/coordination` (FR15, AT11).
-     - `[PENDING-03]`: Kiểm tra lưu vết Audit Log bất biến vào CSDL (FR20, AT13).
-     - `[PENDING-04]`: Background Scheduler quét kiểm tra SLA quá hạn (FR18, AT12).
-
-* **Chỉ số kết quả chuẩn mực của Sprint 1:**
-  - **Smoke Tests:** `6 passed`
-  - **Backend Pending Tests:** `4 skipped / fixme (pending)`
-  - **Failed:** `0 failed`
-
----
-
-## 3. Hướng dẫn các lệnh chạy kiểm thử
-
-Chạy các lệnh sau từ thư mục `client/`:
-
-```powershell
-# 1. Chạy bộ Smoke Test nhanh
-npm run test:smoke
-
-# 2. Chạy toàn bộ Test Suites (Bao gồm cả các ca Smoke và 4 ca Pending)
-npm run test:e2e
-
-# 3. Mở giao diện xem Báo cáo HTML trực quan trên trình duyệt
-npm run test:report
-```
+[GitHub Actions](../.github/workflows/flowops-pr.yml) · [Ma trận nghiệm thu](Approved_Plan_Acceptance.md) · [Báo cáo V21](release_acceptance_report.md)

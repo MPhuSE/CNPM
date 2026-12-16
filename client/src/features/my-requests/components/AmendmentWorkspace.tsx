@@ -10,7 +10,6 @@ import {
   formatFieldValueForDiff,
 } from '../utils/revisionDiff';
 import { RequestDetail, RequestRevisionDetail, RequestWorkingCopy } from '@/shared/types/request';
-import { OPEN_POLICY_DECISIONS } from '@/shared/constants/sprint3Context';
 import { AlertTriangle, ArrowRight, FileDiff, Info, Save, Send } from 'lucide-react';
 
 interface AmendmentWorkspaceProps {
@@ -56,8 +55,8 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
   );
 
   const diffs = useMemo(
-    () => computeFormDiff(request.formSchema, baseFormData, formData),
-    [request.formSchema, baseFormData, formData]
+    () => computeFormDiff(request.formSchema, baseFormData, formData, request.routingFields),
+    [request.formSchema, baseFormData, formData, request.routingFields]
   );
 
   const impact = useMemo(
@@ -124,12 +123,6 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
           <div className="space-y-1.5 text-xs">
             <p>{impact.reasonSummary}</p>
             <p>{impact.workflowImpact}</p>
-            <div className="flex items-center gap-2 pt-1 text-blue-900 font-medium">
-              <Badge color="blue" size="sm">
-                {OPEN_POLICY_DECISIONS.DEC01.tag} DEC01
-              </Badge>
-              <span>{impact.policyNote}</span>
-            </div>
           </div>
         </Alert>
       )}
@@ -155,7 +148,7 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
             </div>
             <div className="flex flex-wrap gap-1.5">
               {request.formSchema.fields.map((f) => {
-                const isMaterial = f.affectsApproval !== false;
+                const isMaterial = f.affectsApproval !== false || request.routingFields?.includes(f.key);
                 return (
                   <Badge key={f.key} color={isMaterial ? 'amber' : 'blue'} size="sm">
                     {f.label}: {isMaterial ? 'Material' : 'Non-material [TBD-OPEN]'}
@@ -168,6 +161,7 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
 
         <ControlledRequestForm
           schema={request.formSchema}
+          attachments={{ requestId: request.id }}
           values={formData}
           onChange={onFormChange}
           readOnly={!canEdit}
@@ -380,11 +374,10 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
               Giải thích quyết định Restart / Continue (Server là nguồn quyết định chính thức)
             </span>
             <Badge color={impact.expectedDecision === 'RESTART' ? 'amber' : 'blue'} size="sm">
-              {impact.expectedDecision === 'RESTART' ? 'Dự kiến: RESTART' : 'Dự kiến: CONTINUE [TBD-OPEN]'}
+              {impact.expectedDecision === 'RESTART' ? 'Dự kiến duyệt lại' : 'Dự kiến tiếp tục'}
             </Badge>
           </div>
           <p className="text-slate-700">{impact.workflowImpact}</p>
-          <p className="text-slate-500">{impact.policyNote}</p>
         </div>
       </Card>
     </div>

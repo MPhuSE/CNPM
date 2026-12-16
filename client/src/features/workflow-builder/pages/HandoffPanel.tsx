@@ -48,7 +48,7 @@ export function HandoffEditor({
     >
       {targets.error && <Alert variant="error">{targets.error.message}</Alert>}
       <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
-        Mẫu {targetKind} đích
+        {targetKind === 'WORKFLOW' ? 'Mẫu Workflow nhận nhiệm vụ' : 'Mẫu Request nhận đề xuất'}
         <select
           className="mt-1.5 block w-full rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white/95 dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 inset-recessed px-3.5 py-2 text-sm focus:outline-none focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500"
           value={handoff?.targetVersionId ?? ''}

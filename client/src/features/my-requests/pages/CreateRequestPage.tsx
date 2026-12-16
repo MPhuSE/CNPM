@@ -8,6 +8,7 @@ import {
   ArrowDown,
   CheckCircle2,
   Clock,
+  FilePlus2,
   FileText,
   Flag,
   GitBranch,
@@ -35,6 +36,8 @@ import { Button } from '@/shared/ui/Button';
 import { Alert } from '@/shared/ui/Alert';
 import { Modal } from '@/shared/ui/Modal';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
+import { PageHeader } from '@/shared/ui/PageHeader';
+import { SquircleIcon3D } from '@/shared/ui/SquircleIcon3D';
 
 const createDraftSchema = z.object({
   workflowVersionId: z.string().min(1, 'Vui lòng chọn loại quy trình ở mục 01'),
@@ -117,6 +120,7 @@ export const CreateRequestPage: React.FC = () => {
   );
 
   const hasInlineSchema = Boolean(selectedWorkflow?.formSchema?.fields);
+  const hasAttachments = selectedWorkflow?.formSchema?.fields.some((field) => field.type === 'attachment') ?? false;
 
   const routingPreview = useMemo(
     () => buildRoutingPreview(selectedWorkflow, liveFormValues),
@@ -380,12 +384,13 @@ export const CreateRequestPage: React.FC = () => {
   }
 
   return (
-    <div className="max-w-6xl mx-auto space-y-3.5">
-      <div>
-        <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-          Tạo Hồ Sơ Yêu Cầu Mới
-        </h1>
-      </div>
+    <div className="max-w-6xl mx-auto space-y-5">
+      <PageHeader
+        title="Tạo Hồ Sơ Yêu Cầu Mới"
+        subtitle="Chọn quy trình, điền biểu mẫu động và xem trước lộ trình phê duyệt tự động"
+        icon={<FilePlus2 className="w-6 h-6" aria-hidden="true" />}
+        tone="indigo"
+      />
 
       {serverError && (
         <Alert variant="error">
@@ -403,7 +408,7 @@ export const CreateRequestPage: React.FC = () => {
               </Button>
             )}
             {isConflict && createdDraftRef.current && (
-              <span className="text-xs font-medium text-rose-700">
+              <span className="text-xs font-medium text-rose-700 dark:text-rose-300">
                 Đã đồng bộ version mới nhất — vui lòng kiểm tra và bấm lại để xác nhận.
               </span>
             )}
@@ -412,22 +417,22 @@ export const CreateRequestPage: React.FC = () => {
       )}
 
       {/* 01 / Chọn quy trình nghiệp vụ */}
-      <section className="space-y-2">
+      <section className="space-y-2.5">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             01 / CHỌN QUY TRÌNH NGHIỆP VỤ
           </span>
-          <span className="text-[11px] font-medium text-slate-500">
+          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
             {availableWorkflows.length} quy trình khả dụng
           </span>
         </div>
 
         {availableWorkflows.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 text-sm text-slate-500">
+          <div className="surface-3d rounded-2xl p-5 text-sm text-slate-500 dark:text-slate-400">
             Hiện chưa có quy trình nào ở trạng thái đã xuất bản (PUBLISHED).
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
             {availableWorkflows.map((w) => {
               const isSelected = w.activeVersionId === selectedWorkflowVersionId;
               const totalSla = (w.steps ?? []).reduce((sum, s) => sum + (s.slaHours ?? 0), 0);
@@ -438,49 +443,44 @@ export const CreateRequestPage: React.FC = () => {
                   type="button"
                   onClick={() => handleSelectWorkflow(w.activeVersionId!)}
                   className={cn(
-                    'text-left p-3 rounded-xl border transition-all bg-white flex flex-col justify-between gap-2',
+                    'text-left p-4 rounded-2xl transition-all flex flex-col justify-between gap-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500',
                     isSelected
-                      ? 'border-blue-600 ring-2 ring-blue-100 shadow-sm'
-                      : 'border-slate-200 hover:border-blue-300 hover:shadow-sm'
+                      ? 'surface-3d ring-2 ring-indigo-500 border-indigo-400/80 dark:ring-indigo-400'
+                      : 'surface-3d-interactive opacity-90 hover:opacity-100'
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <div
-                        className={cn(
-                          'w-7 h-7 rounded-lg flex items-center justify-center shrink-0',
-                          isSelected
-                            ? 'bg-blue-600 text-white'
-                            : 'bg-slate-100 text-slate-600'
-                        )}
-                      >
-                        <Layers className="w-3.5 h-3.5" />
-                      </div>
-                      <span className="font-semibold text-sm text-slate-900 truncate">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <SquircleIcon3D
+                        icon={<Layers className="w-4 h-4" aria-hidden="true" />}
+                        tone={isSelected ? 'indigo' : 'slate'}
+                        size="sm"
+                      />
+                      <span className="font-heading font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
                         {w.name}
                       </span>
                     </div>
                     {isSelected && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-600 text-white shrink-0">
-                        <CheckCircle2 className="w-3 h-3" />
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-600 text-white shrink-0 shadow-sm">
+                        <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
                         Đang chọn
                       </span>
                     )}
                   </div>
 
                   {w.description && (
-                    <p className="text-[11px] text-slate-500 line-clamp-2 leading-snug">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 leading-snug">
                       {w.description}
                     </p>
                   )}
 
-                  <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 text-[11px]">
-                    <span className="font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 dark:border-slate-700/60 text-[11px]">
+                    <span className="font-mono text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md">
                       v{w.activeVersionNo || 1}
                     </span>
                     {totalSla > 0 && (
-                      <span className="inline-flex items-center gap-1 text-slate-500">
-                        <Clock className="w-3 h-3" />
+                      <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                        <Clock className="w-3 h-3" aria-hidden="true" />
                         SLA: {totalSla}h
                       </span>
                     )}
@@ -491,36 +491,36 @@ export const CreateRequestPage: React.FC = () => {
           </div>
         )}
         {errors.workflowVersionId?.message && (
-          <p className="text-xs font-medium text-rose-600">{errors.workflowVersionId.message}</p>
+          <p className="text-xs font-medium text-rose-600 dark:text-rose-400">{errors.workflowVersionId.message}</p>
         )}
       </section>
 
       {/* Main 2-column grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
         {/* 02 / Thông tin biểu mẫu động */}
-        <section className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
-          <div className="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+        <section className="lg:col-span-2 surface-3d rounded-2xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200/75 dark:border-slate-700/70 bg-white/50 dark:bg-slate-900/40 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-baseline gap-2.5">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
                 02 / BIỂU MẪU ĐỘNG
               </span>
-              <h2 className="text-base font-bold text-slate-900">
+              <h2 className="font-heading text-base font-bold text-slate-900 dark:text-white">
                 {selectedWorkflow
                   ? `Chi tiết đề xuất: ${selectedWorkflow.name}`
                   : 'Thông tin khởi tạo hồ sơ'}
               </h2>
             </div>
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700">
-              <Sparkles className="w-3.5 h-3.5" />
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60">
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
               FR05 · Biểu mẫu động
             </span>
           </div>
 
-          <div className="p-4 space-y-3">
+          <div className="p-5 space-y-4">
             <div>
               <label
                 htmlFor="create-request-title"
-                className="block text-[13px] font-semibold text-slate-800 mb-1"
+                className="block text-[13px] font-semibold text-slate-800 dark:text-slate-200 mb-1.5"
               >
                 Tiêu đề hồ sơ <span className="text-rose-500">*</span>
               </label>
@@ -537,36 +537,38 @@ export const CreateRequestPage: React.FC = () => {
                     onChange={field.onChange}
                     onBlur={field.onBlur}
                     className={cn(
-                      'w-full px-3 py-1.5 border rounded-xl text-sm text-slate-900 bg-slate-50/70 transition-all',
-                      'placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2',
+                      'w-full px-3.5 py-2 border rounded-xl text-sm text-slate-900 dark:text-slate-100 bg-white/95 dark:bg-slate-900/90 inset-recessed transition-all',
+                      'placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-4',
                       errors.title
-                        ? 'border-rose-300 focus:ring-rose-500/20 focus:border-rose-500'
-                        : 'border-slate-200 focus:ring-blue-500/20 focus:border-blue-600'
+                        ? 'border-rose-300 dark:border-rose-500/70 focus:ring-rose-500/20 focus:border-rose-500'
+                        : 'border-slate-300/90 dark:border-slate-700 focus:ring-indigo-500/15 focus:border-indigo-500'
                     )}
                   />
                 )}
               />
               {errors.title?.message && (
-                <p className="mt-1 text-xs font-medium text-rose-600">{errors.title.message}</p>
+                <p className="mt-1.5 text-xs font-medium text-rose-600 dark:text-rose-400">{errors.title.message}</p>
               )}
             </div>
 
             {hasInlineSchema && selectedWorkflow?.formSchema ? (
-              <div className="pt-2.5 border-t border-slate-100">
+              <div className="pt-3 border-t border-slate-200/75 dark:border-slate-700/70">
                 <DynamicFormRenderer
                   ref={dynamicFormRef}
-                  schema={selectedWorkflow.formSchema}
+                  schema={{ ...selectedWorkflow.formSchema,
+                    fields: selectedWorkflow.formSchema.fields.filter((field) => field.type !== 'attachment') }}
                   values={liveFormValues}
                   compact
                   resetKey={selectedWorkflow.activeVersionId || 'none'}
                   onValuesChange={setLiveFormValues}
                 />
+                {hasAttachments && <p className="mt-2 text-sm text-slate-600">Lưu nháp để tải chứng từ lên.</p>}
               </div>
             ) : (
-              <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-4 flex items-start gap-3">
-                <FileText className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
-                <div className="text-xs text-slate-600 leading-relaxed space-y-1">
-                  <p className="font-semibold text-slate-800">
+              <div className="rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70 p-4 flex items-start gap-3">
+                <FileText className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+                <div className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed space-y-1">
+                  <p className="font-semibold text-slate-800 dark:text-slate-100">
                     {selectedWorkflow
                       ? `Biểu mẫu sẽ được tải tự động theo phiên bản v${selectedWorkflow.activeVersionNo || 1} đã pin`
                       : 'Chọn một quy trình ở mục 01 để khởi tạo'}
@@ -580,7 +582,7 @@ export const CreateRequestPage: React.FC = () => {
               </div>
             )}
 
-            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2.5">
+            <div className="pt-3.5 border-t border-slate-200/75 dark:border-slate-700/70 flex flex-wrap items-center justify-end gap-2.5">
               <Button
                 type="button"
                 variant="ghost"
@@ -591,24 +593,19 @@ export const CreateRequestPage: React.FC = () => {
               <Button
                 type="button"
                 variant={hasInlineSchema ? 'secondary' : 'primary'}
-                className={
-                  hasInlineSchema
-                    ? 'bg-blue-50 text-blue-700 hover:bg-blue-100'
-                    : 'bg-blue-700 hover:bg-blue-800 text-white'
-                }
                 isLoading={createDraftMutation.isPending}
                 onClick={handleAction(false)}
               >
                 {hasInlineSchema ? 'Lưu nháp' : 'Tạo bản nháp'}
               </Button>
-              {hasInlineSchema && (
+              {hasInlineSchema && !hasAttachments && (
                 <Button
                   type="button"
-                  className="bg-blue-700 hover:bg-blue-800 text-white flex items-center gap-1.5"
+                  className="flex items-center gap-1.5"
                   isLoading={createDraftMutation.isPending}
                   onClick={handleAction(true)}
                 >
-                  <Play className="w-3.5 h-3.5" />
+                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
                   Gửi yêu cầu
                 </Button>
               )}
@@ -616,24 +613,24 @@ export const CreateRequestPage: React.FC = () => {
           </div>
         </section>
 
-        {/* 03 / Định tuyến tự động */}
-        <aside className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
+        {/* 03 / Định tuyến tự động (Sticky 3D Stepper) */}
+        <aside className="surface-3d rounded-2xl overflow-hidden lg:sticky lg:top-4">
+          <div className="px-4 py-3.5 border-b border-slate-200/75 dark:border-slate-700/70 bg-white/50 dark:bg-slate-900/40 flex items-center justify-between gap-2">
             <div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 03 / ĐỊNH TUYẾN TỰ ĐỘNG
               </span>
-              <h3 className="text-sm font-bold text-slate-900">
+              <h3 className="font-heading text-sm font-bold text-slate-900 dark:text-white">
                 Sơ đồ lộ trình phê duyệt
               </h3>
             </div>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">
-              <ShieldAlert className="w-3 h-3" />
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800/70">
+              <ShieldAlert className="w-3 h-3" aria-hidden="true" />
               BR01: Cấm tự duyệt
             </span>
           </div>
 
-          <div className="p-3.5 space-y-2.5">
+          <div className="p-4 space-y-2.5">
             {selectedWorkflow ? (
               routingPreview.steps.length > 0 ? (
                 <div className="space-y-2" data-testid="routing-preview-steps">
@@ -653,7 +650,7 @@ export const CreateRequestPage: React.FC = () => {
                               y1="0"
                               x2="8"
                               y2="14"
-                              stroke={item.active ? '#2563eb' : '#cbd5e1'}
+                              stroke={item.active ? '#4f46e5' : '#cbd5e1'}
                               strokeWidth="2"
                               strokeLinecap="round"
                               className={item.active ? 'animate-flow-dash' : undefined}
@@ -661,7 +658,7 @@ export const CreateRequestPage: React.FC = () => {
                             <path
                               d="M4 12 L8 17 L12 12"
                               fill="none"
-                              stroke={item.active ? '#2563eb' : '#cbd5e1'}
+                              stroke={item.active ? '#4f46e5' : '#cbd5e1'}
                               strokeWidth="2"
                               strokeLinecap="round"
                               strokeLinejoin="round"
@@ -673,11 +670,11 @@ export const CreateRequestPage: React.FC = () => {
                               className={cn(
                                 'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border text-center transition-colors duration-200',
                                 cond.matched
-                                  ? 'bg-blue-50 text-blue-700 border-blue-200'
-                                  : 'bg-slate-50 text-slate-500 border-slate-200'
+                                  ? 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/70 dark:text-indigo-300 dark:border-indigo-700'
+                                  : 'bg-slate-50 text-slate-500 border-slate-200 dark:bg-slate-800/70 dark:text-slate-400 dark:border-slate-700'
                               )}
                             >
-                              <GitBranch className="w-3 h-3 shrink-0" />
+                              <GitBranch className="w-3 h-3 shrink-0" aria-hidden="true" />
                               Điều kiện: {cond.label}
                             </span>
                           ))}
@@ -698,7 +695,7 @@ export const CreateRequestPage: React.FC = () => {
                               y1="0"
                               x2="8"
                               y2="14"
-                              stroke={item.active ? '#2563eb' : '#cbd5e1'}
+                              stroke={item.active ? '#4f46e5' : '#cbd5e1'}
                               strokeWidth="2"
                               strokeLinecap="round"
                               className={item.active ? 'animate-flow-dash' : undefined}
@@ -706,7 +703,7 @@ export const CreateRequestPage: React.FC = () => {
                             <path
                               d="M4 12 L8 17 L12 12"
                               fill="none"
-                              stroke={item.active ? '#2563eb' : '#cbd5e1'}
+                              stroke={item.active ? '#4f46e5' : '#cbd5e1'}
                               strokeWidth="2"
                               strokeLinecap="round"
                               strokeLinejoin="round"
@@ -720,8 +717,8 @@ export const CreateRequestPage: React.FC = () => {
                         className={cn(
                           'p-3 rounded-xl border transition-all duration-200 space-y-1.5 animate-flow-step-in hover:-translate-y-0.5',
                           item.active
-                            ? 'border-blue-600 bg-blue-50/40 ring-2 ring-blue-100 shadow-sm'
-                            : 'border-slate-200 bg-slate-50/60 opacity-65'
+                            ? 'border-indigo-400/80 bg-gradient-to-b from-indigo-50/90 to-white dark:from-indigo-950/55 dark:to-slate-900/90 ring-2 ring-indigo-500/20 shadow-sm'
+                            : 'border-slate-200/80 dark:border-slate-700/70 bg-slate-50/70 dark:bg-slate-800/40 opacity-65'
                         )}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -730,23 +727,23 @@ export const CreateRequestPage: React.FC = () => {
                               className={cn(
                                 'w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 transition-transform duration-200',
                                 item.active
-                                  ? 'bg-blue-600 text-white animate-flow-pulse'
-                                  : 'bg-slate-200 text-slate-600'
+                                  ? 'bg-indigo-600 text-white animate-flow-pulse shadow-sm'
+                                  : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
                               )}
                             >
                               {idx + 1}
                             </span>
                             <div className="min-w-0">
-                              <div className="text-xs font-bold text-slate-900 truncate">
+                              <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
                                 {item.step.stepName}
                               </div>
-                              <div className="text-[11px] text-slate-500">
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
                                 {item.assigneeLabel}
                               </div>
                             </div>
                           </div>
                           {item.step.slaHours && (
-                            <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100 shrink-0">
+                            <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/70 px-2 py-0.5 rounded-md border border-indigo-100 dark:border-indigo-800/70 shrink-0">
                               SLA {item.step.slaHours}h
                             </span>
                           )}
@@ -757,8 +754,8 @@ export const CreateRequestPage: React.FC = () => {
                             className={cn(
                               'text-[10px] font-semibold px-2 py-0.5 rounded-full',
                               item.active
-                                ? 'bg-blue-100 text-blue-800'
-                                : 'bg-slate-200/70 text-slate-600'
+                                ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/70 dark:text-indigo-200'
+                                : 'bg-slate-200/70 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                             )}
                           >
                             {item.statusLabel}
@@ -769,29 +766,29 @@ export const CreateRequestPage: React.FC = () => {
                   ))}
 
                   <div className="flex justify-center">
-                    <ArrowDown className="w-3.5 h-3.5 text-slate-300" />
+                    <ArrowDown className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600" aria-hidden="true" />
                   </div>
 
-                  <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between">
+                  <div className="p-3 rounded-xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/35 flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <span className="w-6 h-6 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                        <Flag className="w-3.5 h-3.5" />
+                      <span className="w-6 h-6 rounded-full bg-emerald-100 dark:bg-emerald-900/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                        <Flag className="w-3.5 h-3.5" aria-hidden="true" />
                       </span>
-                      <span className="text-xs font-semibold text-slate-700">
+                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                         Đã duyệt & Kết thúc
                       </span>
                     </div>
-                    <span className="text-[11px] font-medium text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
+                    <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 bg-white/90 dark:bg-slate-900/70 px-2 py-0.5 rounded border border-emerald-200/80 dark:border-emerald-800/60">
                       Hoàn tất
                     </span>
                   </div>
                 </div>
               ) : (
-                <div className="space-y-2.5 text-xs text-slate-600">
-                  <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-100 space-y-1">
-                    <div className="font-semibold text-blue-900">{selectedWorkflow.name}</div>
+                <div className="space-y-2.5 text-xs text-slate-600 dark:text-slate-300">
+                  <div className="p-3.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-800/60 space-y-1">
+                    <div className="font-semibold text-indigo-900 dark:text-indigo-200">{selectedWorkflow.name}</div>
                     {selectedWorkflow.description && (
-                      <p className="text-slate-600 leading-relaxed">
+                      <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
                         {selectedWorkflow.description}
                       </p>
                     )}
@@ -799,7 +796,7 @@ export const CreateRequestPage: React.FC = () => {
                 </div>
               )
             ) : (
-              <p className="text-xs text-slate-500 leading-relaxed">
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                 Chọn một quy trình nghiệp vụ ở mục <strong>01</strong> để xem biểu mẫu động và lộ
                 trình phê duyệt tự động.
               </p>
@@ -817,22 +814,22 @@ export const CreateRequestPage: React.FC = () => {
       >
         {pendingMigration && (
           <div className="space-y-4 text-sm">
-            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-1">
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3 text-xs space-y-1">
               <div>
                 Phiên bản cũ: <strong>v{pendingMigration.currentWorkflow.activeVersionNo ?? 1}</strong>{' '}
                 → Phiên bản mới: <strong>v{pendingMigration.targetWorkflow.activeVersionNo ?? 1}</strong>
               </div>
-              <div className="text-slate-500">
+              <div className="text-slate-500 dark:text-slate-400">
                 {Object.keys(pendingMigration.analysis.compatibleValues).length} trường tương thích sẽ được giữ nguyên.
               </div>
             </div>
 
             {pendingMigration.analysis.incompatibleFields.length > 0 && (
-              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-1.5">
-                <div className="text-xs font-semibold text-amber-900">
+              <div className="rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 p-3 space-y-1.5">
+                <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
                   Các trường không còn khớp với phiên bản mới (cần kiểm tra):
                 </div>
-                <ul className="text-xs text-amber-800 list-disc pl-4 space-y-1">
+                <ul className="text-xs text-amber-800 dark:text-amber-300 list-disc pl-4 space-y-1">
                   {pendingMigration.analysis.incompatibleFields.map((item) => (
                     <li key={item.key}>
                       <strong>{item.label}</strong> (giá trị cũ: <code>{String(item.oldValue)}</code>):{' '}
@@ -844,17 +841,17 @@ export const CreateRequestPage: React.FC = () => {
             )}
 
             {pendingMigration.analysis.addedRequiredFields.length > 0 && (
-              <div className="rounded-xl bg-blue-50 border border-blue-200 p-3 space-y-1">
-                <div className="text-xs font-semibold text-blue-900">
+              <div className="rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/70 p-3 space-y-1">
+                <div className="text-xs font-semibold text-blue-900 dark:text-blue-200">
                   Trường bắt buộc mới cần bổ sung sau khi chuyển:
                 </div>
-                <div className="text-xs text-blue-800">
+                <div className="text-xs text-blue-800 dark:text-blue-300">
                   {pendingMigration.analysis.addedRequiredFields.map((f) => f.label).join(', ')}
                 </div>
               </div>
             )}
 
-            <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-100">
+            <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-200/80 dark:border-slate-700/70">
               <Button variant="outline" onClick={() => setPendingMigration(null)}>
                 Đóng
               </Button>

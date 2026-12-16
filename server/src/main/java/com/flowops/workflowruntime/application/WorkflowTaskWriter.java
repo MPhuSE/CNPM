@@ -25,15 +25,20 @@ public class WorkflowTaskWriter {
     private final SpringDataNotificationRepository notifications;
     private final SpringDataUserRepository users;
     private final AssignmentResolver assignments;
+    private final com.fasterxml.jackson.databind.ObjectMapper mapper;
+    private final com.flowops.approvals.application.ApprovalDelegations delegations;
 
     public WorkflowTaskWriter(SpringDataTaskRepository tasks, SpringDataIncidentRepository incidents,
                               SpringDataNotificationRepository notifications, SpringDataUserRepository users,
-                              AssignmentResolver assignments) {
+                              AssignmentResolver assignments, com.fasterxml.jackson.databind.ObjectMapper mapper,
+                              com.flowops.approvals.application.ApprovalDelegations delegations) {
         this.tasks = tasks;
         this.incidents = incidents;
         this.notifications = notifications;
         this.users = users;
         this.assignments = assignments;
+        this.mapper = mapper;
+        this.delegations = delegations;
     }
 
     public TaskJpaEntity openTask(RequestJpaEntity request, RequestRevisionJpaEntity revision,
@@ -54,8 +59,10 @@ public class WorkflowTaskWriter {
         task.setAssignmentState(routing.getAssignmentState());
         task.setAssignee(routing.getAssignee());
         task.setCandidateGroup(routing.getCandidateGroup());
-        if (step.getSlaHours() != null) task.setDueAt(now.plus(step.getSlaHours(), ChronoUnit.HOURS));
+        delegations.apply(task, now);
+        if (step.getSlaHours() != null) task.setDueAt(deadline(request, now, step.getSlaHours()));
         task = tasks.save(task);
+        delegations.assigned(task);
         switch (routing.getAssignmentState()) {
             case ASSIGNED -> notify(List.of(task.getAssignee()), task, eventKey, "TASK_ASSIGNED",
                     "Nhiệm vụ mới cần phê duyệt");
@@ -64,6 +71,16 @@ public class WorkflowTaskWriter {
             case NEEDS_ASSIGNMENT -> flagMissingAssignment(task, eventKey);
         }
         return task;
+    }
+
+    private Instant deadline(RequestJpaEntity request, Instant now, int hours) {
+        String json = request.getWorkflowVersion().getSlaCalendar();
+        if (json == null) return now.plus(hours, ChronoUnit.HOURS);
+        try {
+            return mapper.readValue(json, com.flowops.workflowconfig.domain.SlaCalendar.class).deadline(now, hours);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new IllegalStateException("Invalid pinned SLA calendar", error);
+        }
     }
 
     public void flagMissingAssignment(TaskJpaEntity task, UUID eventKey) {

@@ -8,6 +8,7 @@ import { RevisionHistoryPanel } from '../components/RevisionHistoryPanel';
 import { RequestTimeline } from '../components/RequestTimeline';
 import { RequestCollaboration } from '../components/RequestCollaboration';
 import { ExecutionStatusGraph } from '../components/ExecutionStatusGraph';
+import { StageHistory } from '../components/StageHistory';
 import { RequestHandoffPanel } from '@/features/workflow-builder/pages/HandoffPanel';
 import { Link } from 'react-router-dom';
 import { CancelRequestModal } from '../components/CancelRequestModal';
@@ -665,6 +666,7 @@ export const RequestDetailPage: React.FC = () => {
                 <ControlledRequestForm
                   schema={request.formSchema}
                   values={formData}
+                  attachments={{ requestId: request.id, revisionId: request.currentRevisionId }}
                   onChange={handleFieldChange}
                   readOnly={!canEdit || request.status !== 'DRAFT'}
                   errors={formErrors}
@@ -688,6 +690,7 @@ export const RequestDetailPage: React.FC = () => {
           {/* Revision-scoped Timeline */}
           {request.modelVersion === 2 && request.status !== 'DRAFT' && <>
             <ExecutionStatusGraph requestId={request.id} pending={request.status === 'PENDING'} />
+            {request.workflowKind === 'WORKFLOW' && <StageHistory requestId={request.id} />}
             <RequestCollaboration requestId={request.id} />
           </>}
           {(request.status === 'APPROVED' || request.workflowKind === 'WORKFLOW')
@@ -707,6 +710,23 @@ export const RequestDetailPage: React.FC = () => {
                 <span className="text-xs text-gray-500">Trạng thái:</span>
                 <div className="font-semibold text-gray-900">{meta.label}</div>
               </div>
+              {request.amendmentOutcome && (
+                <div className="rounded-lg bg-indigo-50 p-3 text-sm text-indigo-900" role="status">
+                  <p>
+                    {request.amendmentOutcome.restartRequired ? 'Duyệt lại từ bước ' : 'Tiếp tục tại bước '}
+                    <strong>{request.amendmentOutcome.resumeStepName}</strong>
+                  </p>
+                  {request.amendmentOutcome.restartReason === 'COMPLEX_EXECUTION' && (
+                    <p>Lịch sử quy trình có nhánh hoặc nhiều người duyệt chưa lưu đủ dữ liệu để tiếp tục.</p>
+                  )}
+                  {request.amendmentOutcome.restartReason === 'APPROVAL_FIELDS_CHANGED' && (
+                    <p>Dữ liệu ảnh hưởng phê duyệt hoặc định tuyến đã thay đổi.</p>
+                  )}
+                  {request.amendmentOutcome.restartReason === 'RETURN_STEP_UNAVAILABLE' && (
+                    <p>Lịch sử chưa xác định được bước yêu cầu bổ sung.</p>
+                  )}
+                </div>
+              )}
               {request.modelVersion === 2 && !!request.activeSteps?.length && (
                 <div className="space-y-1">
                   <span className="text-gray-500">Bước đang xử lý</span>

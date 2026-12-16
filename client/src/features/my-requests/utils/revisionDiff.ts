@@ -1,11 +1,6 @@
 import { FormFieldSchema, FormSchema } from '@/shared/types/workflow';
 import { formatVND } from '@/shared/utils/formatters';
 
-export type FieldClassificationSource =
-  | 'POLICY_AFFECTS_APPROVAL'
-  | 'POLICY_NON_MATERIAL_TBD_OPEN'
-  | 'DEFAULT_MATERIAL_TBD_OPEN';
-
 export interface FieldDiffItem {
   key: string;
   label: string;
@@ -13,13 +8,9 @@ export interface FieldDiffItem {
   baseValue: unknown;
   workingValue: unknown;
   changed: boolean;
-  /** True when the field affects approval (material). Defaults to true while [TBD-OPEN] DEC01 is open. */
   affectsApproval: boolean;
-  classificationSource: FieldClassificationSource;
   fieldSchema?: FormFieldSchema;
 }
-
-export type ExpectedAmendmentDecision = 'RESTART' | 'CONTINUE_TBD_OPEN' | 'NO_CHANGES_TBD_OPEN';
 
 export interface AmendmentImpactAnalysis {
   diffs: FieldDiffItem[];
@@ -28,11 +19,10 @@ export interface AmendmentImpactAnalysis {
   nonMaterialChanges: FieldDiffItem[];
   hasChanges: boolean;
   hasMaterialChanges: boolean;
-  expectedDecision: ExpectedAmendmentDecision;
+  expectedDecision: 'RESTART' | 'CONTINUE';
   headline: string;
   reasonSummary: string;
   workflowImpact: string;
-  policyNote: string;
 }
 
 export function normalizeComparableValue(
@@ -48,7 +38,7 @@ export function normalizeComparableValue(
       if (!Number.isFinite(value)) return null;
       return String(Math.trunc(value));
     }
-    const digits = String(value).replace(/\D/g, '');
+    const digits = String(value).replace(/\D/g, '').replace(/^0+(?=\d)/, '');
     return digits === '' ? null : digits;
   }
 
@@ -63,6 +53,8 @@ export function normalizeComparableValue(
     if (value === 'false') return false;
     return null;
   }
+
+  if (field?.type === 'attachment' && Array.isArray(value) && value.length === 0) return null;
 
   if (typeof value === 'object') {
     try {
@@ -107,7 +99,8 @@ export function formatFieldValueForDiff(
 export function computeFormDiff(
   schema: FormSchema | undefined,
   baseData: Record<string, any> | null | undefined,
-  workingData: Record<string, any> | null | undefined
+  workingData: Record<string, any> | null | undefined,
+  routingFields: string[] = []
 ): FieldDiffItem[] {
   const safeBase = baseData ?? {};
   const safeWorking = workingData ?? {};
@@ -130,18 +123,7 @@ export function computeFormDiff(
     const normWorking = normalizeComparableValue(field, workingValue);
     const changed = normBase !== normWorking;
 
-    // While [TBD-OPEN] DEC01 is open, unclassified or unspecified fields MUST default to affectsApproval = true.
-    let affectsApproval = true;
-    let classificationSource: FieldClassificationSource = 'DEFAULT_MATERIAL_TBD_OPEN';
-    if (field) {
-      if (field.affectsApproval === false) {
-        affectsApproval = false;
-        classificationSource = 'POLICY_NON_MATERIAL_TBD_OPEN';
-      } else {
-        affectsApproval = true;
-        classificationSource = 'POLICY_AFFECTS_APPROVAL';
-      }
-    }
+    const affectsApproval = field?.affectsApproval !== false || routingFields.includes(key);
 
     return {
       key,
@@ -151,7 +133,6 @@ export function computeFormDiff(
       workingValue,
       changed,
       affectsApproval,
-      classificationSource,
       fieldSchema: field,
     };
   });
@@ -182,8 +163,6 @@ export function analyzeAmendmentImpact(
       reasonSummary: `Bạn đang chỉnh sửa ${materialChanges.length} trường trọng yếu (material / affectsApproval=true): ${changedLabels}.`,
       workflowImpact:
         'Các phê duyệt ở revision cũ không được kế thừa sang revision mới; hồ sơ sẽ tạo revision mới và quay lại bước đầu tiên của quy trình. Quyết định chính thức do server xác định khi gửi lại.',
-      policyNote:
-        'Chính sách gốc yêu cầu duyệt lại từ đầu khi dữ liệu ảnh hưởng điều kiện rẽ nhánh hoặc thẩm quyền duyệt thay đổi.',
     };
   }
 
@@ -196,12 +175,10 @@ export function analyzeAmendmentImpact(
       nonMaterialChanges,
       hasChanges,
       hasMaterialChanges,
-      expectedDecision: 'CONTINUE_TBD_OPEN',
-      headline: 'Dự kiến: CONTINUE — Tiếp tục tại bước hiện tại [TBD-OPEN: DEC01]',
+      expectedDecision: 'CONTINUE',
+      headline: 'Dự kiến tiếp tục tại bước yêu cầu bổ sung',
       reasonSummary: `Chỉ các trường được đánh dấu không ảnh hưởng phê duyệt (affectsApproval=false) thay đổi: ${changedLabels}.`,
-      workflowImpact: `Nếu chính sách DEC01 cho phép, hồ sơ dự kiến tiếp tục tại ${stepLabel} và kế thừa các bước đã duyệt trước đó; nếu server áp dụng chính sách mặc định, server có thể yêu cầu restart.`,
-      policyNote:
-        '[TBD-OPEN] DEC01: Danh sách trường được phép continue chưa chốt chính thức — kết quả restart/continue cuối cùng hoàn toàn do server quyết định theo policy hiện hành.',
+      workflowImpact: `Hồ sơ tuyến tính tiếp tục tại ${stepLabel} và kế thừa các quyết định đã duyệt. Kết quả được xác nhận sau khi gửi lại.`,
     };
   }
 
@@ -212,11 +189,9 @@ export function analyzeAmendmentImpact(
     nonMaterialChanges,
     hasChanges,
     hasMaterialChanges,
-    expectedDecision: 'NO_CHANGES_TBD_OPEN',
-    headline: 'Chưa có thay đổi dữ liệu so với bản gốc [TBD-OPEN: DEC01]',
+    expectedDecision: 'CONTINUE',
+    headline: 'Chưa có thay đổi dữ liệu so với bản gốc',
     reasonSummary: 'Working copy hiện khớp với dữ liệu của base revision.',
-    workflowImpact: `Đề xuất thiết kế cho phép tiếp tục tại ${stepLabel} với diff rỗng, nhưng chính sách này vẫn đang mở [TBD-OPEN] DEC01 và do server quyết định khi gửi lại.`,
-    policyNote:
-      '[TBD-OPEN] DEC01: Xử lý gửi lại khi không thay đổi dữ liệu vẫn chờ xác nhận chính sách từ Owner.',
+    workflowImpact: `Hồ sơ tuyến tính tiếp tục tại ${stepLabel}. Kết quả được xác nhận sau khi gửi lại.`,
   };
 }

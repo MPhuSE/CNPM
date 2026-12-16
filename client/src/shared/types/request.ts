@@ -127,6 +127,8 @@ export interface RequestDetail {
   status: RequestStatus;
   currentRevisionId?: string | null;
   currentRevisionNo?: number | null;
+  amendmentOutcome?: { restartRequired: boolean; resumeStepName: string; restartReason?: string | null } | null;
+  routingFields?: string[];
   baseRevisionId?: string | null;
   currentStepId?: string | null;
   currentStepName?: string | null;

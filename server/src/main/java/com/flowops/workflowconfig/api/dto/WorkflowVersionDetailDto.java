@@ -19,6 +19,8 @@ public class WorkflowVersionDetailDto {
     private int modelVersion = 1;
     private ExecutionGraph graph;
     private WorkflowCommands.Handoff handoff;
+    private com.flowops.workflowconfig.domain.SlaCalendar slaCalendar;
+    public com.flowops.workflowconfig.domain.SlaCalendar getSlaCalendar() { return slaCalendar; }
 
     public int getModelVersion() { return modelVersion; }
     public ExecutionGraph getGraph() { return graph; }
@@ -70,6 +72,7 @@ public class WorkflowVersionDetailDto {
             return this;
         }
         public Builder handoff(WorkflowCommands.Handoff handoff) { dto.handoff = handoff; return this; }
+        public Builder slaCalendar(com.flowops.workflowconfig.domain.SlaCalendar calendar) { dto.slaCalendar = calendar; return this; }
         public Builder publishedAt(Instant publishedAt) { dto.setPublishedAt(publishedAt); return this; }
         public Builder steps(List<StepDto> steps) { dto.setSteps(steps); return this; }
         public Builder transitions(List<TransitionDto> transitions) { dto.setTransitions(transitions); return this; }

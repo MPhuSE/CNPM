@@ -17,6 +17,9 @@ import java.util.Optional;
 
 @Repository
 public interface SpringDataTaskRepository extends JpaRepository<TaskJpaEntity, Long> {
+    Optional<TaskJpaEntity> findFirstByRevisionIdAndActionTakenOrderByCompletedAtDescIdDesc(
+            Long revisionId, com.flowops.approvals.domain.TaskAction action);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select e from TaskJpaEntity e where e.id = :id")
     Optional<TaskJpaEntity> lockById(Long id);

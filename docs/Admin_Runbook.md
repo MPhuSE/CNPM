@@ -1,33 +1,63 @@
-# FlowOps — Runbook quản trị
+# FlowOps V21 — Runbook quản trị
 
-Áp dụng cho bản `dev` với Request, Workflow, BPM và Flyway V1–V11. Xem [README](../README.md) để dựng môi trường và [thiết kế hiện hành](FlowOps_System_Design.md) để đối chiếu hành vi.
+Dùng cho người triển khai và vận hành FlowOps. [Thiết kế hệ thống](FlowOps_System_Design.md) · [Kịch bản pilot](Workflow_V2_Pilot.md) · [Báo cáo nghiệm thu](release_acceptance_report.md)
 
-## Tài khoản và quyền
+## Triển khai và cấp tài khoản
 
-- Dùng **Tài khoản & Nhóm** để quản lý người dùng, phòng ban, quản lý trực tiếp và nhóm duyệt. Ba vai trò hệ thống là `ROLE_ADMIN`, `ROLE_EMPLOYEE`, `ROLE_APPROVER`. Một người có thể có nhiều vai trò.
-- Mật khẩu mới cần ít nhất 15 ký tự Unicode và tối đa 72 byte UTF-8. API cập nhật người dùng yêu cầu `lockVersion`. Khi thay đổi thành viên nhóm, gửi `memberVersions` của các thành viên thay đổi. Hệ thống bảo vệ Admin hoạt động cuối cùng.
-- **Hồ sơ được xem** liệt kê hồ sơ đã gửi trong phạm vi quản trị. Hồ sơ nháp thuộc người tạo. Quyền Admin không thay thế điều kiện nhận hoặc duyệt tác vụ. Người gửi không tự nhận hoặc tự duyệt hồ sơ của mình.
-- Tài khoản mẫu V7 cần mật khẩu demo được cấp riêng theo môi trường. Quản lý thông tin đăng nhập và khóa JWT bên ngoài Git. Môi trường production dùng profile `prod`, HTTPS, `FLOWOPS_COOKIE_SECURE=true` và origin frontend được cho phép cụ thể.
+1. Chuẩn bị PostgreSQL 16 trở lên, JDK 21 và frontend được build bằng Node.js 22. Dựng một cơ sở dữ liệu và một bucket chứng từ riêng cho mỗi môi trường. Dùng `server/target/flowops-server-1.0.0-SNAPSHOT.jar` và `client/dist/` từ cùng một bản mã.
+2. Chạy backend với `SPRING_PROFILES_ACTIVE=prod` trên staging hoặc production, dùng URL JDBC, người dùng, mật khẩu và khóa JWT riêng do môi trường cấp. Phục vụ frontend qua HTTPS, chuyển tiếp `/api` đến backend và cấu hình fallback về `index.html` cho các route của ứng dụng. Đặt `FLOWOPS_CORS_ORIGINS` theo origin HTTPS chính xác. Profile `prod` bật cookie Secure.
+3. Kiểm tra `/actuator/health` trả `UP` và migration cuối cùng đã áp dụng. Trên PostgreSQL, chạy `SELECT version, description, success FROM flyway_schema_history ORDER BY installed_rank DESC LIMIT 1;`.
+4. Cấp mật khẩu riêng cho tài khoản quản trị trước khi mở truy cập. V7 tạo dữ liệu mẫu ở vị trí Flyway chung. Với một môi trường mới, người vận hành cơ sở dữ liệu được ủy quyền cần cấp mật khẩu quản trị bằng hash BCrypt theo chính sách môi trường rồi đăng nhập để cấu hình người dùng. Vô hiệu hóa các tài khoản mẫu không dùng trước khi mở cho người dùng thật. Tránh dùng cơ sở dữ liệu nghiệp vụ làm đích của các lệnh cấp mật khẩu demo trong CI.
+5. Kiểm tra đăng nhập, làm mới phiên, đăng xuất, đọc/gửi đề xuất, mở việc và tải chứng từ qua origin thật. Kiểm tra hành vi `429` và cách proxy chuyển địa chỉ khách khi cấu hình giới hạn đăng nhập. Bộ đếm hiện lưu theo từng tiến trình.
 
-## Cấu hình và xuất bản
-
-1. Mở **BPM → Thiết kế quy trình** để tạo mẫu **Request** hoặc **Workflow**, tạo bản nháp V2 và cấu hình biểu mẫu, bước xử lý, người nhận và điều kiện.
-2. Với bàn giao tự động, xuất bản mẫu đích Workflow trước. Sau đó chọn mẫu đích ở bản nháp Request, ánh xạ các trường bắt buộc, lưu nháp và xuất bản mẫu nguồn. [Cấu hình pilot](Workflow_V2_Pilot.md)
-3. Để cập nhật mẫu đã xuất bản, tạo bản nháp từ phiên bản đang dùng. Việc xuất bản áp dụng cho phiên bản mới của mẫu. Kiểm tra riêng các hồ sơ đang chạy vì chúng tiếp tục dùng phiên bản đã ghim.
-4. Ở phần quyền quy trình, cấp quyền theo mã người dùng. Để trống mã bước cho phạm vi cả quy trình hoặc chọn mã bước để giới hạn theo giai đoạn. Chỉ người được giao hợp lệ thực hiện quyết định hoặc hoàn thành công việc.
-5. Mở **Cấu hình V1** trong BPM khi cần thao tác trên mẫu V1. Các trang và hồ sơ V1 được giữ để vận hành theo dữ liệu đã có.
-
-## Điều phối và xử lý lỗi
-
-| Hiện tượng | Thao tác |
+| Nhóm | Biến cấu hình |
 |---|---|
-| **Chưa phân công** | Mở **Điều phối & Sự cố** hoặc bảng Workflow trong phạm vi được cấp. Xem ứng viên hợp lệ và phân công kèm lý do. Thao tác giữ SLA của tác vụ. |
-| **Lỗi định tuyến hoặc quy trình con** | Xem sự cố, revision và phiên bản mẫu. Xử lý nguyên nhân rồi dùng chức năng khôi phục nếu trạng thái cho phép. Đối chiếu dòng thời gian và Audit Logs. |
-| **Bàn giao BPM lỗi** | Vào **BPM → Lịch sử bàn giao**, xem mã lỗi. Nếu mẫu đích bị tắt, bật lại mẫu được ghim rồi chọn **Chạy lại**. Kiểm tra dữ liệu nguồn và kiểu trường nếu báo lỗi ánh xạ. Mỗi nguồn có một bản ghi bàn giao và tối đa một nhiệm vụ đích. |
-| **Không đăng nhập được** | Kiểm tra tài khoản được cấp, trạng thái hoạt động và backend health. Nếu API báo `429`, chờ theo `Retry-After`. Nếu lỗi origin, dùng URL frontend trong `FLOWOPS_CORS_ORIGINS`. |
+| PostgreSQL | `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` |
+| HTTP và phiên | `SERVER_PORT`, `FLOWOPS_JWT_SECRET`, `FLOWOPS_CORS_ORIGINS` |
+| Chứng từ | `FLOWOPS_ATTACHMENTS_BUCKET`, `FLOWOPS_ATTACHMENTS_REGION`, `FLOWOPS_ATTACHMENTS_ENDPOINT` nếu dùng kho tương thích S3. AWS SDK dùng chuỗi credential mặc định. Quyền của dịch vụ gồm đọc, ghi và xóa ở prefix `request-attachments/`. |
+| Email | `FLOWOPS_EMAIL_ENABLED`, `FLOWOPS_EMAIL_ENDPOINT`, `FLOWOPS_EMAIL_TOKEN`, `FLOWOPS_EMAIL_FROM` |
+| Webhook | `FLOWOPS_WEBHOOK_ENABLED`, `FLOWOPS_WEBHOOK_ALLOWED_HOSTS` với danh sách tên miền chính xác, phân tách bằng dấu phẩy. |
 
-## Nâng cấp, sao lưu và nghiệm thu
+## Quản trị người dùng và mẫu
 
-- Kiểm tra [Backend health](http://localhost:8080/actuator/health) và các bản ghi thành công trong `flyway_schema_history`. V11 phân loại mẫu sẵn có là `REQUEST`. Nghiệm thu đã kiểm tra nâng cấp từ V10 với hồ sơ V1 và V2.
-- Dùng `pg_dump -Fc` để tạo bản sao và `pg_restore --exit-on-error` để diễn tập trên **database khôi phục riêng**. Sau khôi phục, đối chiếu hồ sơ, revision, quyết định duyệt, bàn giao, audit, sự kiện và thông báo. Kiểm tra ứng dụng kết nối được với dữ liệu khôi phục trước khi xác nhận kết quả.
-- Kết quả tải local và đối soát khôi phục nằm trong [báo cáo nghiệm thu](release_acceptance_report.md). Khi triển khai thật, chốt cấu hình hạ tầng, lịch sao lưu, RPO/RTO và ngưỡng tải theo `DEC03`–`DEC04`. Bộ đếm đăng nhập hiện theo tiến trình. Chính sách nhiều instance và các quyết định phân quyền, lưu giữ còn mở được theo dõi trong [nhật ký quyết định](decisions.md).
+- **Tài khoản & Nhóm** quản lý người dùng, phòng ban, quản lý trực tiếp và nhóm duyệt. Ba vai trò hệ thống là `ROLE_ADMIN`, `ROLE_EMPLOYEE` và `ROLE_APPROVER`. Một người có thể có nhiều vai trò. Khi cập nhật qua API, gửi `lockVersion` của người dùng và `memberVersions` của các thành viên bị thay đổi.
+- Mật khẩu mới cần ít nhất 15 ký tự Unicode và tối đa 72 byte UTF-8. Hệ thống bảo vệ admin hoạt động cuối cùng. Admin xem hồ sơ đã gửi trong phạm vi được cấp. Quyết định vẫn cần quyền xử lý hiện tại và kiểm tra người gửi.
+- **BPM → Thiết kế quy trình** quản lý mẫu Request và Workflow. Tạo bản nháp, đặt trường dữ liệu, bước, người nhận và điều kiện, rồi xác thực trước khi xuất bản. Nếu cập nhật mẫu đã xuất bản, tạo bản nháp từ phiên bản đang dùng. Hồ sơ đã mở giữ phiên bản đã ghim.
+- Khi cấu hình bàn giao, xuất bản phiên bản đích trước rồi ánh xạ các trường bắt buộc ở bản nguồn. Cấp quyền quản trị cả quy trình bằng cách để trống mã bước, hoặc chọn mã bước để giới hạn ở giai đoạn. Dùng **Cấu hình V1** cho các mẫu cũ.
+- Trong **Ủy quyền phê duyệt**, chọn phiên bản đã phát hành, bước duyệt, người chính, người thay thế và khoảng hiệu lực. Tác vụ giữ hạn hiện tại. Khi hết hiệu lực, quyền quyết định được tính lại theo người chính và ứng viên hiện còn hợp lệ.
+
+## Xử lý sự cố
+
+| Dấu hiệu | Việc cần kiểm tra |
+|---|---|
+| Chưa phân công | Mở **Điều phối & Sự cố** hoặc bảng Workflow trong phạm vi được cấp. Kiểm tra ứng viên, phân công kèm lý do và đối chiếu SLA. |
+| Định tuyến hoặc quy trình con lỗi | Kiểm tra revision, phiên bản mẫu đã ghim và lỗi trong lịch sử. Sau khi xử lý nguyên nhân, dùng **Khôi phục** nếu trạng thái cho phép. |
+| Bàn giao BPM lỗi | Mở **Lịch sử bàn giao**. Kiểm tra hoạt động của mẫu đích, trường bắt buộc và kiểu dữ liệu. Chọn **Chạy lại** sau khi khắc phục. Mỗi nguồn có tối đa một hồ sơ đích. |
+| Không đăng nhập hoặc tải tệp được | Kiểm tra health, quyền hiện tại, origin, cấu hình bucket và phiên bản hồ sơ. Với `429`, dùng thời gian trong `Retry-After`. |
+| Email hoặc webhook chưa gửi | Kiểm tra cờ bật, lỗi lần gửi, endpoint và trạng thái hàng đợi. Kiểm tra receiver xử lý lại theo cùng mã sự kiện hoặc khóa idempotency. |
+
+## Nâng cấp V11 lên V21
+
+1. Tạo bản sao V11 trên staging. Ghi số hồ sơ, revision, tác vụ đang mở, hồ sơ bàn giao và các bản mẫu đã xuất bản trước khi nâng cấp.
+2. Chạy backend V21 trên bản sao để Flyway áp dụng V12–V21. Kiểm tra health, lịch sử Flyway, hồ sơ cũ, quyền xem và các tác vụ chưa xử lý. Chạy [ma trận nghiệm thu V21](Approved_Plan_Acceptance.md).
+3. Trước cửa sổ production, chốt bản mã, thời gian dừng ghi, điểm sao lưu, thời gian khôi phục mục tiêu và người ra quyết định. Ghi kết quả vào [báo cáo nghiệm thu](release_acceptance_report.md).
+4. Nếu cần quay lại V11, chuyển sang cơ sở dữ liệu và kho chứng từ đã khôi phục từ trước khi nâng cấp rồi chạy lại bản ứng dụng tương ứng. Đối chiếu dữ liệu phát sinh sau thời điểm sao lưu trước khi mở ghi trở lại.
+
+## Sao lưu và khôi phục
+
+Cần Bash, `pg_dump`, `pg_restore`, `psql` và AWS CLI. Thiết lập `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, cơ chế cấp mật khẩu PostgreSQL, quyền lấy đối tượng S3, `FLOWOPS_ATTACHMENTS_BUCKET` và `FLOWOPS_BACKUP_BUCKET`. Với dịch vụ tương thích S3, đặt `FLOWOPS_ATTACHMENTS_ENDPOINT` cho cả hai bucket.
+
+```bash
+bash scripts/flowops-backup.sh backup
+bash scripts/flowops-backup.sh restore 20261216T090000Z
+```
+
+Lệnh sao lưu dùng database và bucket nguồn. Tạm dừng ghi ứng dụng và các worker ghi dữ liệu hoặc dọn tệp để bản sao PostgreSQL và S3 cùng mốc. Dùng timestamp thực tế của bản sao khi khôi phục. Dấu `complete` được ghi khi dump và bản sao tệp đã có trong kho sao lưu.
+
+Khi khôi phục, trỏ `PGDATABASE` và `FLOWOPS_ATTACHMENTS_BUCKET` sang đích riêng, với database trống và prefix `request-attachments/` trống. Nếu khôi phục dở dang, dùng đích trống khác cho lần thử tiếp theo. Đối chiếu hồ sơ, revision, quyết định, bàn giao, nhật ký kiểm toán, số lượng tệp và nội dung tệp từ hai revision. Ghi thời điểm dữ liệu có thể phục hồi và thời gian thực tế đến khi dịch vụ hoạt động.
+
+## Email, webhook và theo dõi tải
+
+- Gateway email nhận POST HTTPS, Bearer token và JSON với `from`, `to` dạng mảng, `subject`, `text`. Gateway phải lưu kết quả theo `Idempotency-Key` trong tối thiểu 24 giờ.
+- Webhook gửi HTTPS đến host được cho phép. Ba sự kiện là `REQUEST_APPROVAL_RECORDED`, `STAGE_COMPLETED` và `WORKFLOW_COMPLETED`. Xác thực `X-FlowOps-Signature` bằng HMAC-SHA256 trên `<X-FlowOps-Timestamp>.<JSON gốc>`, với khóa là các byte giải từ chuỗi hex. Dùng `X-FlowOps-Event` để khử trùng. Lưu khóa ký lúc tạo endpoint.
+- Chạy [kịch bản k6](../scripts/load-test.js) với tài khoản Employee đã cấp trên staging và dữ liệu có thể tạo hồ sơ kiểm thử. Ghi số request, tỷ lệ lỗi, p95 đọc/ghi và backlog worker. Dùng ngưỡng đã thống nhất với người vận hành cho quyết định mở production. [Nhật ký quyết định](decisions.md)

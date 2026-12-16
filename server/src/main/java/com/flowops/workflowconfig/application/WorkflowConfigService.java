@@ -134,6 +134,7 @@ public class WorkflowConfigService {
                 .lockVersion(version.getLockVersion())
                 .graph(readGraph(version))
                 .handoff(readHandoff(version))
+                .slaCalendar(readSlaCalendar(version))
                 .publishedAt(version.getPublishedAt())
                 .steps(steps.stream().map(s -> WorkflowVersionDetailDto.StepDto.builder()
                         .id(String.valueOf(s.getId()))
@@ -228,6 +229,7 @@ public class WorkflowConfigService {
         if (draft.getModelVersion() == 2 && command.graph() == null)
             throw new BusinessRuleException("GRAPH_REQUIRED", "Edit this draft in the version 2 workflow designer");
         var violations = validateConfig(command, false);
+        validateAttachmentScope(draft, command.formSchema(), violations);
         if (command.handoff() != null) {
             violations.addAll(validateHandoff(draft, command.formSchema(), command.handoff()));
         }
@@ -339,7 +341,12 @@ public class WorkflowConfigService {
                         t.getIsDefault(), t.getPriority())).toList();
         return new Draft(version.getLockVersion(), parseJson(version.getFormSchema()),
                 version.getStartStep() == null ? null : version.getStartStep().getStepKey(),
-                version.getChangeNote(), steps, transitions, readGraph(version), readHandoff(version));
+                version.getChangeNote(), steps, transitions, readGraph(version), readHandoff(version), readSlaCalendar(version));
+    }
+
+    private com.flowops.workflowconfig.domain.SlaCalendar readSlaCalendar(WorkflowVersionJpaEntity version) {
+        return version.getSlaCalendar() == null ? null : objectMapper.convertValue(parseJson(version.getSlaCalendar()),
+                com.flowops.workflowconfig.domain.SlaCalendar.class);
     }
 
     private Handoff readHandoff(WorkflowVersionJpaEntity version) {
@@ -350,6 +357,7 @@ public class WorkflowConfigService {
     private List<Violation> validateForPublication(WorkflowVersionJpaEntity version) {
         var draft = configuration(version);
         var violations = validateConfig(draft, true);
+        validateAttachmentScope(version, draft.formSchema(), violations);
         if (version.getWorkflowDefinition().getKind() == WorkflowKind.WORKFLOW
                 && (draft.graph() == null || draft.graph().nodes().values().stream()
                     .noneMatch(node -> node.kind() == ExecutionGraph.Kind.WORK))) {
@@ -359,13 +367,25 @@ public class WorkflowConfigService {
         return violations;
     }
 
+    private void validateAttachmentScope(WorkflowVersionJpaEntity version, JsonNode schema, List<Violation> violations) {
+        if (version.getWorkflowDefinition().getKind() == WorkflowKind.WORKFLOW && schema != null) {
+            schema.path("fields").forEach(field -> {
+                if ("attachment".equals(field.path("type").asText()))
+                    violations.add(new Violation("formSchema.fields." + field.path("key").asText(),
+                            "Chứng từ đính kèm thuộc biểu mẫu Request"));
+            });
+        }
+    }
+
     private List<Violation> validateHandoff(WorkflowVersionJpaEntity source, JsonNode sourceSchema, Handoff handoff) {
         if (handoff == null || handoff.targetVersionId() == null) return List.of();
+        var targetKind = source.getWorkflowDefinition().getKind() == WorkflowKind.REQUEST
+                ? WorkflowKind.WORKFLOW : WorkflowKind.REQUEST;
         var target = versionRepository.findById(handoff.targetVersionId())
                 .filter(v -> v.getStatus() == VersionStatus.PUBLISHED && v.getWorkflowDefinition().getIsActive()
-                        && v.getWorkflowDefinition().getKind() == WorkflowKind.WORKFLOW);
-        if (source.getWorkflowDefinition().getKind() != WorkflowKind.REQUEST || target.isEmpty()) {
-            return List.of(new Violation("handoff.targetVersionId", "Chọn một mẫu Workflow đang phát hành để nhận đề xuất"));
+                        && v.getWorkflowDefinition().getKind() == targetKind);
+        if (target.isEmpty()) {
+            return List.of(new Violation("handoff.targetVersionId", "Chọn phiên bản " + targetKind + " đang phát hành"));
         }
         var sourceFields = formFields(sourceSchema);
         var targetFields = formFields(parseJson(target.get().getFormSchema()));
@@ -379,7 +399,8 @@ public class WorkflowConfigService {
         mapping.forEach((key, from) -> {
             var toField = targetFields.get(key);
             var fromField = sourceFields.get(from);
-            if (toField == null || fromField == null || !toField.path("type").equals(fromField.path("type"))
+            if (toField == null || fromField == null || "attachment".equals(toField.path("type").asText())
+                    || !toField.path("type").equals(fromField.path("type"))
                     || (toField.path("required").asBoolean() && !fromField.path("required").asBoolean())) {
                 violations.add(new Violation("handoff.fieldMapping." + key, "Chọn trường nguồn tương thích"));
             }
@@ -399,6 +420,8 @@ public class WorkflowConfigService {
 
     private List<Violation> validateConfig(Draft draft, boolean ready) {
         List<Violation> violations = new ArrayList<>(validator.validate(draft, ready && draft.graph() == null));
+        if (draft.slaCalendar() != null && !draft.slaCalendar().valid())
+            violations.add(new Violation("slaCalendar", "Invalid timezone, working hours or days in SLA calendar"));
         for (int i = 0; i < draft.steps().size(); i++) {
             Step step = draft.steps().get(i);
             if (step == null) continue;
@@ -466,6 +489,8 @@ public class WorkflowConfigService {
         draft.setStartStep(steps.get(configuration.startStepKey()));
         draft.setChangeNote(configuration.changeNote());
         draft.setGraph(configuration.graph() == null ? null : objectMapper.valueToTree(configuration.graph()).toString());
+        draft.setSlaCalendar(configuration.slaCalendar() == null ? null
+                : objectMapper.valueToTree(configuration.slaCalendar()).toString());
         if (configuration.handoff() != null) {
             var handoff = configuration.handoff();
             var mapping = handoff.fieldMapping() == null ? Map.of() : handoff.fieldMapping();
@@ -474,7 +499,9 @@ public class WorkflowConfigService {
         }
         var schema = configuration.formSchema().deepCopy();
         schema.path("fields").forEach(field -> {
-            if (field instanceof ObjectNode object) object.put("affectsApproval", true);
+            if (field instanceof ObjectNode object && !object.has("affectsApproval")) {
+                object.put("affectsApproval", true);
+            }
         });
         draft.setFormSchema(schema.toString());
         draft.setUpdatedAt(Instant.now());

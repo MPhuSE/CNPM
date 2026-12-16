@@ -31,9 +31,11 @@ import java.util.*;
 @Service
 public class ExecutionRuntime {
     public record WorkCompletion(List<String> completedItems, JsonNode input, JsonNode output) {}
-    public record WorkItem(int number, String label, boolean complete) {}
+    public record WorkItem(int number, String label, boolean complete, String assigneeId, String assigneeName) {}
     public record ActiveStep(String id, String stepKey, String name, String kind, Instant dueAt, String childRequestId) {}
     public record WorkResult(String label, JsonNode value) {}
+    public record StageAttempt(String stepKey, String stepName, int attempt, String status, Instant startedAt,
+                               Instant completedAt, Instant dueAt, List<WorkResult> results) {}
     public record RunStep(String key, String name, String kind, String status, List<String> next, Integer x, Integer y,
                           List<WorkResult> results) {}
 
@@ -82,15 +84,137 @@ public class ExecutionRuntime {
         return opened.isEmpty() ? null : opened.getFirst();
     }
 
+    public boolean supportsAmendmentResume(RequestJpaEntity request) {
+        return graph(request).nodes().values().stream().allMatch(node ->
+                (node.kind() == Kind.APPROVAL || node.kind() == Kind.END)
+                        && node.outgoing().size() <= 1 && node.approvers().size() <= 1);
+    }
+
+    public boolean hasAmendmentCheckpoint(RequestRevisionJpaEntity revision) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM workflow_amendment_checkpoints WHERE revision_id = ?)
+                """, Boolean.class, revision.getId()));
+    }
+
+    public void suspendForAmendment(TaskJpaEntity returningTask, Instant now) {
+        var request = returningTask.getRequest();
+        long revisionId = returningTask.getRevision().getId();
+        tasks.flush();
+        jdbc.update("INSERT INTO workflow_amendment_checkpoints VALUES (?, ?)", revisionId, returningTask.getId());
+        jdbc.update("""
+                INSERT INTO workflow_amendment_activations
+                SELECT revision_id, id FROM workflow_activations WHERE revision_id = ? AND status = 'ACTIVE'
+                """, revisionId);
+        jdbc.update("""
+                INSERT INTO workflow_amendment_tasks
+                SELECT revision_id, id FROM tasks WHERE revision_id = ? AND (status = 'PENDING' OR id = ?)
+                """, revisionId, returningTask.getId());
+        cancelTasks(tasks.lockAllPendingByRequestId(request.getId()), now);
+        jdbc.update("""
+                UPDATE workflow_activations SET status = 'CANCELLED', completed_at = ?
+                WHERE revision_id = ? AND status = 'ACTIVE'
+                """, Timestamp.from(now), revisionId);
+    }
+
+    public TaskJpaEntity restoreAmendment(RequestJpaEntity request, RequestRevisionJpaEntity revision,
+                                        RequestRevisionJpaEntity base, Instant now) {
+        long revisionId = revision.getId();
+        long baseId = base.getId();
+        jdbc.update("""
+                INSERT INTO workflow_activations (request_id, revision_id, step_key, status, input, output, due_at,
+                                                  child_request_id, attempt_no, created_at, completed_at)
+                SELECT a.request_id, ?, a.step_key, CASE WHEN c.activation_id IS NULL THEN 'DONE' ELSE 'ACTIVE' END,
+                    a.input, a.output, a.due_at, a.child_request_id, a.attempt_no,
+                    CASE WHEN c.activation_id IS NULL THEN a.created_at ELSE ? END,
+                    CASE WHEN c.activation_id IS NULL THEN a.completed_at ELSE NULL END
+                FROM workflow_activations a LEFT JOIN workflow_amendment_activations c
+                    ON c.revision_id = a.revision_id AND c.activation_id = a.id
+                WHERE a.revision_id = ? AND (a.status = 'DONE' OR c.activation_id IS NOT NULL)
+                """, revisionId, Timestamp.from(now), baseId);
+        jdbc.update("""
+                INSERT INTO workflow_work_items (activation_id, item_no, label, completed_at, completed_by, assignee_id)
+                SELECT fresh.id, w.item_no, w.label, w.completed_at, w.completed_by, w.assignee_id
+                FROM workflow_work_items w JOIN workflow_activations previous ON previous.id = w.activation_id
+                JOIN workflow_activations fresh ON fresh.step_key = previous.step_key
+                    AND fresh.attempt_no = previous.attempt_no AND fresh.revision_id = ?
+                WHERE previous.revision_id = ?
+                """, revisionId, baseId);
+        jdbc.update("""
+                INSERT INTO workflow_join_arrivals SELECT ?, join_key, predecessor_key
+                FROM workflow_join_arrivals WHERE revision_id = ?
+                """, revisionId, baseId);
+        jdbc.update("""
+                INSERT INTO workflow_inherited_decisions
+                SELECT ?::bigint, id FROM tasks WHERE revision_id = ? AND action_taken = 'APPROVE'
+                UNION SELECT ?::bigint, source_task_id FROM workflow_inherited_decisions WHERE revision_id = ?
+                """, revisionId, baseId, revisionId, baseId);
+        var graph = graph(request);
+        var pending = jdbc.query("""
+                SELECT t.id AS old_task, t.workflow_step_id, t.approval_slot, fresh.id AS activation, previous.step_key,
+                       c.returning_task_id
+                FROM workflow_amendment_tasks p JOIN tasks t ON t.id = p.task_id
+                JOIN workflow_amendment_checkpoints c ON c.revision_id = p.revision_id
+                JOIN workflow_activations previous ON previous.id = t.activation_id
+                JOIN workflow_activations fresh ON fresh.revision_id = ? AND fresh.step_key = previous.step_key
+                    AND fresh.attempt_no = previous.attempt_no
+                WHERE p.revision_id = ? ORDER BY t.id
+                """, (rs, row) -> new PendingAmendment(rs.getLong(1) == rs.getLong(6), rs.getLong(2), rs.getInt(3),
+                        rs.getLong(4), rs.getString(5)), revisionId, baseId);
+        TaskJpaEntity reopened = null;
+        for (var item : pending) {
+            var step = steps.getReferenceById(item.stepId());
+            var task = openSlot(request, revision, step, graph.nodes().get(item.key()), item.activation(), item.slot(), now);
+            if (item.returning()) reopened = task;
+        }
+        if (reopened == null) throw new IllegalStateException("The amendment checkpoint has no returning task");
+        return reopened;
+    }
+
+    private record PendingAmendment(boolean returning, long stepId, int slot, long activation, String key) {}
+
+    public List<Map<String, Object>> inheritedDecisions(long revisionId) {
+        return jdbc.query("""
+                SELECT t.id, s.id, s.step_key, s.step_name, t.completed_at, t.approval_slot
+                FROM workflow_inherited_decisions d JOIN tasks t ON t.id = d.source_task_id
+                JOIN workflow_steps s ON s.id = t.workflow_step_id
+                WHERE d.revision_id = ? ORDER BY s.display_order, t.approval_slot
+                """, (rs, row) -> Map.of("sourceTaskId", rs.getString(1), "workflowStepId", rs.getString(2),
+                "stepKey", rs.getString(3), "stepName", rs.getString(4), "createdAt", rs.getTimestamp(5).toInstant(),
+                "approvalSlot", rs.getInt(6), "isInherited", true), revisionId);
+    }
+
+    public TaskJpaEntity resumeAmendment(RequestJpaEntity request, RequestRevisionJpaEntity revision,
+                                       RequestRevisionJpaEntity base, Instant now) {
+        jdbc.update("""
+                INSERT INTO workflow_activations (request_id, revision_id, step_key, status, input, output,
+                                                  created_at, completed_at)
+                SELECT request_id, ?, step_key, status, input, output, created_at, completed_at
+                FROM workflow_activations WHERE revision_id = ? AND status = 'DONE'
+                """, revision.getId(), base.getId());
+        var opened = new ArrayList<TaskJpaEntity>();
+        enter(request, revision, graph(request), revision.getResumeStep().getStepKey(), null, now, opened);
+        return opened.getFirst();
+    }
+
     public Node node(TaskJpaEntity task) {
         return graph(task.getRequest()).nodes().get(task.getWorkflowStep().getStepKey());
     }
 
     public List<WorkItem> workItems(TaskJpaEntity task) {
         return jdbc.query("""
-                SELECT item_no, label, completed_at IS NOT NULL FROM workflow_work_items
-                WHERE activation_id = ? ORDER BY item_no
-                """, (rs, row) -> new WorkItem(rs.getInt(1), rs.getString(2), rs.getBoolean(3)), task.getActivationId());
+                SELECT w.item_no, w.label, w.completed_at IS NOT NULL, w.assignee_id, u.full_name
+                FROM workflow_work_items w LEFT JOIN users u ON u.id = w.assignee_id
+                WHERE w.activation_id = ? ORDER BY w.item_no
+                """, (rs, row) -> new WorkItem(rs.getInt(1), rs.getString(2), rs.getBoolean(3),
+                rs.getString(4), rs.getString(5)), task.getActivationId());
+    }
+
+    public void assignWorkItem(TaskJpaEntity task, int number, Long assignee) {
+        int updated = jdbc.update("""
+                UPDATE workflow_work_items SET assignee_id = ?
+                WHERE activation_id = ? AND item_no = ? AND completed_at IS NULL
+                """, assignee, task.getActivationId(), number);
+        if (updated == 0) throw new ConcurrencyConflictException("WORK_ITEM_STALE", "Công việc con đã thay đổi");
     }
 
     public JsonNode stageInput(TaskJpaEntity task) {
@@ -171,8 +295,11 @@ public class ExecutionRuntime {
         var graph = graph(request);
         return jdbc.query("""
                 SELECT s.step_key, s.step_name, COALESCE(a.status, 'NOT_STARTED'), a.output
-                FROM workflow_steps s LEFT JOIN workflow_activations a
-                    ON a.step_key = s.step_key AND a.revision_id = ?
+                FROM workflow_steps s LEFT JOIN LATERAL (
+                    SELECT status, output FROM workflow_activations
+                    WHERE step_key = s.step_key AND revision_id = ?
+                    ORDER BY attempt_no DESC LIMIT 1
+                ) a ON true
                 WHERE s.workflow_version_id = ? ORDER BY s.display_order
                 """, (rs, row) -> {
                     var key = rs.getString(1);
@@ -181,6 +308,65 @@ public class ExecutionRuntime {
                             node.outgoing().stream().map(Edge::to).toList(), node.x(), node.y(),
                             workResults(node, rs.getString(4)));
                 }, request.getCurrentRevision().getId(), request.getWorkflowVersion().getId());
+    }
+
+    public List<StageAttempt> stageAttempts(RequestJpaEntity request) {
+        if (request.getWorkflowVersion().getModelVersion() != 2) return List.of();
+        var graph = graph(request);
+        return jdbc.query("""
+                SELECT a.step_key, s.step_name, a.attempt_no, a.status, a.created_at, a.completed_at,
+                    t.due_at, a.output
+                FROM workflow_activations a JOIN workflow_steps s
+                  ON s.workflow_version_id = ? AND s.step_key = a.step_key
+                LEFT JOIN tasks t ON t.activation_id = a.id AND t.approval_slot = 0
+                WHERE a.request_id = ? AND ?::jsonb -> 'nodes' -> a.step_key ->> 'kind' = 'WORK' ORDER BY a.id
+                """, (rs, row) -> new StageAttempt(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getString(4),
+                rs.getTimestamp(5).toInstant(), rs.getTimestamp(6) == null ? null : rs.getTimestamp(6).toInstant(),
+                rs.getTimestamp(7) == null ? null : rs.getTimestamp(7).toInstant(),
+                workResults(graph.nodes().get(rs.getString(1)), rs.getString(8))),
+                request.getWorkflowVersion().getId(), request.getId(), request.getWorkflowVersion().getGraph());
+    }
+
+    public Optional<String> previousWorkStep(TaskJpaEntity task) {
+        if (task.getActivationId() == null || task.getWorkflowVersion().getWorkflowDefinition().getKind()
+                != com.flowops.workflowconfig.domain.WorkflowKind.WORKFLOW) return Optional.empty();
+        var graph = graph(task.getRequest());
+        if (graph.nodes().values().stream().anyMatch(node -> node.outgoing().size() > 1
+                || node.kind() == Kind.CONDITION || node.kind() == Kind.FORK || node.kind() == Kind.JOIN)
+                || node(task).kind() != Kind.WORK) return Optional.empty();
+        String current = task.getWorkflowStep().getStepKey();
+        return graph.nodes().entrySet().stream()
+                .filter(entry -> entry.getValue().kind() == Kind.WORK
+                        && entry.getValue().outgoing().stream().anyMatch(edge -> current.equals(edge.to())))
+                .map(Map.Entry::getKey).filter(previous -> Boolean.TRUE.equals(jdbc.queryForObject("""
+                        SELECT EXISTS(SELECT 1 FROM workflow_activations
+                          WHERE revision_id = ? AND step_key = ? AND status = 'DONE')
+                        """, Boolean.class, task.getRevision().getId(), previous))).findFirst();
+    }
+
+    public TaskJpaEntity returnToPreviousWork(TaskJpaEntity current, String previous, Instant now) {
+        var revision = current.getRevision();
+        var request = current.getRequest();
+        var graph = graph(request);
+        var oldDeadline = jdbc.query("""
+                SELECT t.due_at FROM workflow_activations a JOIN tasks t ON t.activation_id = a.id
+                WHERE a.revision_id = ? AND a.step_key = ? AND a.status = 'DONE'
+                ORDER BY a.attempt_no DESC LIMIT 1
+                """, rs -> rs.next() ? rs.getTimestamp(1) : null, revision.getId(), previous);
+        if (jdbc.update("""
+                UPDATE workflow_activations SET status = 'RETURNED', completed_at = ?
+                WHERE id = ? AND status = 'ACTIVE'
+                """, Timestamp.from(now), current.getActivationId()) != 1) {
+            throw new ConcurrencyConflictException("STEP_STALE", "Workflow stage has already closed");
+        }
+        var opened = new ArrayList<TaskJpaEntity>();
+        enter(request, revision, graph, previous, null, now, opened, true);
+        var task = opened.getFirst();
+        if (node(current).returnSla() == ReturnSla.KEEP) {
+            task.setDueAt(oldDeadline == null ? null : oldDeadline.toInstant());
+        }
+        request.setCurrentStep(task.getWorkflowStep());
+        return task;
     }
 
     private List<WorkResult> workResults(Node node, String stored) {
@@ -196,9 +382,12 @@ public class ExecutionRuntime {
 
     public void cancel(RequestJpaEntity request, Instant now) {
         var childIds = jdbc.queryForList("""
-                SELECT child_request_id FROM workflow_activations
-                WHERE request_id = ? AND status = 'ACTIVE' AND child_request_id IS NOT NULL ORDER BY child_request_id
-                """, Long.class, request.getId());
+                SELECT DISTINCT a.child_request_id FROM workflow_activations a
+                LEFT JOIN workflow_amendment_activations s ON s.activation_id = a.id
+                WHERE a.request_id = ? AND a.revision_id = ? AND a.child_request_id IS NOT NULL
+                  AND (a.status = 'ACTIVE' OR s.activation_id IS NOT NULL)
+                ORDER BY a.child_request_id
+                """, Long.class, request.getId(), request.getCurrentRevision() == null ? null : request.getCurrentRevision().getId());
         cancelTasks(tasks.lockAllPendingByRequestId(request.getId()), now);
         jdbc.update("""
                 UPDATE workflow_activations SET status = 'CANCELLED', completed_at = ?
@@ -234,6 +423,11 @@ public class ExecutionRuntime {
 
     private void enter(RequestJpaEntity request, RequestRevisionJpaEntity revision, ExecutionGraph graph,
                        String key, String predecessor, Instant now, List<TaskJpaEntity> opened) {
+        enter(request, revision, graph, key, predecessor, now, opened, false);
+    }
+
+    private void enter(RequestJpaEntity request, RequestRevisionJpaEntity revision, ExecutionGraph graph,
+                       String key, String predecessor, Instant now, List<TaskJpaEntity> opened, boolean returnAttempt) {
         Node node = graph.nodes().get(key);
         if (node.kind() == Kind.JOIN) {
             jdbc.update("""
@@ -251,9 +445,16 @@ public class ExecutionRuntime {
                 : mapper.createObjectNode();
         var dueAt = node.kind() == Kind.WAIT ? Timestamp.from(now.plusSeconds(node.waitSeconds())) : null;
         var ids = jdbc.queryForList("""
-                INSERT INTO workflow_activations(request_id, revision_id, step_key, status, input, due_at)
-                VALUES(?, ?, ?, 'ACTIVE', ?::jsonb, ?) ON CONFLICT DO NOTHING RETURNING id
-                """, Long.class, request.getId(), revision.getId(), key, input.toString(), dueAt);
+                WITH latest AS (
+                    SELECT attempt_no, status FROM workflow_activations WHERE revision_id = ? AND step_key = ?
+                    ORDER BY attempt_no DESC LIMIT 1
+                )
+                INSERT INTO workflow_activations(request_id, revision_id, step_key, status, input, due_at, attempt_no)
+                SELECT ?, ?, ?, 'ACTIVE', ?::jsonb, ?, COALESCE((SELECT attempt_no + 1 FROM latest), 1)
+                WHERE ? OR NOT EXISTS (SELECT 1 FROM latest WHERE status <> 'RETURNED')
+                ON CONFLICT DO NOTHING RETURNING id
+                """, Long.class, revision.getId(), key, request.getId(), revision.getId(), key, input.toString(), dueAt,
+                returnAttempt);
         if (ids.isEmpty()) return;
         long activation = ids.getFirst();
         record(request, revision, key, "STEP_STARTED");
@@ -302,10 +503,24 @@ public class ExecutionRuntime {
         var node = graph.nodes().get(key);
         var edges = node.outgoing();
         if (node.kind() == Kind.CONDITION) {
+            Map<String, RuleEvaluator.StepOutput> outputs = new HashMap<>();
             edges = edges.stream().filter(edge -> edge.isDefault() || rules.evaluate(edge.when().toString(),
-                    revision.getFormData(), request.getWorkflowVersion().getFormSchema())).limit(1).toList();
+                    revision.getFormData(), request.getWorkflowVersion().getFormSchema(),
+                    source -> outputs.computeIfAbsent(source, step -> stepOutput(revision, graph, step))))
+                    .limit(1).toList();
         }
         for (var edge : edges) enter(request, revision, graph, edge.to(), key, now, opened);
+    }
+
+    private RuleEvaluator.StepOutput stepOutput(RequestRevisionJpaEntity revision, ExecutionGraph graph, String source) {
+        var node = graph.nodes().get(source);
+        if (node == null || node.outputSchema() == null) return null;
+        var outputs = jdbc.queryForList("""
+                SELECT output::text FROM workflow_activations WHERE revision_id = ? AND step_key = ? AND status = 'DONE'
+                ORDER BY attempt_no DESC LIMIT 1
+                """, String.class, revision.getId(), source);
+        if (outputs.isEmpty() || outputs.getFirst() == null) return null;
+        return new RuleEvaluator.StepOutput(node.outputSchema(), read(outputs.getFirst()).path("output"));
     }
 
     private long launchChild(RequestJpaEntity parent, RequestRevisionJpaEntity parentRevision, long versionId, Instant now) {
@@ -316,9 +531,15 @@ public class ExecutionRuntime {
 
     RequestJpaEntity launchSubmitted(WorkflowVersionJpaEntity version, UserJpaEntity requester, String title,
                                      JsonNode form, RequestJpaEntity source, Instant now) {
+        return launchSubmitted(version, requester, title, form, source, now, false);
+    }
+
+    RequestJpaEntity launchSubmitted(WorkflowVersionJpaEntity version, UserJpaEntity requester, String title,
+                                     JsonNode form, RequestJpaEntity source, Instant now, boolean fromHandoff) {
         var errors = forms.validateFormData(read(version.getFormSchema()), form, true);
         if (!errors.isEmpty()) throw new WorkflowValidationException(errors);
         var child = new RequestJpaEntity();
+        child.setHandoffGenerated(fromHandoff);
         child.setRequester(requester);
         child.setWorkflowVersion(version);
         child.setTitle(title);

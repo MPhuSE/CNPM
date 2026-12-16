@@ -195,7 +195,8 @@ public class WorkflowHandoffs {
             var value = original.get(field.getValue().asText());
             if (value != null) mapped.set(field.getKey(), value);
         });
-        var result = execution.launchSubmitted(target, source.getRequester(), source.getTitle(), mapped, source, Instant.now());
+        var result = execution.launchSubmitted(target, source.getRequester(), source.getTitle(), mapped, source,
+                Instant.now(), true);
         jdbc.update("""
                 UPDATE workflow_handoffs SET status = 'DONE', target_request_id = ?, updated_at = NOW()
                 WHERE source_request_id = ?

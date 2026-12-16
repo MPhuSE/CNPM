@@ -1,5 +1,7 @@
 # Sprint 4 — Ma trận Kiểm thử Nghiệm thu Toàn hệ thống (AT01–14 & NFR)
 
+> Hồ sơ lịch sử của nhánh Trinh. Trạng thái V21 nằm trong [báo cáo nghiệm thu hiện hành](release_acceptance_report.md).
+
 - **Dự án:** FlowOps (SRS 2.0 — CSDL 21 bảng)
 - **Nhánh kiểm thử:** `Trinh`
 - **Ngày cập nhật:** 2026-12-08

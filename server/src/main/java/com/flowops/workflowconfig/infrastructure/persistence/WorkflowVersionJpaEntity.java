@@ -45,6 +45,12 @@ public class WorkflowVersionJpaEntity extends BaseEntity {
     private String handoffFieldMapping;
 
     public Long getHandoffTargetVersionId() { return handoffTargetVersionId; }
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "sla_calendar", columnDefinition = "jsonb")
+    private String slaCalendar;
+
+    public String getSlaCalendar() { return slaCalendar; }
+    public void setSlaCalendar(String slaCalendar) { this.slaCalendar = slaCalendar; }
     public String getHandoffFieldMapping() { return handoffFieldMapping; }
 
     public void setHandoff(Long targetVersionId, String fieldMapping) {

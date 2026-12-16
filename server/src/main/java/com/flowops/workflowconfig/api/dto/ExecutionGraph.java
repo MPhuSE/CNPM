@@ -12,13 +12,14 @@ import java.util.Map;
 public record ExecutionGraph(Map<String, Node> nodes) {
     public enum Kind { APPROVAL, WORK, CONDITION, FORK, JOIN, WAIT, CHILD, END }
     public enum ApprovalMode { SEQUENTIAL, ALL, ANY }
+    public enum ReturnSla { RECALCULATE, KEEP }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Node(Kind kind, List<Edge> edges, ApprovalMode approvalMode,
                        @JsonSerialize(contentUsing = ToStringSerializer.class) List<Long> approverIds,
                        List<String> checklist, List<String> workItems, JsonNode inputSchema, JsonNode outputSchema,
                        Integer waitSeconds, @JsonSerialize(using = ToStringSerializer.class) Long childVersionId,
-                       String joinKey, Integer x, Integer y) {
+                       String joinKey, Integer x, Integer y, ReturnSla returnSla) {
         public Node {
             if (inputSchema != null && inputSchema.isNull()) inputSchema = null;
             if (outputSchema != null && outputSchema.isNull()) outputSchema = null;

@@ -56,7 +56,7 @@ public class TaskService {
     public TaskService(SpringDataTaskRepository taskRepository, SpringDataRevisionApprovalRepository revisionApprovalRepository, SpringDataRequestRepository requestRepository, SpringDataRequestEditRepository editRepository, SpringDataUserRepository userRepository, SpringDataIncidentRepository incidentRepository, SpringDataRequestEventRepository eventRepository, SpringDataAuditLogRepository auditLogRepository, SpringDataNotificationRepository notificationRepository, WorkflowEngine workflowEngine, ObjectMapper objectMapper, PlatformTransactionManager transactionManager,
                        AssignmentResolver assignments, WorkflowTaskWriter taskWriter, OrganizationPolicyLock policyLock,
                        ContextualAuthorizationPolicy authorization, CommandReceipts receipts, ExecutionRuntime execution,
-                       WorkflowPermissions workflowPermissions) {
+                       WorkflowPermissions workflowPermissions, ApprovalDelegations delegations) {
         this.taskRepository = taskRepository;
         this.revisionApprovalRepository = revisionApprovalRepository;
         this.requestRepository = requestRepository;
@@ -75,6 +75,7 @@ public class TaskService {
         this.receipts = receipts;
         this.execution = execution;
         this.workflowPermissions = workflowPermissions;
+        this.delegations = delegations;
         this.decisionTransaction = new TransactionTemplate(transactionManager);
         this.decisionTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -99,6 +100,7 @@ public class TaskService {
     private final CommandReceipts receipts;
     private final ExecutionRuntime execution;
     private final WorkflowPermissions workflowPermissions;
+    private final ApprovalDelegations delegations;
 
     @Transactional(readOnly = true)
     public PageResponse<TaskSummaryDto> getTasks(String scope, AssignmentState assignmentState, Boolean overdue,
@@ -145,11 +147,17 @@ public class TaskService {
                 task.getAssignee() == null ? null : task.getAssignee().getId(), groupId(task),
                 task.getAssignmentState() == AssignmentState.ASSIGNED,
                 task.getAssignmentState() == AssignmentState.GROUP_OPEN, task.getStatus() == TaskStatus.PENDING);
-        authorization.requireTaskRead(caller, taskId, context);
+        boolean mayHandle = authorization.canReadTask(caller, context);
+        boolean workManager = task.getActivationId() != null && execution.node(task).kind() == Kind.WORK
+                && managesStage(caller, task, task.getWorkflowStep().getStepKey());
         boolean routingBlocked = hasRoutingIncident(task.getRequest().getId());
         var node = task.getActivationId() == null ? null : execution.node(task);
         var work = node != null && node.kind() == Kind.WORK ? node : null;
-        if (!routingBlocked) {
+        var items = work == null ? List.<ExecutionRuntime.WorkItem>of() : execution.workItems(task);
+        boolean itemAssignee = work != null && task.getStatus() == TaskStatus.PENDING && eligibleWorkItemActor(caller, task)
+                && items.stream().anyMatch(item -> Long.toString(callerId).equals(item.assigneeId()));
+        if (!workManager && !itemAssignee) authorization.requireTaskRead(caller, taskId, context);
+        if (!routingBlocked && mayHandle) {
             if (context.groupOpen()) {
                 allowedActions.add("CLAIM");
             } else if (context.assigned() && work != null) {
@@ -162,6 +170,13 @@ public class TaskService {
                 }
             }
         }
+        if (!routingBlocked && workManager && task.getStatus() == TaskStatus.PENDING
+                && execution.previousWorkStep(task).filter(step -> managesStage(caller, task, step)).isPresent()) {
+            allowedActions.add("RETURN_PREVIOUS_STAGE");
+        }
+        if (!routingBlocked && task.getStatus() == TaskStatus.PENDING && workManager && !items.isEmpty())
+            allowedActions.add("ASSIGN_WORK_ITEMS");
+        if (!routingBlocked && itemAssignee) allowedActions.add("HANDLE_WORK_ITEMS");
         allowedActions.add("VIEW");
 
         Object parsedFormData = parseJson(task.getRevision().getFormData());
@@ -191,7 +206,8 @@ public class TaskService {
                 .actionLockReason(routingBlocked ? "ROUTING_ERROR" : null)
                 .work(work)
                 .stageInput(work == null ? null : execution.stageInput(task))
-                .workItems(work == null ? List.of() : execution.workItems(task))
+                .workItems(workManager || mayHandle ? items
+                        : items.stream().filter(item -> Long.toString(callerId).equals(item.assigneeId())).toList())
                 .modelVersion(task.getWorkflowVersion().getModelVersion())
                 .allowRequestChanges(task.getWorkflowStep().getAllowRequestChanges())
                 .allowedActions(allowedActions)
@@ -207,14 +223,104 @@ public class TaskService {
                                   @jakarta.validation.constraints.NotNull Long taskVersion,
                                   @jakarta.validation.constraints.NotNull Long requestVersion) {}
 
+    public record WorkItemAssignment(Long assigneeId, @jakarta.validation.constraints.NotNull Long taskVersion,
+                                     @jakarta.validation.constraints.NotNull Long requestVersion) {}
+    public record WorkItemCandidate(String id, String name) {}
+
+    @Transactional(readOnly = true)
+    public List<WorkItemCandidate> workItemCandidates(long id, long caller) {
+        var task = taskRepository.findById(id).orElseThrow(() -> new EntityNotFoundException("Tác vụ", id));
+        requireStageManager(authorization.currentActor(caller), task);
+        if (task.getActivationId() == null || execution.node(task).kind() != Kind.WORK)
+            throw new BusinessRuleException("INVALID_WORK_ACTION", "Tác vụ không có công việc con");
+        if (task.getStatus() != TaskStatus.PENDING) return List.of();
+        var candidates = task.getCandidateGroup() == null ? userRepository.findAllActiveApprovers()
+                : assignments.eligibleGroupMembers(task.getCandidateGroup(), task.getRequest());
+        return candidates.stream().filter(candidate -> assignments.isEligible(candidate, task.getRequest()))
+                .map(candidate -> new WorkItemCandidate(candidate.getId().toString(), candidate.getFullName())).toList();
+    }
+
+    @Transactional
+    public void assignWorkItem(long id, int number, WorkItemAssignment command, long caller, UUID key) {
+        var actor = authorization.lockForCommand(caller);
+        var receipt = receipts.begin(caller, "WORK_ITEM_ASSIGN", key, id, number, command);
+        var task = lockRequestAndTask(id);
+        requireStageManager(actor, task);
+        if (receipt.replay()) return;
+        requirePending(task);
+        requireNoRoutingIncident(task.getRequest().getId());
+        requireCurrentTaskSnapshot(task, command.taskVersion(), command.requestVersion(), null);
+        if (task.getActivationId() == null || execution.node(task).kind() != Kind.WORK)
+            throw new BusinessRuleException("INVALID_WORK_ACTION", "Tác vụ không có công việc con");
+        var target = command.assigneeId() == null ? null : user(command.assigneeId());
+        if (target != null && (!assignments.isEligible(target, task.getRequest())
+                || (task.getCandidateGroup() != null && !isEligibleGroupMember(task, target.getId()))))
+            throw new BusinessRuleException("ASSIGNEE_INELIGIBLE", "Người xử lý không thuộc phạm vi giai đoạn");
+        execution.assignWorkItem(task, number, command.assigneeId());
+        task.setUpdatedAt(Instant.now());
+        var event = recordTaskChange(task, user(caller), "WORK_ITEM_ASSIGNED", "Công việc con #" + number, null, target);
+        if (target != null) sendNotification(event, target, "TASK_ASSIGNED", task,
+                "Bạn được phân công công việc con", task.getRequest().getTitle());
+        receipts.complete(receipt, task.getRequest(), task, 204, Map.of());
+    }
+
+    private boolean eligibleWorkItemActor(ContextualAuthorizationPolicy.Actor actor, TaskJpaEntity task) {
+        return actor.has(RoleCode.ROLE_APPROVER) && actor.id() != task.getRequest().getRequester().getId()
+                && (task.getCandidateGroup() == null || actor.belongsTo(groupId(task)));
+    }
+
+    public record ReturnStageCommand(@jakarta.validation.constraints.NotBlank
+                                     @jakarta.validation.constraints.Size(max = 2000) String reason,
+                                     @jakarta.validation.constraints.NotNull Long taskVersion,
+                                     @jakarta.validation.constraints.NotNull Long requestVersion) {}
+
+    @Transactional
+    public ReturnedStage returnPreviousStage(long id, ReturnStageCommand command, long caller, UUID key) {
+        var actor = authorization.lockForCommand(caller);
+        String reason = command.reason().strip();
+        var receipt = receipts.begin(caller, "RETURN_STAGE", key, id, command.taskVersion(), command.requestVersion(), reason);
+        var task = lockRequestAndTask(id);
+        requireStageManager(actor, task);
+        var previous = execution.previousWorkStep(task).orElseThrow(() ->
+                new BusinessRuleException("NO_PREVIOUS_WORK_STAGE", "Không có giai đoạn thực hiện liền trước"));
+        if (!managesStage(actor, task, previous))
+            throw new ForbiddenActionException("ACCESS_DENIED", "Bạn cần quyền quản trị ở cả hai giai đoạn");
+        if (receipt.replay()) return receipts.response(receipt, ReturnedStage.class);
+        requirePending(task);
+        requireNoRoutingIncident(task.getRequest().getId());
+        requireCurrentTaskSnapshot(task, command.taskVersion(), command.requestVersion(), null);
+        Instant now = Instant.now();
+        task.setStatus(TaskStatus.CANCELLED);
+        task.setCompletedAt(now);
+        var operator = user(caller);
+        task.setCompletedBy(operator);
+        task.setDecisionReason(reason);
+        incidentRepository.findByTaskIdAndIncidentTypeAndStatus(id, "ASSIGNMENT_REQUIRED", "OPEN")
+                .ifPresent(incident -> resolveIncident(incident, operator, reason));
+        var reopened = execution.returnToPreviousWork(task, previous, now);
+        recordTaskChange(task, operator, "STAGE_RETURNED", reason, null, null);
+        recordTaskChange(reopened, operator, "STAGE_REOPENED", reason, null, reopened.getAssignee());
+        var response = new ReturnedStage(reopened.getId().toString());
+        receipts.complete(receipt, task.getRequest(), reopened, 200, response);
+        return response;
+    }
+
+    public record ReturnedStage(String taskId) {}
+
     @Transactional
     public void updateWorkItem(long id, int number, WorkItemCommand command, long caller, UUID key) {
         var actor = authorization.lockForCommand(caller);
         var receipt = receipts.begin(caller, "WORK_ITEM", key, id, number, command);
         var task = lockRequestAndTask(id);
         var request = task.getRequest();
-        authorization.requireDecisionAssignee(actor, id, request.getRequester().getId(),
-                task.getAssignee() == null ? null : task.getAssignee().getId(), groupId(task));
+        var item = task.getActivationId() == null ? null : execution.workItems(task).stream()
+                .filter(row -> row.number() == number).findFirst().orElse(null);
+        if (item == null || item.assigneeId() == null) {
+            authorization.requireDecisionAssignee(actor, id, request.getRequester().getId(),
+                    task.getAssignee() == null ? null : task.getAssignee().getId(), groupId(task));
+        } else if (!Long.toString(caller).equals(item.assigneeId()) || !eligibleWorkItemActor(actor, task)) {
+            throw new ForbiddenActionException("ACCESS_DENIED", "Chỉ người được giao mới xử lý công việc con này");
+        }
         if (receipt.replay()) return;
         requirePending(task);
         requireNoRoutingIncident(request.getId());
@@ -284,6 +390,7 @@ public class TaskService {
         requirePending(task);
         requireNoRoutingIncident(request.getId());
         requireCurrentTaskSnapshot(task, req.getTaskVersion(), req.getRequestVersion(), req.getRevisionId());
+        delegations.requireCurrent(task, Instant.now());
         if (task.getAssignmentState() != AssignmentState.ASSIGNED) {
             throw new ConcurrencyConflictException("TASK_STALE", "Tác vụ chưa được phân công");
         }
@@ -384,7 +491,8 @@ public class TaskService {
                         "Hồ sơ bị từ chối", "Hồ sơ '" + request.getTitle() + "' đã bị từ chối: " + reason);
             }
             case REQUEST_CHANGES -> {
-                if (v2) execution.cancel(request, now);
+                if (v2) execution.suspendForAmendment(task, now);
+                request.setCurrentStep(task.getWorkflowStep());
                 request.setStatus(RequestStatus.RETURNED);
                 requestRepository.save(request);
 
@@ -602,6 +710,7 @@ public class TaskService {
         var admin = user(adminUserId);
         var oldAssignee = task.getAssignee();
         task.setAssignee(newAssignee);
+        task.setDelegationId(null);
         task.setAssignmentState(AssignmentState.ASSIGNED);
         task.setClaimedAt(null);
 
@@ -621,6 +730,11 @@ public class TaskService {
         if (task.getActivationId() != null && workflowPermissions.managesStage(actor.id(),
                 task.getWorkflowVersion().getWorkflowDefinition().getId(), task.getWorkflowStep().getStepKey())) return;
         authorization.requireReassignAdmin(actor, task.getId());
+    }
+
+    private boolean managesStage(ContextualAuthorizationPolicy.Actor actor, TaskJpaEntity task, String step) {
+        return actor.has(RoleCode.ROLE_ADMIN) || workflowPermissions.managesStage(actor.id(),
+                task.getWorkflowVersion().getWorkflowDefinition().getId(), step);
     }
 
     private Long slotOwner(TaskJpaEntity task) {

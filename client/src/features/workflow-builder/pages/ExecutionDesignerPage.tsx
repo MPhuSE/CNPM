@@ -1,15 +1,23 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { ArrowLeft, GitBranch, History, Plus, Save, UploadCloud, Wrench } from 'lucide-react';
 import { useAuth } from '@/app/providers/AuthProvider';
 import { ApiError, apiClient } from '@/shared/api/client';
 import type { FormSchema, TransitionRuleCondition, WorkflowHandoffConfig, WorkflowKind, WorkflowStep, WorkflowVersionDetail } from '@/shared/types/workflow';
 import { Alert } from '@/shared/ui/Alert';
+import { Badge } from '@/shared/ui/Badge';
 import { Button } from '@/shared/ui/Button';
 import { Card } from '@/shared/ui/Card';
+import { EmptyState3D } from '@/shared/ui/EmptyState3D';
 import { Input } from '@/shared/ui/Input';
+import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
+import { PageHeader } from '@/shared/ui/PageHeader';
+import { SquircleIcon3D } from '@/shared/ui/SquircleIcon3D';
+import { cn } from '@/shared/utils/cn';
 import { HandoffEditor } from './HandoffPanel';
 import { ConditionEditor, FormSchemaEditor } from './ProcessFields';
+import { SlaCalendarEditor } from './SlaCalendarEditor';
 import type { PageResponse } from '@/shared/api/types';
 
 const kinds = {
@@ -17,6 +25,17 @@ const kinds = {
   JOIN: 'Gộp nhánh', WAIT: 'Chờ', CHILD: 'Quy trình con', END: 'Kết thúc',
 } as const;
 type Kind = keyof typeof kinds;
+
+const kindAccent: Record<Kind, string> = {
+  APPROVAL: 'bg-indigo-500',
+  WORK: 'bg-blue-500',
+  CONDITION: 'bg-amber-500',
+  FORK: 'bg-cyan-500',
+  JOIN: 'bg-teal-500',
+  WAIT: 'bg-violet-500',
+  CHILD: 'bg-purple-500',
+  END: 'bg-emerald-500',
+};
 interface Node {
   kind: Kind;
   edges: { to: string; when?: TransitionRuleCondition | null }[];
@@ -31,6 +50,7 @@ interface Node {
   joinKey?: string;
   waitSeconds?: number;
   childVersionId?: string;
+  returnSla?: 'RECALCULATE' | 'KEEP';
 }
 type Version = WorkflowVersionDetail & { modelVersion?: number; graph?: { nodes: Record<string, Node> } };
 interface Definition { id: string; code: string; name: string; kind: WorkflowKind; versions: Version[] }
@@ -46,8 +66,8 @@ async function readCatalog<T>(path: string): Promise<T[]> {
 function AssigneeSelect({ label, value, options, onChange }: {
   label: string; value?: string | null; options: Option[]; onChange: (value: string) => void;
 }) {
-  return <label className="text-sm">{label}
-    <select className="mt-1 block w-full rounded border p-2" value={value ?? ''} onChange={(event) => onChange(event.target.value)}>
+  return <label className="text-sm font-medium text-slate-700 dark:text-slate-200">{label}
+    <select className="mt-1.5 block w-full rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white/95 dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 inset-recessed px-3 py-2 text-sm focus:outline-none focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500" value={value ?? ''} onChange={(event) => onChange(event.target.value)}>
       <option value="">Chọn {label.toLowerCase()}</option>
       {value && !options.some((item) => item.id === value) && <option value={value}>#{value}</option>}
       {options.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
@@ -123,31 +143,87 @@ export function ExecutionDesignerPage() {
     queryFn: () => apiClient<{ id: string; name: string }[]>('/api/v1/workflows/stage-access'),
     enabled: !id,
   });
-  if (!id) return <div className="space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-2xl font-semibold">BPM</h1>
-      {isAdmin && <div className="flex flex-wrap gap-3 text-sm font-medium text-indigo-700">
-        <Link className="underline" to="/bpm/handoffs">Lịch sử bàn giao</Link>
-        <Link className="underline" to="/workflows">Cấu hình V1</Link>
-      </div>}
-    </div>
+  if (!id) return <div className="space-y-5">
+    <PageHeader
+      title="BPM — Thiết kế Quy trình"
+      subtitle="Thiết kế lưu đồ thực thi, điều kiện rẽ nhánh và bàn giao giữa Request & Workflow"
+      icon={<GitBranch className="w-6 h-6" aria-hidden="true" />}
+      tone="cyan"
+      actions={
+        isAdmin && (
+          <div className="flex flex-wrap gap-2">
+            <Link to="/bpm/handoffs">
+              <Button variant="outline" size="sm" className="gap-1.5">
+                <History className="w-4 h-4" aria-hidden="true" />
+                Lịch sử bàn giao
+              </Button>
+            </Link>
+            <Link to="/bpm/delegations"><Button variant="outline" size="sm">Ủy quyền phê duyệt</Button></Link>
+            <Link to="/bpm/webhooks"><Button variant="outline" size="sm">Webhook</Button></Link>
+            <Link to="/workflows">
+              <Button variant="secondary" size="sm" className="gap-1.5">
+                <Wrench className="w-4 h-4" aria-hidden="true" />
+                Cấu hình V1
+              </Button>
+            </Link>
+          </div>
+        )
+      }
+    />
     {isAdmin && <CreateProcessTemplate />}
-    <Card title="Mẫu quy trình">
+    <Card title="Mẫu quy trình" subtitle="Chọn mẫu quy trình để thiết kế đồ thị hoặc xem giai đoạn được giao">
     {list.error && <Alert variant="error">{list.error.message}</Alert>}
-    {list.isLoading && <p>Đang tải quy trình…</p>}
-    {list.data?.length === 0 && stages.data?.length === 0 && <p>Bạn chưa được giao quản trị quy trình.</p>}
-    <ul className="divide-y">
-      {list.data?.map((workflow) => <li key={workflow.id} className="py-3">
-        <Link className="font-medium text-blue-700 underline" to={`/bpm/${workflow.id}`}>{workflow.name}</Link>
-        <span className="ml-2 text-xs text-gray-500">{workflow.kind === 'WORKFLOW' ? 'Workflow' : 'Request'}</span>
-      </li>)}
-    </ul>
-    {stages.data?.map((workflow) => <Link key={workflow.id} className="block py-3 font-medium text-blue-700 underline"
-      to={`/workflow-stages/${workflow.id}`}>{workflow.name} · Giai đoạn được giao</Link>)}
+    {list.isLoading && <LoadingSpinner label="Đang tải quy trình..." />}
+    {!list.isLoading && list.data?.length === 0 && stages.data?.length === 0 && (
+      <EmptyState3D variant="workflow" title="Bạn chưa được giao quản trị quy trình." />
+    )}
+    {!!list.data?.length && (
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {list.data.map((workflow) => (
+          <Link
+            key={workflow.id}
+            to={`/bpm/${workflow.id}`}
+            className="surface-3d-interactive rounded-2xl p-4 flex items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <SquircleIcon3D
+                icon={<GitBranch className="w-4 h-4" aria-hidden="true" />}
+                tone={workflow.kind === 'WORKFLOW' ? 'blue' : 'indigo'}
+                size="md"
+              />
+              <div className="min-w-0">
+                <span className="font-heading font-semibold text-sm text-slate-900 dark:text-slate-100 block truncate">
+                  {workflow.name}
+                </span>
+                <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
+                  {workflow.code}
+                </span>
+              </div>
+            </div>
+            <Badge color={workflow.kind === 'WORKFLOW' ? 'blue' : 'indigo'} size="sm">
+              {workflow.kind === 'WORKFLOW' ? 'Workflow' : 'Request'}
+            </Badge>
+          </Link>
+        ))}
+      </div>
+    )}
+    {!!stages.data?.length && (
+      <div className="mt-4 pt-4 border-t border-slate-200/75 dark:border-slate-700/70 space-y-2">
+        {stages.data.map((workflow) => (
+          <Link
+            key={workflow.id}
+            className="surface-3d-interactive block rounded-xl px-4 py-3 text-sm font-semibold text-indigo-700 dark:text-indigo-300"
+            to={`/workflow-stages/${workflow.id}`}
+          >
+            {workflow.name} · Giai đoạn được giao
+          </Link>
+        ))}
+      </div>
+    )}
     </Card>
   </div>;
   if (!definition.data) return definition.error
-    ? <Alert variant="error">{definition.error.message}</Alert> : <p>Đang tải quy trình…</p>;
+    ? <Alert variant="error">{definition.error.message}</Alert> : <LoadingSpinner label="Đang tải quy trình..." />;
   return <WorkflowEditor key={id} definition={definition.data} reload={async () => { await definition.refetch(); }} />;
 }
 
@@ -162,12 +238,12 @@ function CreateProcessTemplate() {
     }),
     onSuccess: ({ id }) => navigate(`/bpm/${id}`),
   });
-  return <Card title="Tạo mẫu">
-    {create.error && <Alert variant="error">{create.error.message}</Alert>}
+  return <Card title="Tạo mẫu" subtitle="Khởi tạo nhanh mẫu Request phê duyệt hoặc mẫu Workflow thực thi">
+    {create.error && <Alert variant="error" className="mb-3">{create.error.message}</Alert>}
     <form className="grid gap-3 md:grid-cols-[1fr_1fr_2fr_auto] md:items-end"
       onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
-      <label className="text-sm">Loại mẫu
-        <select className="mt-1 block w-full rounded border p-2" value={kind}
+      <label className="text-sm font-medium text-slate-700 dark:text-slate-200">Loại mẫu
+        <select className="mt-1.5 block w-full rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white/95 dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 inset-recessed px-3 py-2 text-sm focus:outline-none focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500" value={kind}
           onChange={(event) => setKind(event.target.value as WorkflowKind)}>
           <option value="REQUEST">Request</option><option value="WORKFLOW">Workflow</option>
         </select>
@@ -189,14 +265,26 @@ function WorkflowEditor({ definition, reload }: { definition: Definition; reload
     }),
     onSuccess: reload,
   });
-  return <div className="space-y-4">
-    <Link className="text-sm text-blue-700 underline" to="/bpm">Về danh sách BPM</Link>
-    <h1 className="text-2xl font-semibold">{definition.name}</h1>
+  return <div className="space-y-5">
+    <PageHeader
+      title={definition.name}
+      subtitle={`Mã: ${definition.code} · Phân hệ ${definition.kind === 'WORKFLOW' ? 'Workflow' : 'Request'}`}
+      icon={<GitBranch className="w-6 h-6" aria-hidden="true" />}
+      tone="cyan"
+      actions={
+        <Link to="/bpm">
+          <Button variant="outline" size="sm" className="gap-1.5">
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            Về danh sách BPM
+          </Button>
+        </Link>
+      }
+    />
     <StageBoard id={definition.id} />
     {hasRole('ROLE_ADMIN') && <WorkflowAccess workflowId={definition.id} />}
     {!draft && <Card title="Phiên bản">
-      {source && <p className="mb-3 text-sm">Đang phát hành v{source.versionNo} · mô hình {source.modelVersion ?? 1}</p>}
-      {create.error && <Alert variant="error">{create.error.message}</Alert>}
+      {source && <p className="mb-3 text-sm text-slate-600 dark:text-slate-300">Đang phát hành v{source.versionNo} · mô hình {source.modelVersion ?? 1}</p>}
+      {create.error && <Alert variant="error" className="mb-3">{create.error.message}</Alert>}
       <Button isLoading={create.isPending} onClick={() => create.mutate()}>Tạo bản nháp V2</Button>
     </Card>}
     {draft && <GraphEditor key={`${draft.id}:${draft.lockVersion}`} version={draft} kind={definition.kind} reload={reload} />}
@@ -205,8 +293,20 @@ function WorkflowEditor({ definition, reload }: { definition: Definition; reload
 
 export function StageBoardPage() {
   const { id = '' } = useParams<{ id: string }>();
-  return <div className="space-y-4">
-    <Link className="text-sm text-blue-700 underline" to="/bpm">Về danh sách BPM</Link>
+  return <div className="space-y-5">
+    <PageHeader
+      title="Giai đoạn được giao"
+      icon={<GitBranch className="w-6 h-6" aria-hidden="true" />}
+      tone="cyan"
+      actions={
+        <Link to="/bpm">
+          <Button variant="outline" size="sm" className="gap-1.5">
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            Về danh sách BPM
+          </Button>
+        </Link>
+      }
+    />
     <StageBoard id={id} />
   </div>;
 }
@@ -255,10 +355,10 @@ function StageBoard({ id }: { id: string }) {
   if (stages.error) return <Alert variant="error">{stages.error.message}</Alert>;
   if (!stages.data?.length) return null;
   return <Card title="Theo dõi giai đoạn">
-    <ul className="grid gap-2 sm:grid-cols-3">
-      {stages.data.map((stage) => <li className="rounded-lg border p-3 text-sm" key={stage.key}>
-        <strong>{stage.name}</strong>
-        <p className="text-gray-500">{stage.active} đang xử lý · {stage.overdue} quá hạn</p>
+    <ul className="grid gap-3 sm:grid-cols-3">
+      {stages.data.map((stage) => <li className="surface-3d rounded-xl p-3.5 text-sm" key={stage.key}>
+        <strong className="font-heading text-slate-900 dark:text-slate-100">{stage.name}</strong>
+        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{stage.active} đang xử lý · {stage.overdue} quá hạn</p>
       </li>)}
     </ul>
   </Card>;
@@ -288,6 +388,7 @@ function GraphEditor({ version, kind, reload }: { version: Version; kind: Workfl
   const [selected, setSelected] = useState(start);
   const [schema, setSchema] = useState<FormSchema>(version.formSchema ?? { fields: [] });
   const [handoff, setHandoff] = useState<WorkflowHandoffConfig | undefined>();
+  const [calendar, setCalendar] = useState(version.slaCalendar ?? null);
   const [draftVersion, setDraftVersion] = useState<number | null>(version.graph ? version.lockVersion : null);
   const [graphError, setGraphError] = useState<string | null>(null);
   const node = nodes[selected];
@@ -306,7 +407,8 @@ function GraphEditor({ version, kind, reload }: { version: Version; kind: Workfl
       return apiClient<Version>(`/api/v1/workflow-versions/${version.id}`, {
         method: 'PATCH',
         body: JSON.stringify({ lockVersion: draftVersion ?? version.lockVersion, formSchema: schema,
-          startStepKey: start, changeNote: version.changeNote, steps: normalizedSteps, transitions: [], graph: { nodes }, handoff }),
+          startStepKey: start, changeNote: version.changeNote, steps: normalizedSteps, transitions: [], graph: { nodes },
+          handoff: handoff ?? version.handoff, slaCalendar: calendar }),
       });
     },
     onSuccess: reload,
@@ -317,16 +419,16 @@ function GraphEditor({ version, kind, reload }: { version: Version; kind: Workfl
     }),
     onSuccess: reload,
   });
-  const position = (key: string, index: number) => ({ x: nodes[key].x ?? 16 + (index % 4) * 170,
-    y: nodes[key].y ?? 20 + Math.floor(index / 4) * 82 });
+  const position = (key: string, index: number) => ({ x: nodes[key].x ?? 20 + (index % 4) * 184,
+    y: nodes[key].y ?? 24 + Math.floor(index / 4) * 96 });
   const keys = Object.keys(nodes);
-  const canvasHeight = Math.max(240, ...keys.map((key, index) => position(key, index).y + 76));
+  const canvasHeight = Math.max(260, ...keys.map((key, index) => position(key, index).y + 92));
   const error = graphError ?? save.error?.message ?? publish.error?.message;
   const apiError = save.error ?? publish.error;
   const violations = apiError instanceof ApiError ? apiError.details : undefined;
   return <div className="space-y-4">
-    <Card title={`Lưu đồ bản nháp v${version.versionNo}`}>
-      <div className="mb-3 flex flex-wrap gap-2">
+    <Card title={`Lưu đồ bản nháp v${version.versionNo}`} subtitle="Kéo thả các khối để sắp xếp vị trí trên canvas 3D">
+      <div className="mb-4 flex flex-wrap gap-2">
         <Button size="sm" onClick={() => {
           let index = 1;
           while (nodes[`STEP_${index}`]) index++;
@@ -335,49 +437,83 @@ function GraphEditor({ version, kind, reload }: { version: Version; kind: Workfl
           setNodes({ ...nodes, [key]: { kind: kind === 'WORKFLOW' ? 'WORK' : 'APPROVAL', edges: [] } });
           setSelected(key);
           setDraftVersion(null);
-        }}>Thêm bước</Button>
-        <Button size="sm" onClick={() => save.mutate()} disabled={!!graphError} isLoading={save.isPending}>Lưu bản nháp</Button>
+        }} className="gap-1.5"><Plus className="w-3.5 h-3.5" aria-hidden="true" />Thêm bước</Button>
+        <Button size="sm" variant="secondary" onClick={() => save.mutate()} disabled={!!graphError} isLoading={save.isPending} className="gap-1.5">
+          <Save className="w-3.5 h-3.5" aria-hidden="true" />Lưu bản nháp
+        </Button>
         <Button size="sm" variant="outline" disabled={draftVersion === null || save.isPending}
-          onClick={() => publish.mutate()} isLoading={publish.isPending}>Xuất bản</Button>
+          onClick={() => publish.mutate()} isLoading={publish.isPending} className="gap-1.5">
+          <UploadCloud className="w-3.5 h-3.5" aria-hidden="true" />Xuất bản
+        </Button>
       </div>
-      {error && <Alert variant="error">{error}</Alert>}
-      {violations?.length ? <ul className="my-2 text-sm text-red-700">
+      {error && <Alert variant="error" className="mb-3">{error}</Alert>}
+      {violations?.length ? <ul className="my-2 text-sm text-rose-700 dark:text-rose-400">
         {violations.map((detail, index) => <li key={index}>{detail.field} {detail.reason}</li>)}
       </ul> : null}
-      <div className="overflow-auto rounded-lg border bg-slate-50">
-        <div className="relative min-w-[720px]" style={{ height: canvasHeight }} onDragOver={(event) => event.preventDefault()}
+      <div className="overflow-auto rounded-2xl border border-slate-200/85 dark:border-slate-700/80 bg-slate-50/90 dark:bg-slate-950/70 dot-grid-canvas inset-recessed">
+        <div className="relative min-w-[740px]" style={{ height: canvasHeight }} onDragOver={(event) => event.preventDefault()}
           onDrop={(event) => {
             const key = event.dataTransfer.getData('text/plain');
             if (!Object.prototype.hasOwnProperty.call(nodes, key)) return;
             const rect = event.currentTarget.getBoundingClientRect();
-            setNodes({ ...nodes, [key]: { ...nodes[key], x: Math.max(0, Math.min(560, Math.round(event.clientX - rect.left - 65))),
-              y: Math.max(0, Math.round(event.clientY - rect.top - 18)) } });
+            setNodes({ ...nodes, [key]: { ...nodes[key], x: Math.max(0, Math.min(580, Math.round(event.clientX - rect.left - 72))),
+              y: Math.max(0, Math.round(event.clientY - rect.top - 24)) } });
             setDraftVersion(null);
           }}>
           <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
+            <defs>
+              <marker id="bpm-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#6366f1" />
+              </marker>
+            </defs>
             {keys.flatMap((key, index) => nodes[key].edges.map((edge, edgeIndex) => {
               const target = keys.indexOf(edge.to);
               if (target < 0) return null;
               const a = position(key, index), b = position(edge.to, target);
-              return <line key={`${key}:${edgeIndex}`} x1={a.x + 65} y1={a.y + 24}
-                x2={b.x + 65} y2={b.y + 24} stroke="#94a3b8" strokeWidth={2} />;
+              const x1 = a.x + 144, y1 = a.y + 30;
+              const x2 = b.x, y2 = b.y + 30;
+              const dx = Math.max(36, Math.abs(x2 - x1) * 0.45);
+              const d = x2 >= x1
+                ? `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
+                : `M ${a.x + 72} ${a.y + 58} C ${a.x + 72} ${a.y + 92}, ${b.x + 72} ${b.y - 34}, ${b.x + 72} ${b.y}`;
+              return <path key={`${key}:${edgeIndex}`} d={d} fill="none" stroke="#6366f1" strokeOpacity={0.65}
+                strokeWidth={2} markerEnd="url(#bpm-arrow)" className={key === selected ? 'animate-flow-dash' : undefined} />;
             }))}
           </svg>
-          {keys.map((key, index) => <button key={key} type="button" draggable
-            onDragStart={(event) => event.dataTransfer.setData('text/plain', key)} onClick={() => { setSelected(key); setGraphError(null); }}
-            className={`absolute w-[132px] rounded-lg border p-2 text-left text-xs shadow-sm ${key === selected ? 'border-blue-500 bg-blue-50' : 'bg-white'}`}
-            style={{ left: position(key, index).x, top: position(key, index).y }}>
-            <strong className="block truncate">{steps.find((entry) => entry.stepKey === key)?.stepName}</strong>
-            {kinds[nodes[key].kind]}{key === start ? ' · Bắt đầu' : ''}
-          </button>)}
+          {keys.map((key, index) => {
+            const isSelectedNode = key === selected;
+            const nodeKind = nodes[key].kind;
+            return (
+              <button key={key} type="button" draggable
+                onDragStart={(event) => event.dataTransfer.setData('text/plain', key)}
+                onClick={() => { setSelected(key); setGraphError(null); }}
+                className={cn(
+                  'absolute w-[144px] rounded-xl border text-left text-xs overflow-hidden transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500',
+                  isSelectedNode
+                    ? 'surface-3d ring-2 ring-indigo-500 border-indigo-400 shadow-[0_12px_24px_-8px_rgba(79,70,229,0.4)] -translate-y-0.5'
+                    : 'surface-3d-interactive'
+                )}
+                style={{ left: position(key, index).x, top: position(key, index).y }}>
+                <div className={cn('h-1.5 w-full', kindAccent[nodeKind])} aria-hidden="true" />
+                <div className="p-2.5">
+                  <strong className="block truncate font-heading text-slate-900 dark:text-slate-100">
+                    {steps.find((entry) => entry.stepKey === key)?.stepName}
+                  </strong>
+                  <span className="mt-0.5 block text-[11px] text-slate-500 dark:text-slate-400">
+                    {kinds[nodeKind]}{key === start ? ' · Bắt đầu' : ''}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
     </Card>
     {node && step && <Card title={step.stepName}>
       <div className="grid gap-3 sm:grid-cols-2">
         <Input label="Tên bước" value={step.stepName} onChange={(event) => updateStep({ stepName: event.target.value })} />
-        <label className="text-sm">Loại bước
-          <select className="mt-1 block w-full rounded border p-2" value={node.kind}
+        <label className="text-sm font-medium text-slate-700 dark:text-slate-200">Loại bước
+          <select className="mt-1.5 block w-full rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white/95 dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 inset-recessed px-3 py-2 text-sm" value={node.kind}
             onChange={(event) => {
               const kind = event.target.value as Kind;
               setDraftVersion(null);
@@ -390,8 +526,8 @@ function GraphEditor({ version, kind, reload }: { version: Version; kind: Workfl
           </select>
         </label>
         {(node.kind === 'WORK' || node.kind === 'APPROVAL') && <>
-          <label className="text-sm">Phân công
-            <select className="mt-1 block w-full rounded border p-2" value={step.assigneeType}
+          <label className="text-sm font-medium text-slate-700 dark:text-slate-200">Phân công
+            <select className="mt-1.5 block w-full rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white/95 dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 inset-recessed px-3 py-2 text-sm" value={step.assigneeType}
               onChange={(event) => updateStep({ assigneeType: event.target.value as WorkflowStep['assigneeType'],
                 assigneeUserId: null, assigneeGroupId: null })}>
               <option value="REQUESTER_MANAGER">Quản lý trực tiếp</option>
@@ -463,6 +599,13 @@ function GraphEditor({ version, kind, reload }: { version: Version; kind: Workfl
         </label>}
       </div>
       {node.kind === 'WORK' && <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        {kind === 'WORKFLOW' && <label className="text-sm sm:col-span-2">Hạn của giai đoạn được mở lại khi trả về
+          <select className="mt-1 block w-full rounded border p-2" value={node.returnSla ?? 'RECALCULATE'}
+            onChange={(event) => update({ returnSla: event.target.value as Node['returnSla'] })}>
+            <option value="RECALCULATE">Tính lại từ lúc mở giai đoạn</option>
+            <option value="KEEP">Giữ hạn của lần thực hiện trước</option>
+          </select>
+        </label>}
         <label className="text-sm">Công việc con (mỗi dòng một việc)
           <textarea key={`${selected}:items`} defaultValue={node.workItems?.join('\n')}
             className="mt-1 block w-full rounded border p-2" onChange={(event) =>
@@ -486,7 +629,11 @@ function GraphEditor({ version, kind, reload }: { version: Version; kind: Workfl
             <option value="">Chọn đích</option>
             {keys.filter((key) => key !== selected).map((key) => <option key={key}>{key}</option>)}
           </select>
-          {node.kind === 'CONDITION' && <ConditionEditor fields={schema.fields} rule={edge.when}
+          {node.kind === 'CONDITION' && <ConditionEditor fields={[
+            ...schema.fields,
+            ...Object.entries(nodes).flatMap(([sourceStep, source]) =>
+              (source.outputSchema?.fields ?? []).map((field) => ({ ...field, sourceStep }))),
+          ]} rule={edge.when}
             onError={setGraphError} onChange={(when) => update({
               edges: node.edges.map((item, i) => i === index ? { ...item, when } : item),
             })} />}
@@ -506,9 +653,14 @@ function GraphEditor({ version, kind, reload }: { version: Version; kind: Workfl
       </div>
     </Card>}
     <Card title="Biểu mẫu hồ sơ">
-      <FormSchemaEditor schema={schema} onChange={(value) => { setDraftVersion(null); setSchema(value); }} />
+        <FormSchemaEditor schema={schema} classifyApproval={kind === 'REQUEST'}
+          onChange={(value) => { setDraftVersion(null); setSchema(value); }} />
     </Card>
-    {kind === 'REQUEST' && hasRole('ROLE_ADMIN') && <HandoffEditor schema={schema} handoff={handoff ?? version.handoff}
+    <Card title="Hạn xử lý">
+      <SlaCalendarEditor calendar={calendar} onChange={(value) => { setCalendar(value); setDraftVersion(null); }} />
+    </Card>
+    {hasRole('ROLE_ADMIN') && <HandoffEditor schema={schema} handoff={handoff ?? version.handoff}
+      targetKind={kind === 'REQUEST' ? 'WORKFLOW' : 'REQUEST'}
       onChange={(value) => { setDraftVersion(null); setHandoff(value); }} />}
   </div>;
 }

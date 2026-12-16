@@ -32,6 +32,21 @@ import java.util.stream.Collectors;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+    @ExceptionHandler(software.amazon.awssdk.core.exception.SdkException.class)
+    public ResponseEntity<ErrorResponseDto> handleStorageUnavailable(software.amazon.awssdk.core.exception.SdkException ex) {
+        String trace = UUID.randomUUID().toString();
+        org.slf4j.LoggerFactory.getLogger(GlobalExceptionHandler.class).warn("Attachment storage request failed [{}]", trace, ex);
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ErrorResponseDto.builder()
+                .code("ATTACHMENT_STORAGE_UNAVAILABLE").message("Kho lưu trữ chứng từ tạm thời chưa sẵn sàng")
+                .traceId(trace).build());
+    }
+
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<ErrorResponseDto> handleUploadTooLarge() {
+        return ResponseEntity.status(413).body(ErrorResponseDto.builder().code("ATTACHMENT_TOO_LARGE")
+                .message("Tệp vượt quá giới hạn 10 MB").traceId(UUID.randomUUID().toString()).build());
+    }
+
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ResponseEntity<ErrorResponseDto> handleInvalidParameter(MethodArgumentTypeMismatchException ex) {
         return ResponseEntity.badRequest().body(ErrorResponseDto.builder().code("INVALID_INPUT")

@@ -34,6 +34,9 @@ public class RequestRevisionJpaEntity {
     @Column(name = "restart_required", nullable = false)
     private Boolean restartRequired;
 
+    @Column(name = "restart_reason")
+    private String restartReason;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "resume_step_id", nullable = false)
     private WorkflowStepJpaEntity resumeStep;
@@ -98,6 +101,10 @@ public class RequestRevisionJpaEntity {
     public void setRestartRequired(Boolean restartRequired) {
         this.restartRequired = restartRequired;
     }
+
+    public String getRestartReason() { return restartReason; }
+
+    public void setRestartReason(String restartReason) { this.restartReason = restartReason; }
 
     public WorkflowStepJpaEntity getResumeStep() {
         return this.resumeStep;

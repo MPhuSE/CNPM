@@ -26,7 +26,12 @@ public final class WorkflowCommands {
     public record VersionCommand(@NotNull Long lockVersion) {}
     public record Draft(@NotNull Long lockVersion, @NotNull JsonNode formSchema, String startStepKey,
                         String changeNote, @NotNull List<Step> steps, @NotNull List<Transition> transitions,
-                        ExecutionGraph graph, Handoff handoff) implements StrictCommand {
+                        ExecutionGraph graph, Handoff handoff, com.flowops.workflowconfig.domain.SlaCalendar slaCalendar)
+            implements StrictCommand {
+        public Draft(Long lockVersion, JsonNode formSchema, String startStepKey, String changeNote,
+                     List<Step> steps, List<Transition> transitions, ExecutionGraph graph, Handoff handoff) {
+            this(lockVersion, formSchema, startStepKey, changeNote, steps, transitions, graph, handoff, null);
+        }
         public Draft(Long lockVersion, JsonNode formSchema, String startStepKey, String changeNote,
                      List<Step> steps, List<Transition> transitions) {
             this(lockVersion, formSchema, startStepKey, changeNote, steps, transitions, null, null);

@@ -5,11 +5,15 @@ import { Input } from '@/shared/ui/Input';
 
 const fieldLabels: Record<WorkflowFieldType, string> = {
   text: 'Văn bản', number: 'Số', vnd: 'Tiền VND', date: 'Ngày',
-  select: 'Danh sách lựa chọn', bool: 'Có / Không', url: 'Liên kết',
+  select: 'Danh sách lựa chọn', bool: 'Có / Không', url: 'Liên kết', attachment: 'Tệp đính kèm',
 };
 const control = 'mt-1 block w-full rounded border border-gray-300 p-2 text-sm';
 
-export function FormSchemaEditor({ schema, onChange }: { schema: FormSchema; onChange: (value: FormSchema) => void }) {
+export function FormSchemaEditor({ schema, onChange, classifyApproval = false }: {
+  schema: FormSchema;
+  onChange: (value: FormSchema) => void;
+  classifyApproval?: boolean;
+}) {
   const update = (index: number, patch: Partial<FormFieldSchema>) => onChange({
     ...schema, fields: schema.fields.map((field, row) => row === index ? { ...field, ...patch } : field),
   });
@@ -23,9 +27,10 @@ export function FormSchemaEditor({ schema, onChange }: { schema: FormSchema; onC
         <select className={control} value={field.type} onChange={(event) => {
           const type = event.target.value as WorkflowFieldType;
           onChange({ ...schema, fields: schema.fields.map((item, row) => row === index
-            ? { key: item.key, label: item.label, required: item.required, type } : item) });
+            ? { key: item.key, label: item.label, required: item.required, affectsApproval: item.affectsApproval, type } : item) });
         }}>
-          {WORKFLOW_FIELD_TYPES.map((type) => <option key={type} value={type}>{fieldLabels[type]}</option>)}
+          {WORKFLOW_FIELD_TYPES.filter((type) => classifyApproval || type !== 'attachment')
+            .map((type) => <option key={type} value={type}>{fieldLabels[type]}</option>)}
         </select>
       </label>
       {field.type === 'select' && <label className="text-sm sm:col-span-3">Lựa chọn, mỗi dòng một mục
@@ -42,6 +47,11 @@ export function FormSchemaEditor({ schema, onChange }: { schema: FormSchema; onC
         <input type="checkbox" checked={!!field.required} onChange={(event) => update(index, { required: event.target.checked })} />
         Bắt buộc
       </label>
+      {classifyApproval && <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={field.affectsApproval !== false}
+          onChange={(event) => update(index, { affectsApproval: event.target.checked })} />
+        Ảnh hưởng phê duyệt
+      </label>}
       <Button size="sm" variant="outline" className="justify-self-start"
         onClick={() => onChange({ ...schema, fields: schema.fields.filter((_, row) => row !== index) })}>Xóa trường</Button>
     </fieldset>)}
@@ -63,16 +73,22 @@ function defaultValue(field: FormFieldSchema): string | number | boolean {
   return '';
 }
 
-export function ConditionEditor({ fields, rule, onChange, onError }: {
-  fields: FormFieldSchema[];
+type ConditionField = FormFieldSchema & { sourceStep?: string };
+const conditionFieldKey = (field: ConditionField) => JSON.stringify([field.sourceStep, field.key]);
+
+export function ConditionEditor({ fields: configuredFields, rule, onChange, onError }: {
+  fields: ConditionField[];
   rule: TransitionRuleCondition | null | undefined;
   onChange: (value: TransitionRuleCondition | null) => void;
   onError: (message: string | null) => void;
 }) {
   const controlId = useId();
-  const field = fields.find((item) => item.key === rule?.field);
+  const fields = configuredFields.filter((item) => item.type !== 'attachment');
+  const field = fields.find((item) => item.key === rule?.field && item.sourceStep === rule.sourceStep);
   const advanced = !!rule && (!field || !rule.op || rule.op === 'IN' || !!rule.all || !!rule.any);
-  const chooseField = (picked: FormFieldSchema) => onChange({ field: picked.key, op: 'EQ', value: defaultValue(picked) });
+  const chooseField = (picked: ConditionField) => onChange({
+    field: picked.key, sourceStep: picked.sourceStep, op: 'EQ', value: defaultValue(picked),
+  });
   const options = field && ['number', 'vnd', 'date'].includes(field.type)
     ? Object.keys(operators) as SimpleOperator[]
     : ['EQ', 'NE'] as const;
@@ -91,9 +107,14 @@ export function ConditionEditor({ fields, rule, onChange, onError }: {
     </label>
     {rule && field && !advanced && <>
       <label className="text-sm">Trường dữ liệu
-        <select className={control} value={field.key}
-          onChange={(event) => { const picked = fields.find((item) => item.key === event.target.value); if (picked) chooseField(picked); }}>
-          {fields.map((item) => <option key={item.key} value={item.key}>{item.label || item.key}</option>)}
+        <select className={control} value={conditionFieldKey(field)}
+          onChange={(event) => {
+            const picked = fields.find((item) => conditionFieldKey(item) === event.target.value);
+            if (picked) chooseField(picked);
+          }}>
+          {fields.map((item) => <option key={conditionFieldKey(item)} value={conditionFieldKey(item)}>
+            {item.sourceStep && `${item.sourceStep} · `}{item.label || item.key}
+          </option>)}
         </select>
       </label>
       <label className="text-sm">Toán tử

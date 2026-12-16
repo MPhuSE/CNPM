@@ -1,6 +1,6 @@
 # Thiết kế cơ sở dữ liệu FlowOps đồng bộ SRS 2.0
 
-> Từ điển dữ liệu của thiết kế gốc 21 bảng. Bản hiện hành có 28 bảng ứng dụng qua V11. Xem [Dữ liệu và triển khai](FlowOps_System_Design.md#6-dữ-liệu-và-triển-khai) và [migration thực tế](../server/src/main/resources/db/migration).
+> Tài liệu lịch sử của thiết kế SRS 2.0 với 21 bảng. Phần mở rộng đến V21 được mô tả trong [thiết kế hiện hành](FlowOps_System_Design.md#dữ-liệu-và-migration) và [migration Flyway](../server/src/main/resources/db/migration).
 
 **Mã:** FLOWOPS-DB · **Phiên bản:** 2.0 DRAFT · **Ngày:** 04/11/2026  
 **Nguồn yêu cầu:** Đặc tả yêu cầu phần mềm FlowOps (SRS 2.0) (2).docx, bản dự thảo 02/11/2026.  

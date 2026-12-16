@@ -71,6 +71,7 @@ export function isNetworkApiError(error: unknown): boolean {
 interface RequestOptions extends RequestInit {
   idempotencyKey?: string;
   timeoutMs?: number;
+  responseType?: 'blob';
 }
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 15000;
@@ -111,7 +112,7 @@ async function fetchWithOptionalTimeout(
 
 export async function apiClient<T>(url: string, options: RequestOptions = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
-  if (!headers.has('Content-Type')) {
+  if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
   const authCommand = [ENDPOINTS.LOGIN, ENDPOINTS.REFRESH, ENDPOINTS.LOGOUT, ENDPOINTS.PASSWORD].includes(url);
@@ -192,6 +193,7 @@ export async function apiClient<T>(url: string, options: RequestOptions = {}): P
   if (response.status === 204) {
     return {} as T;
   }
+  if (options.responseType === 'blob') return (await response.blob()) as T;
 
   const body = await response.text();
   return (body ? JSON.parse(body) : undefined) as T;

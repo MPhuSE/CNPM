@@ -34,6 +34,12 @@ function getEventMeta(eventType: string) {
   switch (eventType) {
     case 'STEP_STARTED':
       return { label: 'Mở bước', color: 'blue' as const, icon: <GitCommit className="h-3.5 w-3.5" /> };
+    case 'STAGE_RETURNED':
+      return { label: 'Trả về giai đoạn trước', color: 'amber' as const, icon: <RotateCcw className="h-3.5 w-3.5" /> };
+    case 'STAGE_REOPENED':
+      return { label: 'Mở lần thực hiện mới', color: 'blue' as const, icon: <GitCommit className="h-3.5 w-3.5" /> };
+    case 'WORK_ITEM_ASSIGNED':
+      return { label: 'Phân công việc con', color: 'blue' as const, icon: <GitCommit className="h-3.5 w-3.5" /> };
     case 'STEP_COMPLETED':
     case 'WORK_COMPLETED':
     case 'WORKFLOW_COMPLETED':

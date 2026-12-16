@@ -45,6 +45,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
@@ -65,6 +66,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "flowops.auth.bcrypt-strength=4",
         "flowops.workflow.worker-delay-ms=3600000",
         "flowops.workflow.handoff-worker-enabled=false",
+        "flowops.delegations.delay-ms=3600000",
+        "FLOWOPS_WEBHOOK_ALLOWED_HOSTS=receiver.test",
         "spring.jpa.show-sql=false",
         "logging.level.org.hibernate.SQL=WARN"
 })
@@ -100,8 +103,13 @@ class WorkflowRuntimeIntegrationTest {
     @Autowired ExecutionWorker worker;
     @Autowired WorkflowPermissions workflowPermissions;
     @Autowired WorkflowHandoffs handoffs;
+    @Autowired com.flowops.approvals.application.ApprovalDelegations delegations;
+    @Autowired com.flowops.workflowruntime.application.WorkflowWebhooks webhooks;
+    @Autowired com.flowops.requests.application.RequestAttachments attachments;
     @SpyBean WorkflowTaskWriter taskWriter;
     @SpyBean RuleEvaluator rules;
+    @org.springframework.boot.test.mock.mockito.MockBean
+    com.flowops.requests.infrastructure.storage.AttachmentStorage attachmentStorage;
 
     @Test
     void v2JoinsParallelApprovalsExactlyOnceAndRequiresChecklist() throws Exception {
@@ -304,6 +312,403 @@ class WorkflowRuntimeIntegrationTest {
         command.setRequestVersion(snapshot.getRequestVersion());
         command.setRevisionId(snapshot.getRevisionId());
         return command;
+    }
+
+    @Test
+    void amendmentsUsePinnedFieldClassificationAndReplayTheOriginalOutcome() throws Exception {
+        long id = send(1, procurement("15000000"));
+        long managerTask = pendingTask(id);
+        approve(managerTask, MANAGER);
+        long financeTask = pendingTask(id);
+        tasks.claimTask(financeTask, claim(financeTask), FINANCE, UUID.randomUUID());
+        requestChanges(financeTask, FINANCE);
+
+        var retained = editAmendment(id, procurement("15000000").replace("}", ",\"receiptUrl\":\"https://example.com/receipt\"}"));
+        var key = UUID.randomUUID();
+        var continued = requests.resubmitRequest(id, retained, EMPLOYEE, key);
+        var replay = requests.resubmitRequest(id, retained, EMPLOYEE, key);
+        assertFalse(continued.getAmendmentOutcome().restartRequired());
+        assertEquals(continued.getAmendmentOutcome(), replay.getAmendmentOutcome());
+        assertEquals(continued.getCurrentRevisionId(), replay.getCurrentRevisionId());
+        assertEquals(3, count("tasks", id));
+        assertEquals(2, count("request_revisions", id));
+        assertEquals(managerTask, jdbc.queryForObject("""
+                SELECT source_task_id FROM revision_approvals WHERE revision_id = ? AND is_inherited
+                """, Long.class, Long.valueOf(continued.getCurrentRevisionId())));
+        assertEquals("FINANCE_APPROVAL", jdbc.queryForObject("""
+                SELECT s.step_key FROM tasks t JOIN workflow_steps s ON s.id = t.workflow_step_id WHERE t.id = ?
+                """, String.class, pendingTask(id)));
+        assertEquals(48, jdbc.queryForObject("""
+                SELECT extract(epoch FROM (due_at - created_at)) / 3600 FROM tasks WHERE id = ?
+                """, Integer.class, pendingTask(id)));
+
+        long replacement = pendingTask(id);
+        tasks.claimTask(replacement, claim(replacement), FINANCE, UUID.randomUUID());
+        requestChanges(replacement, FINANCE);
+        var restarted = requests.resubmitRequest(id, editAmendment(id, procurement("15000001")),
+                EMPLOYEE, UUID.randomUUID());
+        assertTrue(restarted.getAmendmentOutcome().restartRequired());
+        assertEquals("APPROVAL_FIELDS_CHANGED", restarted.getAmendmentOutcome().restartReason());
+        assertEquals(pendingTask(id), pendingFor(id, MANAGER));
+    }
+
+    @Test
+    void unchangedLinearV2AmendmentResumesWithItsCompletedApproval() throws Exception {
+        long version = publishGraph("""
+                {"nodes":{
+                  "START":{"kind":"APPROVAL","edges":[{"to":"FINANCE"}]},
+                  "FINANCE":{"kind":"APPROVAL","approverIds":["5"],"approvalMode":"SEQUENTIAL","edges":[{"to":"END"}]},
+                  "END":{"kind":"END","edges":[]}
+                }}
+                """);
+        long id = send(version, procurement("5000000"));
+        long manager = pendingTask(id);
+        approve(manager, MANAGER);
+        requestChanges(pendingTask(id), FINANCE);
+        var result = requests.resubmitRequest(id, editAmendment(id, procurement("5000000")),
+                EMPLOYEE, UUID.randomUUID());
+        assertFalse(result.getAmendmentOutcome().restartRequired());
+        assertEquals("FINANCE", result.getAmendmentOutcome().resumeStepName());
+        assertEquals("FINANCE", result.getActiveSteps().getFirst().stepKey());
+        assertEquals(manager, jdbc.queryForObject("""
+                SELECT source_task_id FROM revision_approvals WHERE revision_id = ? AND is_inherited
+                """, Long.class, Long.valueOf(result.getCurrentRevisionId())));
+        approve(pendingTask(id), FINANCE);
+        assertEquals("APPROVED", requestStatus(id));
+    }
+
+    @Test
+    void complexAmendmentRestoresParallelArrivalsAndThePendingApprovalSlot() throws Exception {
+        long version = publishGraph("""
+                {"nodes":{
+                  "START":{"kind":"FORK","joinKey":"JOIN","edges":[{"to":"BLOCK"},{"to":"SIDE"}]},
+                  "BLOCK":{"kind":"APPROVAL","approverIds":["4","5"],"approvalMode":"SEQUENTIAL","edges":[{"to":"JOIN"}]},
+                  "SIDE":{"kind":"APPROVAL","approverIds":["6"],"approvalMode":"SEQUENTIAL","edges":[{"to":"JOIN"}]},
+                  "JOIN":{"kind":"JOIN","edges":[{"to":"END"}]},
+                  "END":{"kind":"END","edges":[]}
+                }}
+                """);
+        long id = send(version, procurement("5000000"));
+        approve(pendingFor(id, IT), IT);
+        approve(pendingFor(id, MANAGER), MANAGER);
+        requestChanges(pendingFor(id, FINANCE), FINANCE);
+        var restored = requests.resubmitRequest(id, editAmendment(id, procurement("5000000")), EMPLOYEE, UUID.randomUUID());
+        assertFalse(restored.getAmendmentOutcome().restartRequired());
+        assertEquals(List.of("BLOCK"), restored.getActiveSteps().stream().map(
+                com.flowops.workflowruntime.application.ExecutionRuntime.ActiveStep::stepKey).toList());
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM workflow_inherited_decisions WHERE revision_id = ?",
+                Integer.class, Long.valueOf(restored.getCurrentRevisionId())));
+        approve(pendingFor(id, FINANCE), FINANCE);
+        assertEquals("APPROVED", requestStatus(id));
+    }
+
+    @Test
+    void amendmentKeepsTheSameChildAndTheWaitingDeadline() throws Exception {
+        long version = publishGraph("""
+                {"nodes":{
+                  "START":{"kind":"FORK","joinKey":"JOIN","edges":[{"to":"RETURN"},{"to":"WAIT"},{"to":"CHILD"}]},
+                  "RETURN":{"kind":"APPROVAL","edges":[{"to":"JOIN"}]},
+                  "WAIT":{"kind":"WAIT","waitSeconds":3600,"edges":[{"to":"JOIN"}]},
+                  "CHILD":{"kind":"CHILD","childVersionId":1,"edges":[{"to":"JOIN"}]},
+                  "JOIN":{"kind":"JOIN","edges":[{"to":"END"}]},
+                  "END":{"kind":"END","edges":[]}
+                }}
+                """);
+        long id = send(version, procurement("5000000"));
+        var active = requests.getRequestDetail(id, EMPLOYEE).getActiveSteps();
+        var wait = active.stream().filter(step -> "WAIT".equals(step.kind())).findFirst().orElseThrow();
+        var child = active.stream().filter(step -> "CHILD".equals(step.kind())).findFirst().orElseThrow();
+        requestChanges(pendingTask(id), MANAGER);
+        long childId = Long.parseLong(child.childRequestId());
+        approve(pendingTask(childId), MANAGER);
+        worker.processReadySteps();
+        assertEquals("RETURNED", requestStatus(id));
+        var restored = requests.resubmitRequest(id, editAmendment(id, procurement("5000000")), EMPLOYEE, UUID.randomUUID());
+        assertTrue(restored.getActiveSteps().stream().anyMatch(step -> wait.dueAt().equals(step.dueAt())));
+        assertTrue(restored.getActiveSteps().stream().anyMatch(step -> child.childRequestId().equals(step.childRequestId())));
+        approve(pendingTask(id), MANAGER);
+        jdbc.update("""
+                UPDATE workflow_activations SET due_at = NOW() - INTERVAL '1 second'
+                WHERE request_id = ? AND step_key = 'WAIT' AND status = 'ACTIVE'
+                """, id);
+        worker.processReadySteps();
+        assertEquals("APPROVED", requestStatus(id));
+    }
+
+    @Test
+    void branchingUsesCompletedWorkOutputInsteadOfTheRequestField() throws Exception {
+        long version = publishGraph("""
+                {"nodes":{
+                  "START":{"kind":"WORK","outputSchema":{"fields":[
+                    {"key":"item","type":"text","label":"Output","required":true}]},"edges":[{"to":"ROUTE"}]},
+                  "ROUTE":{"kind":"CONDITION","edges":[{"to":"REVIEW","when":{
+                    "sourceStep":"START","field":"item","op":"EQ","value":"Checked"}},{"to":"END"}]},
+                  "REVIEW":{"kind":"APPROVAL","approverIds":["5"],"approvalMode":"SEQUENTIAL","edges":[{"to":"END"}]},
+                  "END":{"kind":"END","edges":[]}
+                }}
+                """);
+        long id = send(version, procurement("5000000"));
+        var work = decision(pendingFor(id, MANAGER));
+        work.setWork(new com.flowops.workflowruntime.application.ExecutionRuntime.WorkCompletion(
+                List.of(), mapper.createObjectNode(), mapper.createObjectNode().put("item", "Checked")));
+        tasks.decideTask(pendingFor(id, MANAGER), work, MANAGER, UUID.randomUUID());
+        approve(pendingFor(id, FINANCE), FINANCE);
+        assertEquals("APPROVED", requestStatus(id));
+    }
+
+    @Test
+    void substituteLosesDecisionAuthorityAtExpiryAndTheOriginalDeadlineSurvives() throws Exception {
+        long version = handoffVersion(workspaceDefinition(WorkflowKind.REQUEST), mapper.readTree("{\"fields\":[]}"), """
+                {"nodes":{"START":{"kind":"APPROVAL","edges":[{"to":"END"}]},"END":{"kind":"END","edges":[]}}}
+                """, MANAGER, null);
+        long step = jdbc.queryForObject("""
+                SELECT id FROM workflow_steps WHERE workflow_version_id = ? AND step_key = 'START'
+                """, Long.class, version);
+        var now = java.time.Instant.now();
+        long rule = Long.parseLong(delegations.schedule(new com.flowops.approvals.application.ApprovalDelegations.Command(
+                step, MANAGER, FINANCE, now.minusSeconds(60), now.plusSeconds(360)), 1L));
+        long id = send(version, "{}");
+        long task = pendingFor(id, FINANCE);
+        var originalDue = tasks.getTaskDetail(task, FINANCE).getDueAt();
+        jdbc.update("UPDATE approval_delegations SET ends_at = NOW() - INTERVAL '1 second' WHERE id = ?", rule);
+        var stale = assertThrows(com.flowops.shared.domain.ConcurrencyConflictException.class,
+                () -> tasks.decideTask(task, decision(task), FINANCE, UUID.randomUUID()));
+        assertEquals("DELEGATION_EXPIRED", stale.getCode());
+        delegations.reconcile();
+        assertEquals(task, pendingFor(id, MANAGER));
+        assertEquals(originalDue, tasks.getTaskDetail(task, MANAGER).getDueAt());
+        approve(task, MANAGER);
+        assertEquals("APPROVED", requestStatus(id));
+    }
+
+    @Test
+    void completedWorkflowHandsOffToItsPinnedRequestAndTheNewRequestCannotLoopBack() throws Exception {
+        var schema = mapper.readTree("{\"fields\":[]}");
+        String workGraph = """
+                {"nodes":{"START":{"kind":"WORK","edges":[{"to":"END"}]},"END":{"kind":"END","edges":[]}}}
+                """;
+        long workflowDefinition = workspaceDefinition(WorkflowKind.WORKFLOW);
+        long firstWorkflow = handoffVersion(workflowDefinition, schema, workGraph, IT, null);
+        long returnRequest = handoffVersion(workspaceDefinition(WorkflowKind.REQUEST), schema, """
+                {"nodes":{"START":{"kind":"APPROVAL","edges":[{"to":"END"}]},"END":{"kind":"END","edges":[]}}}
+                """, MANAGER, new WorkflowCommands.Handoff(firstWorkflow, Map.of()));
+        long workflowVersion = handoffVersion(workflowDefinition, schema, workGraph, IT,
+                new WorkflowCommands.Handoff(returnRequest, Map.of()));
+        long source = Long.parseLong(handoffs.start(new WorkflowHandoffs.StartCommand(workflowVersion, "Reverse",
+                mapper.createObjectNode()), 1L, UUID.randomUUID()).id());
+        long task = pendingFor(source, IT);
+        var work = decision(task);
+        work.setWork(new com.flowops.workflowruntime.application.ExecutionRuntime.WorkCompletion(
+                List.of(), mapper.createObjectNode(), mapper.createObjectNode()));
+        tasks.decideTask(task, work, IT, UUID.randomUUID());
+        handoffs.processBatch();
+        var handoff = handoffs.forRequest(source, 1L);
+        assertEquals("DONE", handoff.status());
+        long target = Long.parseLong(handoff.targetRequestId());
+        handoffs.processBatch();
+        assertEquals(handoff.targetRequestId(), handoffs.forRequest(source, 1L).targetRequestId());
+        assertEquals(returnRequest, jdbc.queryForObject("SELECT workflow_version_id FROM requests WHERE id = ?",
+                Long.class, target));
+        approve(pendingFor(target, MANAGER), MANAGER);
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM workflow_handoffs WHERE source_request_id = ?",
+                Integer.class, target));
+    }
+
+    @Test
+    void approvalEnqueuesOneVersionedWebhookAndAssignmentEnqueuesOneEmail() throws Exception {
+        var registration = webhooks.register(new com.flowops.workflowruntime.application.WorkflowWebhooks.Registration(
+                "https://receiver.test/flowops", Set.of(
+                com.flowops.workflowruntime.application.WorkflowWebhooks.EventType.REQUEST_APPROVAL_RECORDED)), 1L);
+        long webhook = Long.parseLong(registration.id());
+        try {
+            long id = send(1, procurement("5000000"));
+            long task = pendingTask(id);
+            var approval = decision(task);
+            UUID key = UUID.randomUUID();
+            tasks.decideTask(task, approval, MANAGER, key);
+            tasks.decideTask(task, approval, MANAGER, key);
+            assertEquals(1, jdbc.queryForObject("""
+                    SELECT count(*) FROM workflow_webhook_deliveries
+                    WHERE webhook_id = ? AND payload ->> 'requestId' = ? AND payload ->> 'version' = '1'
+                      AND payload ->> 'eventId' = event_id::text
+                    """, Integer.class, webhook, Long.toString(id)));
+            assertEquals(1, jdbc.queryForObject("""
+                    SELECT count(*) FROM email_notification_outbox o JOIN notifications n ON n.id = o.notification_id
+                    WHERE n.task_id = ? AND n.notification_type = 'TASK_ASSIGNED'
+                    """, Integer.class, task));
+        } finally {
+            webhooks.disable(webhook, 1L);
+        }
+    }
+
+    @Test
+    void requestExportsUseTheSameScopeFiltersAndTotalAsTheRegister() throws Exception {
+        draft(1, procurement("5000000"));
+        draft(1, procurement("5000000"));
+        String bearer = "Bearer " + employeeToken();
+        String path = "/api/v1/requests?scope=MINE&kind=REQUEST&workflow=PROCUREMENT&status=DRAFT&size=1";
+        byte[] json = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path)
+                        .header("Authorization", bearer)).andReturn().getResponse().getContentAsByteArray();
+        var total = mapper.readTree(json).path("total").asLong();
+        assertTrue(total >= 2);
+
+        var csv = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path + "&format=CSV")
+                        .header("Authorization", bearer)).andReturn().getResponse();
+        assertEquals(200, csv.getStatus());
+        assertEquals(total + 1, csv.getContentAsString(java.nio.charset.StandardCharsets.UTF_8).lines().count());
+
+        var excel = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path + "&format=XLSX")
+                        .header("Authorization", bearer)).andReturn().getResponse();
+        assertEquals(200, excel.getStatus());
+        try (var workbook = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(excel.getContentAsByteArray()))) {
+            java.util.zip.ZipEntry entry;
+            while ((entry = workbook.getNextEntry()) != null) {
+                if ("xl/worksheets/sheet1.xml".equals(entry.getName())) {
+                    var parser = javax.xml.parsers.DocumentBuilderFactory.newInstance();
+                    parser.setNamespaceAware(true);
+                    var sheet = parser.newDocumentBuilder().parse(workbook);
+                    assertEquals(total + 1, sheet.getElementsByTagNameNS(
+                            "http://schemas.openxmlformats.org/spreadsheetml/2006/main", "row").getLength());
+                    return;
+                }
+            }
+            fail("Worksheet missing from XLSX export");
+        }
+    }
+
+    private void requestChanges(long taskId, long caller) {
+        var returned = decision(taskId);
+        returned.setAction(TaskAction.REQUEST_CHANGES);
+        returned.setReason("Bổ sung chứng từ");
+        tasks.decideTask(taskId, returned, caller, UUID.randomUUID());
+    }
+
+    private com.flowops.requests.api.dto.ResubmitRequestDto editAmendment(long id, String data) throws Exception {
+        var detail = requests.getRequestDetail(id, EMPLOYEE);
+        var edit = new UpdateDraftDto();
+        edit.setFormData(mapper.readTree(data));
+        edit.setRequestVersion(detail.getRequestVersion());
+        edit.setEditVersion(detail.getEditVersion());
+        var edited = requests.updateDraft(id, edit, EMPLOYEE);
+        var command = new com.flowops.requests.api.dto.ResubmitRequestDto();
+        command.setRequestVersion(edited.getRequestVersion());
+        command.setEditVersion(edited.getEditVersion());
+        command.setBaseRevisionId(edited.getCurrentRevisionId());
+        return command;
+    }
+
+    @Test
+    void stageReturnCreatesFreshAttemptsAndAppliesThePinnedDeadlinePolicy() throws Exception {
+        for (String policy : List.of("RECALCULATE", "KEEP")) {
+            long definition = workspaceDefinition(WorkflowKind.WORKFLOW);
+            var draft = configurations.createDraft(definition, new WorkflowCommands.CreateVersion(null), 1L);
+            var graph = mapper.readValue("""
+                    {"nodes":{"START":{"kind":"WORK","workItems":["Intake"],"edges":[{"to":"PROCESS"}]},
+                    "PROCESS":{"kind":"WORK","returnSla":"%s","edges":[{"to":"END"}]},
+                    "END":{"kind":"END","edges":[]}}}
+                    """.formatted(policy), com.flowops.workflowconfig.api.dto.ExecutionGraph.class);
+            var steps = List.of(
+                    new WorkflowCommands.Step("START", "Tiếp nhận", 1, AssigneeType.USER, IT, null, 24, false),
+                    new WorkflowCommands.Step("PROCESS", "Thực hiện", 2, AssigneeType.USER, FINANCE, null, 12, false),
+                    new WorkflowCommands.Step("END", "Kết thúc", 3, AssigneeType.USER, IT, null, null, false));
+            long version = Long.parseLong(draft.getId());
+            var saved = configurations.updateDraft(version, new WorkflowCommands.Draft(draft.getLockVersion(),
+                    mapper.readTree("{\"fields\":[]}"), "START", null, steps, List.of(), graph));
+            configurations.publishVersion(version, saved.getLockVersion(), 1L);
+            long id = Long.parseLong(handoffs.start(new WorkflowHandoffs.StartCommand(version, "Stage return",
+                    mapper.createObjectNode()), 1L, UUID.randomUUID()).id());
+            long first = pendingTask(id);
+            var oldDeadline = jdbc.queryForObject("SELECT due_at FROM tasks WHERE id = ?", java.sql.Timestamp.class, first);
+            var workSnapshot = claim(first);
+            tasks.assignWorkItem(first, 1, new TaskService.WorkItemAssignment(FINANCE, workSnapshot.getTaskVersion(),
+                    workSnapshot.getRequestVersion()), 1L, UUID.randomUUID());
+            var assigned = claim(first);
+            var markComplete = new TaskService.WorkItemCommand(true, assigned.getTaskVersion(), assigned.getRequestVersion());
+            assertThrows(ForbiddenActionException.class,
+                    () -> tasks.updateWorkItem(first, 1, markComplete, IT, UUID.randomUUID()));
+            assertTrue(tasks.getTaskDetail(first, FINANCE).getAllowedActions().contains("HANDLE_WORK_ITEMS"));
+            assertFalse(tasks.getTaskDetail(first, FINANCE).getAllowedActions().contains("COMPLETE_WORK"));
+            tasks.updateWorkItem(first, 1, markComplete, FINANCE, UUID.randomUUID());
+            completeIntake(first);
+            long current = pendingTask(id);
+            var snapshot = claim(current);
+            var command = new TaskService.ReturnStageCommand("Kiểm tra lại", snapshot.getTaskVersion(),
+                    snapshot.getRequestVersion());
+            UUID key = UUID.randomUUID();
+            assertThrows(ForbiddenActionException.class,
+                    () -> tasks.returnPreviousStage(current, command, FINANCE, UUID.randomUUID()));
+            long reopened = Long.parseLong(tasks.returnPreviousStage(current, command, 1L, key).taskId());
+            assertEquals(Long.toString(reopened), tasks.returnPreviousStage(current, command, 1L, key).taskId());
+            assertThrows(com.flowops.shared.domain.ConcurrencyConflictException.class,
+                    () -> tasks.returnPreviousStage(current, command, 1L, UUID.randomUUID()));
+            var newDeadline = jdbc.queryForObject("SELECT due_at FROM tasks WHERE id = ?", java.sql.Timestamp.class, reopened);
+            if ("KEEP".equals(policy)) assertEquals(oldDeadline, newDeadline);
+            else assertTrue(newDeadline.after(oldDeadline));
+            assertFalse(tasks.getTaskDetail(reopened, IT).getWorkItems().getFirst().complete());
+            finishIntake(reopened);
+            var last = pendingTask(id);
+            var completed = decision(last);
+            completed.setWork(new com.flowops.workflowruntime.application.ExecutionRuntime.WorkCompletion(
+                    List.of(), mapper.createObjectNode(), mapper.createObjectNode()));
+            tasks.decideTask(last, completed, FINANCE, UUID.randomUUID());
+            assertEquals("APPROVED", requestStatus(id));
+            assertEquals(List.of("DONE", "RETURNED", "DONE", "DONE"),
+                    requests.getStageAttempts(id, 1L).stream().map(
+                            com.flowops.workflowruntime.application.ExecutionRuntime.StageAttempt::status).toList());
+        }
+    }
+
+    private void finishIntake(long task) {
+        var snapshot = claim(task);
+        tasks.updateWorkItem(task, 1, new TaskService.WorkItemCommand(true, snapshot.getTaskVersion(),
+                snapshot.getRequestVersion()), IT, UUID.randomUUID());
+        completeIntake(task);
+    }
+
+    private void completeIntake(long task) {
+        var completed = decision(task);
+        completed.setWork(new com.flowops.workflowruntime.application.ExecutionRuntime.WorkCompletion(
+                List.of(), mapper.createObjectNode(), mapper.createObjectNode()));
+        tasks.decideTask(task, completed, IT, UUID.randomUUID());
+    }
+
+    @Test
+    void submittedAttachmentsRemainReadableOnTheirOwnRevision() throws Exception {
+        long definition = workspaceDefinition(WorkflowKind.REQUEST);
+        long version = handoffVersion(definition, mapper.readTree("""
+                {"fields":[{"key":"receipts","label":"Chứng từ","type":"attachment","affectsApproval":false}]}
+                """), """
+                {"nodes":{"START":{"kind":"APPROVAL","edges":[{"to":"END"}]},"END":{"kind":"END","edges":[]}}}
+                """, MANAGER, null);
+        var draft = draft(version, "{}");
+        long id = Long.parseLong(draft.getId());
+        byte[] pdf = "%PDF-1.7\n%%EOF\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        var file = requests.uploadAttachment(id, "receipts", EMPLOYEE, "chung-tu.pdf", pdf);
+        var orphan = requests.uploadAttachment(id, "receipts", EMPLOYEE, "chua-gan.pdf", pdf);
+        assertThrows(com.flowops.shared.domain.BusinessRuleException.class,
+                () -> requests.uploadAttachment(id, "receipts", EMPLOYEE, "gia-dang.pdf", new byte[]{1, 2, 3}));
+        org.mockito.Mockito.when(attachmentStorage.read(file.id())).thenReturn(pdf);
+        var update = new UpdateDraftDto();
+        update.setRequestVersion(draft.getRequestVersion());
+        update.setEditVersion(draft.getEditVersion());
+        update.setFormData(mapper.createObjectNode().set("receipts", mapper.valueToTree(List.of(file))));
+        var saved = requests.updateDraft(id, update, EMPLOYEE);
+        var issued = requests.submitRequest(id, command(saved), EMPLOYEE, UUID.randomUUID());
+        long first = Long.parseLong(issued.getCurrentRevisionId());
+        assertArrayEquals(pdf, requests.downloadAttachment(id, first, file.id(), MANAGER).bytes());
+        assertThrows(com.flowops.shared.domain.EntityNotFoundException.class,
+                () -> requests.downloadAttachment(id, first, file.id(), IT));
+        requestChanges(pendingTask(id), MANAGER);
+        var amended = requests.resubmitRequest(id, editAmendment(id, "{}"), EMPLOYEE, UUID.randomUUID());
+        assertFalse(amended.getAmendmentOutcome().restartRequired());
+        assertThrows(com.flowops.shared.domain.EntityNotFoundException.class,
+                () -> requests.downloadAttachment(id, Long.parseLong(amended.getCurrentRevisionId()), file.id(), EMPLOYEE));
+        jdbc.update("UPDATE request_attachments SET uploaded_at = NOW() - INTERVAL '25 hours' WHERE request_id = ?", id);
+        org.mockito.Mockito.when(attachmentStorage.enabled()).thenReturn(true);
+        attachments.cleanUnattached();
+        org.mockito.Mockito.verify(attachmentStorage).delete(orphan.id());
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM request_attachments WHERE request_id = ?", Integer.class, id));
+        assertArrayEquals(pdf, requests.downloadAttachment(id, first, file.id(), EMPLOYEE).bytes());
     }
 
     @Test

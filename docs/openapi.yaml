@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: FlowOps API
   version: 1.0.0
-  description: Authentication, organization, contextual authorization, workflow configuration and first submission contracts.
+  description: FlowOps MVP through Flyway V21. Includes Request, Workflow, BPM, administration and reporting.
 servers:
   - url: /
 components:
@@ -114,7 +114,7 @@ components:
       enum: [STEP, END_APPROVED]
     WorkflowFieldType:
       type: string
-      enum: [text, number, vnd, date, select, bool, url]
+      enum: [text, number, vnd, date, select, bool, url, attachment]
     WorkflowFormSchema:
       type: object
       required: [fields]
@@ -131,7 +131,7 @@ components:
               label: { type: string }
               type: { $ref: '#/components/schemas/WorkflowFieldType' }
               required: { type: boolean }
-              affectsApproval: { type: boolean, default: true, description: New draft configurations must use true while DEC01 is open. }
+              affectsApproval: { type: boolean, default: true, description: Changes to routing fields always require approval from the start. }
               min: { type: number }
               max: { type: number }
               integer: { type: boolean }
@@ -172,6 +172,7 @@ components:
           required: [field, op, value]
           properties:
             field: { type: string }
+            sourceStep: { type: string, description: V2 only. Select the output of a work step completed on every path to this condition. }
             op: { $ref: '#/components/schemas/WorkflowRuleOperator' }
             value:
               description: Operand matching the declared field type. IN uses a nonempty array of operands.
@@ -218,6 +219,7 @@ components:
               approverIds: { type: array, items: { type: integer, format: int64 } }
               checklist: { type: array, items: { type: string } }
               workItems: { type: array, items: { type: string } }
+              returnSla: { type: string, enum: [RECALCULATE, KEEP], default: RECALCULATE }
               inputSchema: { $ref: '#/components/schemas/WorkflowFormSchema' }
               outputSchema: { $ref: '#/components/schemas/WorkflowFormSchema' }
               joinKey: { type: string }
@@ -236,8 +238,21 @@ components:
         changeNote: { type: string, nullable: true }
         graph: { $ref: '#/components/schemas/ExecutionGraph' }
         handoff: { $ref: '#/components/schemas/WorkflowHandoffConfig' }
+        slaCalendar: { $ref: '#/components/schemas/SlaCalendar' }
         steps: { type: array, items: { $ref: '#/components/schemas/WorkflowStep' } }
         transitions: { type: array, items: { $ref: '#/components/schemas/WorkflowTransition' } }
+    SlaCalendar:
+      type: object
+      nullable: true
+      required: [zone, opensAt, closesAt, weekends, holidays]
+      properties:
+        zone: { type: string, example: Asia/Ho_Chi_Minh }
+        opensAt: { type: string, example: '08:00' }
+        closesAt: { type: string, example: '17:00' }
+        weekends:
+          type: array
+          items: { type: string, enum: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY] }
+        holidays: { type: array, items: { type: string, format: date } }
     WorkflowVersionDetail:
       allOf:
         - type: object
@@ -335,6 +350,57 @@ components:
       description: Invalid workflow configuration or version status
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
 paths:
+  /api/v1/audit-logs:
+    get:
+      summary: List audit records (Admin)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        '200': { description: Paginated audit records, content: { application/json: { schema: { $ref: '#/components/schemas/OrganizationPage' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/workflows/managed:
+    get:
+      summary: List workflow definition IDs the caller may configure
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Managed workflow IDs, content: { application/json: { schema: { type: array, items: { type: string } } } } }
+  /api/v1/workflows/stage-access:
+    get:
+      summary: List workflows whose stages the caller can access
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Workflows available on the stage board
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string }
+                    name: { type: string }
+  /api/v1/workflows/{id}/permissions:
+    get:
+      summary: List workflow and stage management grants
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Grants with an empty stepKey for workflow-wide management
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    userId: { type: string }
+                    stepKey: { type: string }
+        '404': { $ref: '#/components/responses/WorkflowNotFound' }
   /api/v1/requests/{id}/execution:
     get:
       summary: Read the pinned workflow graph and current revision step states
@@ -342,7 +408,7 @@ paths:
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
       responses:
-        '200': { description: Nodes, next edges and execution state }
+        '200': { description: 'Nodes, next edges and execution state' }
         '404': { $ref: '#/components/responses/ContextNotFound' }
   /api/v1/requests/following:
     get:
@@ -360,7 +426,7 @@ paths:
         - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
         - { name: page, in: query, schema: { type: integer, default: 0, minimum: 0 } }
       responses:
-        '200': { description: Comments, visible followers and caller capabilities }
+        '200': { description: 'Comments, visible followers and caller capabilities' }
         '404': { $ref: '#/components/responses/ContextNotFound' }
   /api/v1/requests/{id}/comments:
     post:
@@ -392,6 +458,111 @@ paths:
       responses:
         '204': { description: Access applied }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/requests/{id}/attachments:
+    post:
+      summary: Upload a file for a draft or returned Request field as its owner
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [field, file]
+              properties:
+                field: { type: string }
+                file: { type: string, format: binary, description: 'PDF, PNG or JPEG up to 10 MiB' }
+      responses:
+        '201':
+          description: Reference to persist in the field array of the working copy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  name: { type: string }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+        '409': { $ref: '#/components/responses/ContextConflict' }
+        '413': { description: The attachment exceeds 10 MiB }
+        '422': { description: Invalid file content or name }
+  /api/v1/requests/{id}/attachments/{file}:
+    get:
+      summary: Download a file with current read access to the specified revision
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: file, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: revisionId, in: query, schema: { type: integer, format: int64 }, description: Omit for the owner's saved working copy }
+      responses:
+        '200': { description: Private file download }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+  /api/v1/requests/{id}/stage-attempts:
+    get:
+      summary: Read the history and results of Workflow stage attempts
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: format, in: query, schema: { type: string, enum: [CSV, XLSX] } }
+      responses:
+        '200': { description: Stage attempts ordered by activation }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+  /api/v1/tasks/{id}/return-previous-stage:
+    post:
+      summary: Return a pending work task to its immediately preceding work stage
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, taskVersion, requestVersion]
+              properties:
+                reason: { type: string, maxLength: 2000 }
+                taskVersion: { type: integer, format: int64 }
+                requestVersion: { type: integer, format: int64 }
+      responses:
+        '200': { description: The task ID of the reopened stage }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/ContextConflict' }
+  /api/v1/tasks/{id}/work-item-candidates:
+    get:
+      summary: List eligible assignees for work items in the managed stage
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '200': { description: Eligible users }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/tasks/{id}/work-items/{number}/assignee:
+    put:
+      summary: Assign a work item as a stage manager
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: number, in: path, required: true, schema: { type: integer } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [taskVersion, requestVersion]
+              properties:
+                taskVersion: { type: integer, format: int64 }
+                requestVersion: { type: integer, format: int64 }
+                assigneeId: { type: integer, format: int64, nullable: true }
+      responses:
+        '204': { description: Assignment updated }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/ContextConflict' }
   /api/v1/tasks/{id}/work-items/{number}:
     put:
       summary: Set completion state for a work item
@@ -428,10 +599,11 @@ paths:
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - { name: step, in: path, required: true, schema: { type: string } }
+        - { name: format, in: query, schema: { type: string, enum: [CSV, XLSX] } }
         - { name: page, in: query, schema: { type: integer, default: 0 } }
         - { name: size, in: query, schema: { type: integer, default: 20 } }
       responses:
-        '200': { description: Page of visible tasks with request IDs, assignees, due dates and canOpenTask }
+        '200': { description: 'Page of visible tasks with request IDs, assignees, due dates and canOpenTask' }
         '401': { $ref: '#/components/responses/Unauthorized' }
   /api/v1/workflows/work-items:
     post:
@@ -458,6 +630,87 @@ paths:
               schema: { type: object, properties: { id: { type: string } } }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/WorkflowInvalid' }
+  /api/v1/approval-delegations:
+    get:
+      summary: List scheduled and revoked approval delegations as Admin
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Delegation list }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      summary: Set a time-limited substitute for an approver at a published step
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stepId, primaryUserId, substituteUserId, startsAt, endsAt]
+              properties:
+                stepId: { type: integer, format: int64 }
+                primaryUserId: { type: integer, format: int64 }
+                substituteUserId: { type: integer, format: int64 }
+                startsAt: { type: string, format: date-time }
+                endsAt: { type: string, format: date-time }
+      responses:
+        '201': { description: Delegation ID }
+        '409': { $ref: '#/components/responses/ContextConflict' }
+  /api/v1/approval-delegations/options:
+    get:
+      summary: Read published approval steps and active approvers as Admin
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Step and approver choices }
+  /api/v1/approval-delegations/{id}:
+    delete:
+      summary: Revoke an approval delegation
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '204': { description: Delegation revoked }
+  /api/v1/bpm/webhooks:
+    get:
+      summary: List webhook endpoints as Admin
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Endpoints and subscriptions }
+    post:
+      summary: Register an allowlisted HTTPS webhook as Admin
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint, eventTypes]
+              properties:
+                endpoint: { type: string, format: uri }
+                eventTypes:
+                  type: array
+                  minItems: 1
+                  items: { type: string, enum: [REQUEST_APPROVAL_RECORDED, STAGE_COMPLETED, WORKFLOW_COMPLETED] }
+      responses:
+        '201': { description: Endpoint ID and one-time hexadecimal HMAC signing key }
+  /api/v1/bpm/webhooks/{id}:
+    delete:
+      summary: Disable an endpoint and cancel its pending deliveries
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '204': { description: Webhook disabled }
+  /api/v1/bpm/webhooks/{id}/attempts:
+    get:
+      summary: List webhook delivery attempts
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: page, in: query, schema: { type: integer, default: 0 } }
+      responses:
+        '200': { description: Delivery attempt records with stable event IDs }
   /api/v1/bpm/handoffs:
     get:
       summary: List handoff history (Admin)
@@ -584,7 +837,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
-        '422': { description: Invalid form, missing working copy or invalid start step }
+        '422': { description: 'Invalid form, missing working copy or invalid start step' }
   /api/v1/users:
     get:
       summary: List users (Admin)
@@ -628,6 +881,13 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: Duplicate username or email, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/v1/users/{id}:
+    get:
+      summary: Read a user (Admin)
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      responses:
+        '200': { description: User details, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
     patch:
       summary: Patch user; absent fields unchanged, null clears nullable relationships, arrays replace all (Admin)
       description: Explicit isActive null returns 400. Audit stores sanitized before/after state.
@@ -737,6 +997,13 @@ paths:
       responses:
         '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/ApprovalGroup' } } } }
   /api/v1/approval-groups/{id}:
+    get:
+      summary: Read an approval group and its members (Admin)
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      responses:
+        '200': { description: Approval group, content: { application/json: { schema: { $ref: '#/components/schemas/ApprovalGroup' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
     patch:
       summary: Patch group; code may be echoed but cannot change, memberIds replaces all, changed users require memberVersions (Admin)
       description: All membership additions/removals finish before one same-transaction task impact reconciliation with final delta. Explicit isActive null returns 400; audit stores before/after group state.
@@ -750,7 +1017,7 @@ paths:
               type: object
               additionalProperties: false
               properties:
-                code: { type: string, description: If present, must equal the current code. }
+                code: { type: string, description: 'If present, must equal the current code.' }
                 name: { type: string }
                 isActive: { type: boolean }
                 memberIds: { type: array, items: { type: string } }
@@ -766,7 +1033,14 @@ paths:
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: scope, in: query, schema: { type: string, enum: [MINE, VISIBLE], default: MINE } }
+        - { name: format, in: query, schema: { type: string, enum: [CSV, XLSX] }, description: Export every matching row in the current authorization scope. }
         - { name: kind, in: query, schema: { $ref: '#/components/schemas/WorkflowKind' } }
+        - { name: page, in: query, schema: { type: integer, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, default: 20 } }
+        - { name: status, in: query, schema: { type: string, enum: [DRAFT, PENDING, RETURNED, APPROVED, REJECTED, CANCELLED] } }
+        - { name: workflow, in: query, schema: { type: string }, description: Workflow definition ID. }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
       responses:
         '200': { description: Permission-filtered request page }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -775,6 +1049,18 @@ paths:
       summary: Create an Employee-owned draft
       description: Active ROLE_EMPLOYEE required, including for an Admin creating their own request.
       security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: Idempotency-Key, in: header, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workflowVersionId, title]
+              properties:
+                workflowVersionId: { type: string }
+                title: { type: string }
       responses:
         '201': { description: Created draft }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -801,14 +1087,124 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/ContextNotFound' }
         '409': { $ref: '#/components/responses/ContextConflict' }
+  /api/v1/requests/{id}/draft-version:
+    post:
+      summary: Move an owned draft to another published version of its workflow
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: Idempotency-Key, in: header, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetVersionId, requestVersion, editVersion]
+              properties:
+                targetVersionId: { type: string }
+                requestVersion: { type: integer, format: int64, minimum: 0 }
+                editVersion: { type: integer, format: int64, minimum: 0 }
+      responses:
+        '200': { description: Draft on the target version }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+        '409': { $ref: '#/components/responses/ContextConflict' }
+  /api/v1/requests/{id}/edit:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    get:
+      summary: Read the working copy of an owned returned request
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Working copy with its base revision and edit version }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+    patch:
+      summary: Save changes to the working copy of a returned request
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [formData, requestVersion, editVersion]
+              properties:
+                formData: { type: object, additionalProperties: true }
+                requestVersion: { type: integer, format: int64 }
+                editVersion: { type: integer, format: int64 }
+      responses:
+        '200': { description: Updated request and working copy metadata }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+        '409': { $ref: '#/components/responses/ContextConflict' }
+  /api/v1/requests/{id}/revisions:
+    get:
+      summary: List submitted revisions of a visible request
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '200': { description: Submitted revision metadata, content: { application/json: { schema: { type: array, items: { type: object } } } } }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+  /api/v1/requests/{id}/revisions/{revisionId}:
+    get:
+      summary: Read a submitted revision and its recorded decisions
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: revisionId, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '200': { description: Revision detail with submitted form data }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+  /api/v1/requests/{id}/timeline:
+    get:
+      summary: List events for a visible request or revision
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: revisionId, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        '200': { description: Paginated timeline, content: { application/json: { schema: { $ref: '#/components/schemas/OrganizationPage' } } } }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
   /api/v1/requests/{id}/resubmit:
     post:
       summary: Resubmit the Employee owner's returned request
-      description: Current ownership and ROLE_EMPLOYEE are checked under the shared policy guard.
+      description: Uses the pinned schema to restart approval or resume at the step that requested changes. Replaying the same key returns the original response.
       security: [{ bearerAuth: [] }]
-      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestVersion, editVersion, baseRevisionId]
+              properties:
+                requestVersion: { type: integer, format: int64 }
+                editVersion: { type: integer, format: int64 }
+                baseRevisionId: { type: string }
       responses:
-        '200': { description: Resubmitted request }
+        '200':
+          description: Resubmitted request with the authoritative amendment outcome
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  currentRevisionId: { type: string }
+                  currentStepName: { type: string }
+                  amendmentOutcome:
+                    type: object
+                    properties:
+                      restartRequired: { type: boolean }
+                      resumeStepName: { type: string }
+                      restartReason:
+                        type: string
+                        nullable: true
+                        enum: [APPROVAL_FIELDS_CHANGED, COMPLEX_EXECUTION, RETURN_STEP_UNAVAILABLE, null]
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/ContextNotFound' }
@@ -837,7 +1233,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/ContextNotFound' }
-        '409': { description: Stale snapshot, invalid state or key reused with different input }
+        '409': { description: 'Stale snapshot, invalid state or key reused with different input' }
   /api/v1/tasks:
     get:
       summary: List eligible tasks or the Admin coordination queue
@@ -845,6 +1241,7 @@ paths:
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: assignmentState, in: query, schema: { type: string, enum: [NEEDS_ASSIGNMENT] }, description: Admin coordination queue }
+        - { name: overdue, in: query, schema: { type: boolean } }
         - { name: kind, in: query, schema: { $ref: '#/components/schemas/WorkflowKind' } }
         - { name: scope, in: query, schema: { type: string, enum: [mine, group], default: mine } }
         - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
@@ -888,7 +1285,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/ContextNotFound' }
-        '409': { description: Stale snapshot, invalid state or key reused with different input }
+        '409': { description: 'Stale snapshot, invalid state or key reused with different input' }
   /api/v1/tasks/{id}/decisions:
     post:
       summary: Decide a task as its current eligible assignee
@@ -924,7 +1321,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/ContextNotFound' }
-        '409': { description: Stale snapshot, invalid state or key reused with different input }
+        '409': { description: 'Stale snapshot, invalid state or key reused with different input' }
         '422': { description: Invalid decision or routing error }
   /api/v1/tasks/{id}/reassign:
     post:
@@ -952,7 +1349,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/ContextNotFound' }
-        '409': { description: Stale snapshot, invalid state or key reused with different input }
+        '409': { description: 'Stale snapshot, invalid state or key reused with different input' }
         '422': { description: Assignee is ineligible }
   /api/v1/incidents/{id}/recover:
     post:
@@ -978,7 +1375,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/ContextNotFound' }
-        '409': { description: Stale snapshot, invalid state or key reused with different input }
+        '409': { description: 'Stale snapshot, invalid state or key reused with different input' }
         '422': { description: Routing remains invalid }
   /api/v1/auth/login:
     post:
@@ -1131,8 +1528,25 @@ paths:
   /api/v1/workflows/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Read a managed workflow definition and its versions
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Workflow definition with versions ordered newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string }
+                  code: { type: string }
+                  name: { type: string }
+                  kind: { $ref: '#/components/schemas/WorkflowKind' }
+                  versions: { type: array, items: { $ref: '#/components/schemas/WorkflowVersionDetail' } }
+        '404': { $ref: '#/components/responses/WorkflowNotFound' }
     patch:
-      summary: Update workflow metadata (Admin)
+      summary: Update metadata for a managed workflow
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true

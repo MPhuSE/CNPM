@@ -31,12 +31,18 @@ public class WorkflowPermissions {
                 WHERE p.workflow_id = d.id AND p.user_id = :actor AND p.step_key IN ('', s.step_key)))
             """;
     private static final String HANDLES_TASK = """
-            (:approver AND t.status = 'PENDING' AND r.requester_id <> :actor
+            ((:approver AND t.status = 'PENDING' AND r.requester_id <> :actor
                 AND ((t.assignment_state = 'ASSIGNED' AND t.assignee_id = :actor)
                     OR t.assignment_state = 'GROUP_OPEN')
                 AND (t.candidate_group_id IS NULL AND t.assignment_state = 'ASSIGNED' OR EXISTS (
                     SELECT 1 FROM approval_group_members m JOIN approval_groups g ON g.id = m.group_id
                     WHERE m.group_id = t.candidate_group_id AND m.user_id = :actor AND g.is_active)))
+             OR (:approver AND t.status = 'PENDING' AND r.requester_id <> :actor
+                AND EXISTS (SELECT 1 FROM workflow_work_items w
+                  WHERE w.activation_id = t.activation_id AND w.assignee_id = :actor)
+                AND (t.candidate_group_id IS NULL OR EXISTS (
+                  SELECT 1 FROM approval_group_members m JOIN approval_groups g ON g.id = m.group_id
+                  WHERE m.group_id = t.candidate_group_id AND m.user_id = :actor AND g.is_active))))
             """;
     private static final String BOARD_TASKS = """
             FROM workflow_definitions d JOIN workflow_versions v ON v.workflow_definition_id = d.id
@@ -142,9 +148,10 @@ public class WorkflowPermissions {
         String from = BOARD_TASKS + " WHERE d.id = :workflow AND s.step_key = :step AND ("
                 + MANAGES_STAGE + " OR " + HANDLES_TASK + ")";
         var items = named.query("""
-                SELECT t.id, r.id, r.title, assignee.full_name, t.assignment_state, t.due_at, %s,
+                SELECT t.id, r.id, r.title, assignee.full_name, t.assignment_state, t.due_at,
+                       (%s OR (v.graph->'nodes'->s.step_key->>'kind' = 'WORK' AND %s)),
                        (:admin OR (t.activation_id IS NOT NULL AND %s)), t.lock_version, r.lock_version
-                """.formatted(HANDLES_TASK, MANAGES_STAGE) + from + " ORDER BY t.due_at NULLS LAST, t.id LIMIT :size OFFSET :offset",
+                """.formatted(HANDLES_TASK, MANAGES_STAGE, MANAGES_STAGE) + from + " ORDER BY t.due_at NULLS LAST, t.id LIMIT :size OFFSET :offset",
                 args, (rs, row) -> new BoardTask(rs.getString(1), rs.getString(2), rs.getString(3),
                         rs.getString(4), rs.getString(5), rs.getTimestamp(6) == null ? null : rs.getTimestamp(6).toInstant(),
                         rs.getBoolean(7), rs.getBoolean(8), rs.getLong(9), rs.getLong(10)));

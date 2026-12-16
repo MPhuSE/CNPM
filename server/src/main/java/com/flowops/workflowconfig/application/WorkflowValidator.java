@@ -13,7 +13,7 @@ import java.util.*;
 
 @Component
 public class WorkflowValidator {
-    private static final Set<String> TYPES = Set.of("text", "number", "vnd", "date", "select", "bool", "url");
+    private static final Set<String> TYPES = Set.of("text", "number", "vnd", "date", "select", "bool", "url", "attachment");
     private static final Set<String> FIELD_PROPERTIES = Set.of("key", "label", "type", "required",
             "affectsApproval", "min", "max", "integer", "maxLength", "options");
 
@@ -162,7 +162,7 @@ public class WorkflowValidator {
             JsonNode value = field.get(name);
             boolean valid = switch (name) {
                 case "required" -> value.isBoolean();
-                case "affectsApproval" -> value.isBoolean() && value.booleanValue();
+                case "affectsApproval" -> value.isBoolean();
                 case "integer" -> numeric && value.isBoolean();
                 case "min", "max" -> numeric && value.isNumber();
                 case "maxLength" -> type.equals("text") && value.isIntegralNumber()
@@ -203,7 +203,8 @@ public class WorkflowValidator {
         });
         if (requireFields) {
             fields.forEach((key, field) -> {
-                if (field.path("required").asBoolean() && !data.hasNonNull(key)) {
+                if (field.path("required").asBoolean() && (!data.hasNonNull(key)
+                        || ("attachment".equals(field.path("type").asText()) && data.path(key).isEmpty()))) {
                     errors.add(new Violation("formData." + key, "Required field"));
                 }
             });
@@ -212,16 +213,35 @@ public class WorkflowValidator {
     }
 
     private boolean validRule(JsonNode node, Map<String, JsonNode> fields) {
+        return validRule(node, fields, Map.of());
+    }
+
+    public boolean isValidExecutionCondition(JsonNode rule, JsonNode formSchema, Map<String, JsonNode> outputSchemas) {
+        Map<String, JsonNode> fields = new HashMap<>();
+        formSchema.path("fields").forEach(field -> fields.put(field.path("key").asText(), field));
+        Map<String, Map<String, JsonNode>> outputs = new HashMap<>();
+        outputSchemas.forEach((step, schema) -> {
+            Map<String, JsonNode> output = new HashMap<>();
+            schema.path("fields").forEach(field -> output.put(field.path("key").asText(), field));
+            outputs.put(step, output);
+        });
+        return validRule(rule, fields, outputs);
+    }
+
+    private boolean validRule(JsonNode node, Map<String, JsonNode> fields, Map<String, Map<String, JsonNode>> outputs) {
         if (!node.isObject() || node.isEmpty()) return false;
         if (node.size() == 1 && (node.has("all") || node.has("any"))) {
             JsonNode children = node.elements().next();
             if (!children.isArray() || children.isEmpty()) return false;
-            for (JsonNode child : children) if (!validRule(child, fields)) return false;
+            for (JsonNode child : children) if (!validRule(child, fields, outputs)) return false;
             return true;
         }
-        JsonNode field = fields.get(node.path("field").asText());
+        boolean fromOutput = node.has("sourceStep");
+        if (fromOutput && !node.path("sourceStep").isTextual()) return false;
+        var source = fromOutput ? outputs.getOrDefault(node.path("sourceStep").asText(), Map.of()) : fields;
+        JsonNode field = source.get(node.path("field").asText());
         String type = field == null ? "" : field.path("type").asText();
-        if (node.size() != 3 || !node.path("field").isTextual() || field == null) return false;
+        if (node.size() != (fromOutput ? 4 : 3) || !node.path("field").isTextual() || field == null) return false;
         RuleOperator operator;
         try {
             operator = RuleOperator.valueOf(node.path("op").asText());
@@ -252,11 +272,26 @@ public class WorkflowValidator {
                 case "select" -> value.isTextual() && containsOption(field.path("options"), value);
                 case "bool" -> value.isBoolean();
                 case "url" -> value.isTextual() && validUrl(value.asText());
+                case "attachment" -> validAttachments(value);
                 default -> false;
             };
         } catch (IllegalArgumentException | java.time.DateTimeException invalid) {
             return false;
         }
+    }
+
+    private boolean validAttachments(JsonNode value) {
+        if (!value.isArray() || value.size() > com.flowops.requests.application.RequestAttachments.MAX_FILES) return false;
+        Set<String> ids = new HashSet<>();
+        for (var file : value) {
+            var id = file.path("id");
+            var name = file.path("name");
+            if (!file.isObject() || file.size() != 2 || !id.isTextual() || !name.isTextual()
+                    || name.asText().isBlank() || name.asText().length() > 250
+                    || !id.asText().matches("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
+                    || !ids.add(id.asText())) return false;
+        }
+        return true;
     }
 
     private boolean inRange(JsonNode field, java.math.BigDecimal value) {

@@ -6,6 +6,9 @@ import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { taskApi } from '../api/taskApi';
 import { WorkCompletionPanel } from '../components/WorkCompletionPanel';
+import { WorkItemAssignments } from '../components/WorkItemAssignments';
+import { ReturnStagePanel } from '../components/ReturnStagePanel';
+import { AttachmentField } from '@/features/my-requests/components/AttachmentField';
 import { RequestCollaboration } from '@/features/my-requests/components/RequestCollaboration';
 import {
   canExecuteTaskAction,
@@ -21,9 +24,10 @@ import { Alert } from '@/shared/ui/Alert';
 import { Modal } from '@/shared/ui/Modal';
 import { Input } from '@/shared/ui/Input';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
+import { SquircleIcon3D } from '@/shared/ui/SquircleIcon3D';
 import { formatDateTime, getTaskStatusMeta } from '@/shared/utils/formatters';
 import { TaskAction } from '@/shared/types/task';
-import { Check, X, RotateCcw, Hand, ArrowLeft, RefreshCw } from 'lucide-react';
+import { Check, X, RotateCcw, Hand, ArrowLeft, RefreshCw, ClipboardCheck } from 'lucide-react';
 
 interface ActionBannerState {
   variant: 'error' | 'warning' | 'success' | 'info';
@@ -342,20 +346,29 @@ export const TaskDetailPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-3 flex-wrap">
-            <h1 className="text-2xl font-bold text-gray-900">{task.requestTitle}</h1>
-            <Badge color={meta.color}>{meta.label}</Badge>
+      {/* Header Card 3D */}
+      <div className="surface-3d rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div className="flex items-start gap-3.5 min-w-0">
+          <SquircleIcon3D
+            icon={<ClipboardCheck className="w-6 h-6" aria-hidden="true" />}
+            tone="indigo"
+            size="lg"
+          />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="font-heading text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
+                {task.requestTitle}
+              </h1>
+              <Badge color={meta.color} dot>{meta.label}</Badge>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 font-mono">
+              Hồ sơ: {task.requestCode || '—'} · Bước: {task.stepName} · Revision #{task.revisionNo} ·
+              taskVersion {task.taskVersion} · requestVersion {task.requestVersion}
+            </p>
           </div>
-          <p className="text-xs text-gray-500 mt-1 font-mono">
-            Hồ sơ: {task.requestCode || '—'} · Bước: {task.stepName} · Revision #{task.revisionNo} ·
-            taskVersion {task.taskVersion} · requestVersion {task.requestVersion}
-          </p>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
           {canClaim && (
             <Button
               className="flex items-center gap-2"
@@ -363,7 +376,7 @@ export const TaskDetailPage: React.FC = () => {
               isLoading={claimMutation.isPending}
               disabled={isCommandBusy}
             >
-              <Hand className="w-4 h-4" />
+              <Hand className="w-4 h-4" aria-hidden="true" />
               Nhận việc (Claim)
             </Button>
           )}
@@ -371,11 +384,11 @@ export const TaskDetailPage: React.FC = () => {
           {canApprove && (
             <Button
               variant="primary"
-              className="bg-emerald-600 hover:bg-emerald-700 focus:ring-emerald-500 flex items-center gap-2"
+              className="from-emerald-500 to-emerald-600 hover:from-emerald-500 hover:to-emerald-700 border-emerald-600/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_2px_0_0_#047857,0_6px_14px_-4px_rgba(16,185,129,0.45)] focus-visible:ring-emerald-500 flex items-center gap-2"
               onClick={() => openDecision('APPROVE')}
               disabled={isCommandBusy}
             >
-              <Check className="w-4 h-4" />
+              <Check className="w-4 h-4" aria-hidden="true" />
               Chấp thuận
             </Button>
           )}
@@ -387,7 +400,7 @@ export const TaskDetailPage: React.FC = () => {
               onClick={() => openDecision('REQUEST_CHANGES')}
               disabled={isCommandBusy}
             >
-              <RotateCcw className="w-4 h-4" />
+              <RotateCcw className="w-4 h-4" aria-hidden="true" />
               Yêu cầu bổ sung
             </Button>
           )}
@@ -399,7 +412,7 @@ export const TaskDetailPage: React.FC = () => {
               onClick={() => openDecision('REJECT')}
               disabled={isCommandBusy}
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" aria-hidden="true" />
               Từ chối
             </Button>
           )}
@@ -465,6 +478,12 @@ export const TaskDetailPage: React.FC = () => {
       {/* Main Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
+          {task.allowedActions?.includes('RETURN_PREVIOUS_STAGE') && <ReturnStagePanel task={task}
+            onReturn={async (newTaskId) => {
+              await invalidateTaskRelatedQueries(queryClient, principalId, id, task.requestId);
+              navigate(`/workflow-tasks/${newTaskId}`, { state: location.state, replace: true });
+            }} />}
+          {!!task.workItems?.length && <WorkItemAssignments task={task} onRefresh={refetch} />}
           {task.allowedActions?.includes('COMPLETE_WORK') && <WorkCompletionPanel
             key={task.id} task={task} onRefresh={refetch} onComplete={async () => {
               await invalidateTaskRelatedQueries(queryClient, principalId, id, task.requestId);
@@ -473,26 +492,30 @@ export const TaskDetailPage: React.FC = () => {
           />}
           <Card title="Nội dung hồ sơ cần xét duyệt (Revision snapshot)">
             {orderedFormEntries.length === 0 ? (
-              <p className="text-sm text-gray-400 italic">Không có dữ liệu trong biểu mẫu này.</p>
+              <p className="text-sm text-slate-400 dark:text-slate-500 italic">Không có dữ liệu trong biểu mẫu này.</p>
             ) : (
               <div className="space-y-3">
                 {orderedFormEntries.map((entry) => {
+                  if (entry.fieldType === 'attachment') {
+                    return <AttachmentField key={entry.key} fieldKey={entry.key} label={entry.label}
+                      value={entry.value} context={{ requestId: task.requestId, revisionId: task.revisionId }} />;
+                  }
                   const formatted = formatTaskFieldDisplay(entry.value, entry.fieldType);
                   return (
-                    <div key={entry.key} className="py-2 border-b border-gray-100 last:border-b-0">
+                    <div key={entry.key} className="py-2.5 border-b border-slate-200/70 dark:border-slate-700/60 last:border-b-0">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-gray-600">{entry.label}</span>
+                        <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">{entry.label}</span>
                         {entry.label !== entry.key && (
-                          <span className="text-[11px] font-mono text-gray-400">{entry.key}</span>
+                          <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500">{entry.key}</span>
                         )}
                       </div>
-                      <div className="mt-1 text-sm font-medium text-gray-900 break-words">
+                      <div className="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100 break-words">
                         {formatted.url ? (
                           <a
                             href={formatted.url}
                             target="_blank"
                             rel="noreferrer"
-                            className="text-indigo-600 underline"
+                            className="text-indigo-600 dark:text-indigo-400 underline"
                           >
                             {formatted.text}
                           </a>
@@ -508,32 +531,32 @@ export const TaskDetailPage: React.FC = () => {
           </Card>
         </div>
 
-        <div className="space-y-6">
+        <div className="space-y-6 lg:sticky lg:top-4 self-start">
           <Card title="Thông tin nhiệm vụ">
             <div className="space-y-3 text-sm">
-              <div>
-                <span className="text-xs text-gray-500">Người nộp hồ sơ:</span>
-                <div className="font-medium text-gray-800">{task.requesterName}</div>
+              <div className="rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/60 p-3">
+                <span className="text-xs text-slate-500 dark:text-slate-400">Người nộp hồ sơ:</span>
+                <div className="font-semibold text-slate-800 dark:text-slate-100 mt-0.5">{task.requesterName}</div>
               </div>
-              <div>
-                <span className="text-xs text-gray-500">Phân công cho:</span>
-                <div className="font-medium text-gray-800">
+              <div className="rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/60 p-3">
+                <span className="text-xs text-slate-500 dark:text-slate-400">Phân công cho:</span>
+                <div className="font-semibold text-slate-800 dark:text-slate-100 mt-0.5">
                   {task.assigneeName || task.candidateGroupName || 'Chưa nhận việc'}
                 </div>
               </div>
-              <div>
-                <span className="text-xs text-gray-500">Phiên bản kiểm soát cạnh tranh:</span>
-                <div className="font-mono text-xs text-gray-700">
+              <div className="rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/60 p-3">
+                <span className="text-xs text-slate-500 dark:text-slate-400">Phiên bản kiểm soát cạnh tranh:</span>
+                <div className="font-mono text-xs text-slate-700 dark:text-slate-300 mt-0.5 break-all">
                   Rev #{task.revisionNo} ({task.revisionId}) · taskVersion {task.taskVersion} · requestVersion {task.requestVersion}
                 </div>
               </div>
-              <div>
-                <span className="text-xs text-gray-500">Thời hạn xử lý (SLA):</span>
-                <div className="font-medium text-gray-800">{formatDateTime(task.dueAt)}</div>
+              <div className="rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/60 p-3">
+                <span className="text-xs text-slate-500 dark:text-slate-400">Thời hạn xử lý (SLA):</span>
+                <div className="font-semibold text-slate-800 dark:text-slate-100 mt-0.5">{formatDateTime(task.dueAt)}</div>
               </div>
-              <div>
-                <span className="text-xs text-gray-500">Tạo lúc:</span>
-                <div className="text-gray-600">{formatDateTime(task.createdAt)}</div>
+              <div className="rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/60 p-3">
+                <span className="text-xs text-slate-500 dark:text-slate-400">Tạo lúc:</span>
+                <div className="text-slate-700 dark:text-slate-300 mt-0.5">{formatDateTime(task.createdAt)}</div>
               </div>
             </div>
           </Card>
@@ -599,7 +622,7 @@ export const TaskDetailPage: React.FC = () => {
             disabled={isCommandBusy}
           />
 
-          <div className="flex justify-end gap-3 pt-4 border-t border-gray-100">
+          <div className="flex justify-end gap-3 pt-4 border-t border-slate-200/75 dark:border-slate-700/70">
             <Button
               variant="outline"
               onClick={() => setDecisionModalOpen(false)}
@@ -624,10 +647,10 @@ export const TaskDetailPage: React.FC = () => {
         <button
           type="button"
           onClick={handleBack}
-          className="inline-flex items-center gap-2 px-4 py-2.5 bg-zinc-900 text-zinc-50 hover:bg-zinc-800 text-xs font-semibold rounded-full shadow-elevation border border-zinc-800 transition-all duration-150 active:scale-95 group select-none cursor-pointer"
+          className="inline-flex items-center gap-2 px-4 py-2.5 bg-slate-900 dark:bg-slate-800 text-white hover:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold rounded-full shadow-[0_8px_20px_-4px_rgba(15,23,42,0.45)] border border-slate-700/80 transition-all duration-150 active:translate-y-[1px] group select-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
           title="Quay về trang trước"
         >
-          <ArrowLeft className="w-4 h-4 text-zinc-300 group-hover:-translate-x-0.5 transition-transform" strokeWidth={2} />
+          <ArrowLeft className="w-4 h-4 text-slate-300 group-hover:-translate-x-0.5 transition-transform" strokeWidth={2} />
           <span>Quay lại</span>
         </button>
       </div>

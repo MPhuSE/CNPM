@@ -30,6 +30,7 @@ import { Button } from '@/shared/ui/Button';
 import { EmptyState3D } from '@/shared/ui/EmptyState3D';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
 import { PageHeader } from '@/shared/ui/PageHeader';
+import { ExportButtons } from '@/shared/ui/ExportButtons';
 import { formatDateTime, getRequestStatusMeta } from '@/shared/utils/formatters';
 
 export const MyRequestsPage: React.FC<{ visible?: boolean }> = ({ visible = false }) => {
@@ -42,6 +43,9 @@ export const MyRequestsPage: React.FC<{ visible?: boolean }> = ({ visible = fals
   const [workflowFilter, setWorkflowFilter] = useState<string>('');
   const [fromDate, setFromDate] = useState<string>('');
   const [toDate, setToDate] = useState<string>('');
+  const exportFilters = new URLSearchParams({ scope: visible ? 'VISIBLE' : 'MINE', kind: 'REQUEST' });
+  Object.entries({ status: statusFilter, workflow: workflowFilter, from: fromDate, to: toDate })
+    .forEach(([key, value]) => { if (value) exportFilters.set(key, value); });
 
   const { data: availableWorkflows } = useQuery({
     queryKey: ['workflows-available'],
@@ -113,14 +117,17 @@ export const MyRequestsPage: React.FC<{ visible?: boolean }> = ({ visible = fals
           }
           tone={visible ? 'blue' : 'indigo'}
           actions={
-            canCreate && (
+            <div className="flex flex-wrap items-center gap-2">
+            <ExportButtons endpoint={`/api/v1/requests?${exportFilters}`} fileName="requests" />
+            {canCreate && (
               <Link to="/my-requests/new">
                 <Button className="flex items-center gap-2">
                   <PlusCircle className="w-4 h-4" aria-hidden="true" />
                   Tạo hồ sơ mới
                 </Button>
               </Link>
-            )
+            )}
+            </div>
           }
         />
       </div>

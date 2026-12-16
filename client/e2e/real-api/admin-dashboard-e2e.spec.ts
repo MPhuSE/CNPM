@@ -33,7 +33,7 @@ test.describe('@real-api FR21: Admin Dashboard và đối soát Drill-down', () 
     // Xác minh thẻ metric "Hồ sơ đã gửi" khớp giá trị API trả về
     const submittedCard = page.getByRole('button', { name: /Hồ sơ đã gửi/i });
     await expect(submittedCard).toBeVisible();
-    await expect(submittedCard.locator('h3')).toHaveText(String(metrics.totalSubmittedRequests));
+    await expect(submittedCard.getByText(String(metrics.totalSubmittedRequests), { exact: true })).toBeVisible();
 
     // Kiểm tra các thẻ SLA & cờ vận hành độc lập đều hiển thị
     await expect(page.getByRole('button', { name: /Sắp đến hạn \(0–4h\)/i })).toBeVisible();

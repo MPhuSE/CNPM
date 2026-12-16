@@ -15,6 +15,7 @@ import java.util.Map;
 
 @Component
 public class RuleEvaluator {
+    public record StepOutput(JsonNode schema, JsonNode data) {}
     private final ObjectMapper objectMapper;
 
     public RuleEvaluator(ObjectMapper objectMapper) {
@@ -22,6 +23,11 @@ public class RuleEvaluator {
     }
 
     public boolean evaluate(String conditionJson, String formDataJson, String schemaJson) {
+        return evaluate(conditionJson, formDataJson, schemaJson, step -> null);
+    }
+
+    public boolean evaluate(String conditionJson, String formDataJson, String schemaJson,
+                            java.util.function.Function<String, StepOutput> outputs) {
         var reader = objectMapper.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
         try {
             JsonNode condition = reader.readTree(conditionJson);
@@ -34,13 +40,14 @@ public class RuleEvaluator {
             }
             Map<String, String> types = new HashMap<>();
             fields.forEach(field -> types.put(field.path("key").asText(), field.path("type").asText()));
-            return evaluateTyped(condition, data, types);
+            return evaluateTyped(condition, data, types, outputs);
         } catch (JsonProcessingException | DateTimeParseException ex) {
             throw new IllegalArgumentException("Invalid workflow rule or form data", ex);
         }
     }
 
-    private boolean evaluateTyped(JsonNode condition, JsonNode data, Map<String, String> types) {
+    private boolean evaluateTyped(JsonNode condition, JsonNode data, Map<String, String> types,
+                                  java.util.function.Function<String, StepOutput> outputs) {
         if (!condition.isObject() || condition.isEmpty()) {
             throw new IllegalArgumentException("Expected a rule object");
         }
@@ -52,7 +59,7 @@ public class RuleEvaluator {
             }
             boolean result = all;
             for (JsonNode child : children) {
-                boolean match = evaluateTyped(child, data, types);
+                boolean match = evaluateTyped(child, data, types, outputs);
                 result = all ? result && match : result || match;
             }
             return result;
@@ -60,7 +67,17 @@ public class RuleEvaluator {
 
         String field = condition.path("field").asText();
         String type = types.get(field);
-        if (condition.size() != 3 || !condition.path("field").isTextual() || type == null) {
+        boolean fromOutput = condition.has("sourceStep");
+        if (fromOutput) {
+            var output = outputs.apply(condition.path("sourceStep").asText());
+            if (output == null) throw new IllegalArgumentException("Step output is unavailable");
+            type = null;
+            for (var definition : output.schema().path("fields")) {
+                if (field.equals(definition.path("key").asText())) type = definition.path("type").asText();
+            }
+            data = output.data();
+        }
+        if (condition.size() != (fromOutput ? 4 : 3) || !condition.path("field").isTextual() || type == null) {
             throw new IllegalArgumentException("Invalid rule field");
         }
         RuleOperator operator = RuleOperator.valueOf(condition.path("op").asText());

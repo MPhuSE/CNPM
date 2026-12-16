@@ -15,6 +15,8 @@ import { WorkflowEditorPage } from '@/features/workflow-builder/pages/WorkflowEd
 import { ExecutionDesignerPage, StageBoardPage } from '@/features/workflow-builder/pages/ExecutionDesignerPage';
 import { CreateWorkflowTaskPage, WorkflowBoardPage } from '@/features/workflow-builder/pages/WorkflowBoardPage';
 import { HandoffHistoryPage } from '@/features/workflow-builder/pages/HandoffPanel';
+import { ApprovalDelegationsPage } from '@/features/workflow-builder/pages/ApprovalDelegationsPage';
+import { WebhooksPage } from '@/features/workflow-builder/pages/WebhooksPage';
 import { OrganizationPage } from '@/features/organization/pages/OrganizationPage';
 import { AuditLogsPage } from '@/features/audit/pages/AuditLogsPage';
 import { DashboardPage } from '@/features/dashboard/pages/DashboardPage';
@@ -71,11 +73,14 @@ export const router = createBrowserRouter([
           { path: 'workflows/:id', element: <WorkflowEditorPage /> },
           { path: 'workflow-board/new', element: <CreateWorkflowTaskPage /> },
           { path: 'bpm/handoffs', element: <HandoffHistoryPage /> },
+          { path: 'bpm/delegations', element: <ApprovalDelegationsPage /> },
+          { path: 'bpm/webhooks', element: <WebhooksPage /> },
           { path: 'organization', element: <OrganizationPage /> },
           { path: 'audit', element: <AuditLogsPage /> },
         ],
       },
       // Common
+      { path: 'workflow-tasks/:id', element: <TaskDetailPage /> },
       { path: 'bpm', element: <ExecutionDesignerPage /> },
       { path: 'bpm/:id', element: <ExecutionDesignerPage /> },
       { path: 'workflow-board', element: <WorkflowBoardPage /> },

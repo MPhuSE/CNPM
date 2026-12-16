@@ -36,6 +36,11 @@ public class RequestJpaEntity extends BaseEntity {
     @Column(nullable = false, length = 20)
     private RequestStatus status = RequestStatus.DRAFT;
 
+    @Column(name = "handoff_generated", nullable = false)
+    private boolean handoffGenerated;
+
+    public void setHandoffGenerated(boolean handoffGenerated) { this.handoffGenerated = handoffGenerated; }
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "source_department_id")
     private DepartmentJpaEntity sourceDepartment;

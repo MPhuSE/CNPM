@@ -5,7 +5,7 @@ public enum RuleOperator {
 
     public boolean supports(String fieldType) {
         return switch (this) {
-            case EQ, NE, IN -> true;
+            case EQ, NE, IN -> !"attachment".equals(fieldType);
             case GT, GTE, LT, LTE -> "number".equals(fieldType) || "vnd".equals(fieldType) || "date".equals(fieldType);
         };
     }

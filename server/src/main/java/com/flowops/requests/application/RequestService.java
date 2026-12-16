@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.flowops.workflowconfig.application.WorkflowValidator;
 import com.flowops.workflowconfig.application.WorkflowValidationException;
 import com.flowops.approvals.domain.TaskStatus;
+import com.flowops.approvals.domain.TaskAction;
+import com.flowops.approvals.infrastructure.persistence.SpringDataRevisionApprovalRepository;
 import com.flowops.approvals.infrastructure.persistence.SpringDataTaskRepository;
 import com.flowops.audit.infrastructure.persistence.AuditLogJpaEntity;
 import com.flowops.audit.infrastructure.persistence.RequestEventJpaEntity;
@@ -28,7 +30,6 @@ import com.flowops.workflowconfig.api.dto.WorkflowCommands.Violation;
 import com.flowops.workflowconfig.domain.VersionStatus;
 import com.flowops.workflowconfig.domain.WorkflowKind;
 import com.flowops.workflowconfig.infrastructure.persistence.SpringDataWorkflowVersionRepository;
-import com.flowops.workflowconfig.infrastructure.persistence.WorkflowStepJpaEntity;
 import com.flowops.workflowconfig.infrastructure.persistence.WorkflowVersionJpaEntity;
 import com.flowops.workflowruntime.application.WorkflowEngine;
 import com.flowops.workflowruntime.application.ExecutionRuntime;
@@ -52,7 +53,9 @@ public class RequestService {
                           CommandReceipts receipts,
                           SpringDataWorkflowDefinitionRepository definitions, ContextualAuthorizationPolicy authorization,
                           ClockPort clock, ExecutionRuntime execution,
-                          com.flowops.workflowconfig.application.WorkflowPermissions permissions) {
+                          com.flowops.workflowconfig.application.WorkflowPermissions permissions,
+                          AmendmentPolicy amendmentPolicy, SpringDataRevisionApprovalRepository approvals,
+                          RequestAttachments attachments) {
         this.requestRepository = requestRepository;
         this.revisionRepository = revisionRepository;
         this.editRepository = editRepository;
@@ -72,6 +75,9 @@ public class RequestService {
         this.clock = clock;
         this.execution = execution;
         this.permissions = permissions;
+        this.amendmentPolicy = amendmentPolicy;
+        this.approvals = approvals;
+        this.attachments = attachments;
     }
 
 
@@ -94,6 +100,9 @@ public class RequestService {
     private final ClockPort clock;
     private final ExecutionRuntime execution;
     private final com.flowops.workflowconfig.application.WorkflowPermissions permissions;
+    private final AmendmentPolicy amendmentPolicy;
+    private final SpringDataRevisionApprovalRepository approvals;
+    private final RequestAttachments attachments;
 
     @Transactional
     public RequestDetailDto createDraft(CreateDraftRequest req, Long requesterId) {
@@ -176,6 +185,7 @@ public class RequestService {
 
         JsonNode formData = dto.getFormData() == null ? objectMapper.createObjectNode() : dto.getFormData();
         validateFormData(request.getWorkflowVersion(), formData, false);
+        attachments.validateReferences(requestId, readFormJson(request.getWorkflowVersion().getFormSchema()), formData, false);
         edit.setFormData(formData.toString());
         edit.setUpdatedAt(Instant.now());
         edit = editRepository.saveAndFlush(edit);
@@ -212,7 +222,9 @@ public class RequestService {
         if (version.getStatus() != VersionStatus.PUBLISHED || !Boolean.TRUE.equals(definition.getIsActive())) {
             throw new ConcurrencyConflictException("WORKFLOW_VERSION_CLOSED", "Phiên bản quy trình không còn nhận hồ sơ");
         }
-        validateFormData(version, readFormJson(edit.getFormData()), true);
+        var submittedForm = readFormJson(edit.getFormData());
+        validateFormData(version, submittedForm, true);
+        attachments.validateReferences(requestId, readFormJson(version.getFormSchema()), submittedForm, true);
         var startStep = version.getStartStep();
         Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         request.setSourceDepartment(requester.getDepartment());
@@ -288,39 +300,53 @@ public class RequestService {
         if (!Objects.equals(dto.getEditVersion(), edit.getLockVersion())) {
             throw new ConcurrencyConflictException("EDIT_STALE", "Dữ liệu bổ sung đã thay đổi");
         }
-        var before = readFormJson(request.getCurrentRevision().getFormData());
+        var base = request.getCurrentRevision();
+        var before = readFormJson(base.getFormData());
         var after = readFormJson(edit.getFormData());
-        var fields = new TreeSet<String>();
-        before.fieldNames().forEachRemaining(fields::add);
-        after.fieldNames().forEachRemaining(fields::add);
-        var changed = objectMapper.createArrayNode();
-        fields.stream().filter(field -> !Objects.equals(before.get(field), after.get(field))).forEach(changed::add);
         WorkflowVersionJpaEntity version = request.getWorkflowVersion();
-        validateFormData(version, readFormJson(edit.getFormData()), true);
-        WorkflowStepJpaEntity startStep = version.getStartStep();
-
-        // Increment revision
-        int nextRevNo = request.getCurrentRevision() != null ? request.getCurrentRevision().getRevisionNo() + 1 : 2;
+        var fields = amendmentPolicy.changedFields(version, before, after);
+        var changed = objectMapper.createArrayNode();
+        fields.forEach(changed::add);
+        validateFormData(version, after, true);
+        attachments.validateReferences(requestId, readFormJson(version.getFormSchema()), after, true);
+        var returnTask = taskRepository.findFirstByRevisionIdAndActionTakenOrderByCompletedAtDescIdDesc(
+                base.getId(), TaskAction.REQUEST_CHANGES).orElse(null);
+        boolean v2 = version.getModelVersion() == 2;
+        boolean linear = !v2 || execution.supportsAmendmentResume(request);
+        boolean checkpoint = v2 && execution.hasAmendmentCheckpoint(base);
+        String restartReason = null;
+        if (amendmentPolicy.affectsApproval(version, fields)) restartReason = "APPROVAL_FIELDS_CHANGED";
+        else if (!linear && !checkpoint) restartReason = "COMPLEX_EXECUTION";
+        else if (returnTask == null) restartReason = "RETURN_STEP_UNAVAILABLE";
+        var resumeStep = restartReason == null ? returnTask.getWorkflowStep() : version.getStartStep();
+        Instant now = clock.now().truncatedTo(ChronoUnit.MICROS);
+        if (restartReason != null && checkpoint) execution.cancel(request, now);
 
         RequestRevisionJpaEntity newRev = new RequestRevisionJpaEntity();
         newRev.setRequest(request);
-        newRev.setRevisionNo(nextRevNo);
+        newRev.setRevisionNo(base.getRevisionNo() + 1);
         newRev.setFormData(edit.getFormData());
         newRev.setChangedFields(changed.toString());
-        newRev.setRestartRequired(true);
-        newRev.setResumeStep(startStep);
+        newRev.setRestartRequired(restartReason != null);
+        newRev.setRestartReason(restartReason);
+        newRev.setResumeStep(resumeStep);
         newRev.setSubmittedBy(request.getRequester());
-        newRev.setSubmittedAt(Instant.now());
+        newRev.setSubmittedAt(now);
         newRev = revisionRepository.save(newRev);
 
         request.setCurrentRevision(newRev);
         request.setStatus(RequestStatus.PENDING);
-        request.setLastSubmittedAt(Instant.now());
-        request.setCurrentStep(startStep);
-        request = requestRepository.save(request);
+        request.setLastSubmittedAt(now);
+        request.setCurrentStep(resumeStep);
 
         UUID eventKey = UUID.randomUUID();
-        var task = startExecution(request, newRev, eventKey, Instant.now());
+        if (restartReason == null) {
+            approvals.inherit(base.getId(), newRev.getId(), resumeStep.getId());
+            if (v2 && linear) approvals.inheritLinearExecution(base.getId(), newRev.getId());
+        }
+        var task = restartReason != null || !v2 ? startExecution(request, newRev, eventKey, now)
+                : linear ? execution.resumeAmendment(request, newRev, base, now)
+                : execution.restoreAmendment(request, newRev, base, now);
         var event = new RequestEventJpaEntity();
         event.setEventKey(eventKey);
         event.setRequest(request);
@@ -466,6 +492,42 @@ public class RequestService {
         return execution.runSteps(getReadableRequest(requestId, callerId));
     }
 
+    @Transactional(readOnly = true)
+    public List<ExecutionRuntime.StageAttempt> getStageAttempts(Long requestId, Long callerId) {
+        return execution.stageAttempts(getReadableRequest(requestId, callerId));
+    }
+
+    @Transactional
+    public RequestAttachments.Reference uploadAttachment(long id, String field, long actorId,
+                                                         String filename, byte[] bytes) {
+        var actor = authorization.lockForCommand(actorId);
+        var request = getOwnedRequest(id, actorId);
+        authorization.requireEmployeeOwner(actor, id, request.getRequester().getId());
+        if (request.getStatus() != RequestStatus.DRAFT && request.getStatus() != RequestStatus.RETURNED)
+            throw new ConcurrencyConflictException("REQUEST_STALE", "Chỉ có thể tải tệp lên bản nháp hoặc bản bổ sung");
+        var schema = readFormJson(request.getWorkflowVersion().getFormSchema());
+        for (var definition : schema.path("fields")) {
+            if (field.equals(definition.path("key").asText()) && "attachment".equals(definition.path("type").asText())) {
+                return attachments.upload(id, field, filename, bytes);
+            }
+        }
+        throw new EntityNotFoundException("Trường đính kèm", field);
+    }
+
+    @Transactional(readOnly = true)
+    public RequestAttachments.Download downloadAttachment(long id, Long revisionId, UUID file, long actorId) {
+        var request = getReadableRequest(id, actorId);
+        if (revisionId == null) {
+            if (!Objects.equals(request.getRequester().getId(), actorId))
+                throw new EntityNotFoundException("Tệp đính kèm", file);
+            var edit = editRepository.findById(id).orElseThrow(() -> new EntityNotFoundException("Tệp đính kèm", file));
+            return attachments.download(id, file, readFormJson(edit.getFormData()));
+        }
+        var revision = revisionRepository.findById(revisionId).filter(row -> row.getRequest().getId().equals(id))
+                .orElseThrow(() -> new EntityNotFoundException("Revision", revisionId));
+        return attachments.download(id, file, readFormJson(revision.getFormData()));
+    }
+
     @Transactional
     public RequestDetailDto migrateDraft(Long requestId, DraftVersionCommand command, Long requesterId, UUID key) {
         var actor = authorization.lockForCommand(requesterId);
@@ -537,6 +599,16 @@ public class RequestService {
                 .orElseThrow(() -> new EntityNotFoundException("Revision", revisionId));
         var result = revisionView(revision, true);
         result.put("formSchema", readFormJson(request.getWorkflowVersion().getFormSchema()));
+        List<Map<String, Object>> effective = new ArrayList<>(approvals.findByRevisionId(revisionId).stream()
+                .map(approval -> Map.<String, Object>of(
+                "workflowStepId", approval.getWorkflowStep().getId().toString(),
+                "stepKey", approval.getWorkflowStep().getStepKey(),
+                "stepName", approval.getWorkflowStep().getStepName(),
+                "sourceTaskId", approval.getSourceTask().getId().toString(),
+                "isInherited", approval.getIsInherited(),
+                "createdAt", approval.getCreatedAt())).toList());
+        if (request.getWorkflowVersion().getModelVersion() == 2) effective.addAll(execution.inheritedDecisions(revisionId));
+        result.put("effectiveApprovals", effective);
         return result;
     }
 
@@ -579,6 +651,7 @@ public class RequestService {
         result.put("submittedByName", revision.getSubmittedBy().getFullName());
         result.put("changedFields", readFormJson(revision.getChangedFields()));
         result.put("restartRequired", revision.getRestartRequired());
+        result.put("restartReason", revision.getRestartReason());
         result.put("resumeStepName", revision.getResumeStep().getStepName());
         if (includeForm) result.put("formData", readFormJson(revision.getFormData()));
         return result;
@@ -655,6 +728,11 @@ public class RequestService {
                 .status(req.getStatus())
                 .currentRevisionId(req.getCurrentRevision() != null ? String.valueOf(req.getCurrentRevision().getId()) : null)
                 .currentRevisionNo(req.getCurrentRevision() != null ? req.getCurrentRevision().getRevisionNo() : null)
+                .amendmentOutcome(req.getCurrentRevision() == null || req.getCurrentRevision().getRevisionNo() == 1
+                        ? null : new RequestDetailDto.AmendmentOutcome(req.getCurrentRevision().getRestartRequired(),
+                        req.getCurrentRevision().getResumeStep().getStepName(), req.getCurrentRevision().getRestartReason()))
+                .routingFields(req.getStatus() == RequestStatus.RETURNED
+                        ? amendmentPolicy.routingFields(req.getWorkflowVersion()).stream().sorted().toList() : List.of())
                 .formData(parsedRevFormData)
                 .workingCopyData(parsedWorkingCopy)
                 .firstSubmittedAt(req.getFirstSubmittedAt())
@@ -682,7 +760,7 @@ public class RequestService {
             revisionRepository.flush();
             return execution.start(request, revision, now);
         }
-        var routing = workflowEngine.start(request, request.getWorkflowVersion().getStartStep());
+        var routing = workflowEngine.start(request, revision.getResumeStep());
         if (routing.isRoutingError()) throw new BusinessRuleException("ROUTING_ERROR", routing.getErrorMessage());
         return taskWriter.openTask(request, revision, routing, eventKey, now);
     }
