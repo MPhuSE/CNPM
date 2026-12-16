@@ -2,6 +2,7 @@ package com.flowops.requests.api;
 
 import com.flowops.requests.api.dto.*;
 import com.flowops.requests.application.RequestService;
+import com.flowops.requests.domain.RequestListMode;
 import com.flowops.requests.domain.RequestStatus;
 import com.flowops.workflowconfig.domain.WorkflowKind;
 import com.flowops.shared.application.dto.PageResponse;
@@ -28,18 +29,19 @@ public class RequestController {
     private final RequestService requestService;
 
     @GetMapping
-    @Operation(summary = "Lấy danh sách hồ sơ của người dùng hiện tại")
-    public ResponseEntity<PageResponse<RequestSummaryDto>> getMyRequests(
+    @Operation(summary = "Lấy danh sách hồ sơ trong phạm vi được phép")
+    public ResponseEntity<PageResponse<RequestSummaryDto>> getRequests(
             @RequestParam(required = false) RequestStatus status,
             @RequestParam(required = false) String workflow,
             @RequestParam(required = false) WorkflowKind kind,
+            @RequestParam(defaultValue = "MINE") RequestListMode scope,
             @RequestParam(required = false) LocalDate from,
             @RequestParam(required = false) LocalDate to,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
         Long requesterId = SecurityUtils.getRequiredCurrentUserId();
-        return ResponseEntity.ok(requestService.getMyRequests(requesterId, status, workflow, from, to, page, size, kind));
+        return ResponseEntity.ok(requestService.getRequests(requesterId, status, workflow, from, to, page, size, kind, scope));
     }
 
     @GetMapping("/{id}")
