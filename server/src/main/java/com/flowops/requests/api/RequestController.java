@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.UUID;
 import java.time.LocalDate;
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/requests")
@@ -87,9 +88,14 @@ public class RequestController {
         return requestService.getWorkingCopy(id, SecurityUtils.getRequiredCurrentUserId());
     }
 
-    @GetMapping({"/{id}/revisions", "/{id}/revisions/{revisionId}"})
-    public Object getRevisions(@PathVariable Long id, @PathVariable(required = false) Long revisionId) {
-        return requestService.getRevisions(id, revisionId, SecurityUtils.getRequiredCurrentUserId());
+    @GetMapping("/{id}/revisions")
+    public List<RequestRevisionDto.Summary> getRevisions(@PathVariable Long id) {
+        return requestService.getRevisions(id, SecurityUtils.getRequiredCurrentUserId());
+    }
+
+    @GetMapping("/{id}/revisions/{revisionId}")
+    public RequestRevisionDto.Detail getRevisionDetail(@PathVariable Long id, @PathVariable Long revisionId) {
+        return requestService.getRevisionDetail(id, revisionId, SecurityUtils.getRequiredCurrentUserId());
     }
 
     @GetMapping("/{id}/timeline")

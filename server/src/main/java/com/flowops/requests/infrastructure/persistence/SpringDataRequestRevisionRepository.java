@@ -9,5 +9,6 @@ import java.util.Optional;
 @Repository
 public interface SpringDataRequestRevisionRepository extends JpaRepository<RequestRevisionJpaEntity, Long> {
     List<RequestRevisionJpaEntity> findByRequestIdOrderByRevisionNoDesc(Long requestId);
+    Optional<RequestRevisionJpaEntity> findByRequestIdAndId(Long requestId, Long id);
     Optional<RequestRevisionJpaEntity> findByRequestIdAndRevisionNo(Long requestId, Integer revisionNo);
 }

@@ -7,6 +7,7 @@ import com.flowops.workflowconfig.application.WorkflowValidator;
 import com.flowops.workflowconfig.application.WorkflowValidationException;
 import com.flowops.approvals.domain.AssignmentState;
 import com.flowops.approvals.domain.TaskStatus;
+import com.flowops.approvals.infrastructure.persistence.SpringDataRevisionApprovalRepository;
 import com.flowops.approvals.infrastructure.persistence.SpringDataTaskRepository;
 import com.flowops.approvals.infrastructure.persistence.TaskJpaEntity;
 import com.flowops.audit.infrastructure.persistence.AuditLogJpaEntity;
@@ -57,7 +58,8 @@ public class RequestService {
                           CommandReceipts receipts,
                           SpringDataWorkflowDefinitionRepository definitions, ContextualAuthorizationPolicy authorization,
                           ClockPort clock, ExecutionRuntime execution,
-                          com.flowops.workflowconfig.application.WorkflowPermissions permissions) {
+                          com.flowops.workflowconfig.application.WorkflowPermissions permissions,
+                          SpringDataRevisionApprovalRepository revisionApprovals) {
         this.requestRepository = requestRepository;
         this.revisionRepository = revisionRepository;
         this.editRepository = editRepository;
@@ -77,6 +79,7 @@ public class RequestService {
         this.clock = clock;
         this.execution = execution;
         this.permissions = permissions;
+        this.revisionApprovals = revisionApprovals;
     }
 
 
@@ -99,6 +102,7 @@ public class RequestService {
     private final ClockPort clock;
     private final ExecutionRuntime execution;
     private final com.flowops.workflowconfig.application.WorkflowPermissions permissions;
+    private final SpringDataRevisionApprovalRepository revisionApprovals;
 
     @Transactional
     public RequestDetailDto createDraft(CreateDraftRequest req, Long requesterId) {
@@ -542,17 +546,28 @@ public class RequestService {
                 returned == null || returned.getTask() == null ? null : returned.getTask().getWorkflowStep().getStepName());
     }
 
-    @Transactional(readOnly = true)
-    public Object getRevisions(Long id, Long revisionId, Long callerId) {
-        var request = getReadableRequest(id, callerId);
-        if (revisionId == null) return revisionRepository.findByRequestIdOrderByRevisionNoDesc(id).stream()
-                .map(revision -> revisionView(revision, false)).toList();
-        var revision = revisionRepository.findById(revisionId)
-                .filter(row -> id.equals(row.getRequest().getId()))
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public List<RequestRevisionDto.Summary> getRevisions(Long id, Long callerId) {
+        getReadableRequest(id, callerId);
+        return revisionRepository.findByRequestIdOrderByRevisionNoDesc(id).stream().map(this::revisionSummary).toList();
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public RequestRevisionDto.Detail getRevisionDetail(Long id, Long revisionId, Long callerId) {
+        getReadableRequest(id, callerId);
+        var revision = revisionRepository.findByRequestIdAndId(id, revisionId)
                 .orElseThrow(() -> new EntityNotFoundException("Revision", revisionId));
-        var result = revisionView(revision, true);
-        result.put("formSchema", readFormJson(request.getWorkflowVersion().getFormSchema()));
-        return result;
+        var approvals = revisionApprovals.findByRevisionId(revisionId).stream()
+                .sorted(Comparator.comparing(approval -> approval.getWorkflowStep().getId()))
+                .map(approval -> {
+                    var step = approval.getWorkflowStep();
+                    return new RequestRevisionDto.EffectiveApproval(step.getId().toString(), step.getStepKey(),
+                            step.getStepName(), approval.getSourceTask().getId().toString(),
+                            Boolean.TRUE.equals(approval.getIsInherited()), approval.getCreatedAt());
+                }).toList();
+        var pinned = revision.getResumeStep().getWorkflowVersion();
+        return new RequestRevisionDto.Detail(revisionSummary(revision), readFormJson(revision.getFormData()),
+                readFormJson(pinned.getFormSchema()), approvals);
     }
 
     @Transactional(readOnly = true)
@@ -585,18 +600,12 @@ public class RequestService {
         }));
     }
 
-    private Map<String, Object> revisionView(RequestRevisionJpaEntity revision, boolean includeForm) {
-        var result = new LinkedHashMap<String, Object>();
-        result.put("id", revision.getId().toString());
-        result.put("requestId", revision.getRequest().getId().toString());
-        result.put("revisionNo", revision.getRevisionNo());
-        result.put("submittedAt", revision.getSubmittedAt());
-        result.put("submittedByName", revision.getSubmittedBy().getFullName());
-        result.put("changedFields", readFormJson(revision.getChangedFields()));
-        result.put("restartRequired", revision.getRestartRequired());
-        result.put("resumeStepName", revision.getResumeStep().getStepName());
-        if (includeForm) result.put("formData", readFormJson(revision.getFormData()));
-        return result;
+    private RequestRevisionDto.Summary revisionSummary(RequestRevisionJpaEntity revision) {
+        var step = revision.getResumeStep();
+        return new RequestRevisionDto.Summary(revision.getId().toString(), revision.getRequest().getId().toString(),
+                revision.getRevisionNo(), revision.getSubmittedAt(), revision.getSubmittedBy().getFullName(),
+                readFormJson(revision.getChangedFields()), Boolean.TRUE.equals(revision.getRestartRequired()),
+                step.getId().toString(), step.getStepKey(), step.getStepName());
     }
 
     public RequestJpaEntity getReadableRequest(Long id, Long callerId) {
