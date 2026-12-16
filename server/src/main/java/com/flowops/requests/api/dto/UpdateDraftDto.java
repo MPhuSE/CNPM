@@ -1,11 +1,18 @@
 package com.flowops.requests.api.dto;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
 
 public class UpdateDraftDto {
+    @Size(max = 250)
     private String title;
+    @NotNull
     private JsonNode formData;
+    @NotNull @PositiveOrZero
     private Long requestVersion;
+    @NotNull @PositiveOrZero
     private Long editVersion;
 
     public UpdateDraftDto() {}

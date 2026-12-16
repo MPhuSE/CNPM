@@ -102,9 +102,7 @@ public class RequestService {
     @Transactional
     public RequestDetailDto createDraft(CreateDraftRequest req, Long requesterId, UUID key) {
         var actor = authorization.lockForCommand(requesterId);
-        if (!actor.has(RoleCode.ROLE_EMPLOYEE)) {
-            throw new ForbiddenActionException("ACCESS_DENIED", "Chỉ nhân viên được tạo hồ sơ");
-        }
+        authorization.requireDraftCreate(actor);
         var requester = userRepository.getReferenceById(requesterId);
         Long versionId = Long.valueOf(req.getWorkflowVersionId());
         var receipt = key == null ? null : receipts.begin(requesterId, "CREATE_DRAFT", key, versionId, req.getTitle());
@@ -145,40 +143,39 @@ public class RequestService {
 
     @Transactional
     public RequestDetailDto updateDraft(Long requestId, UpdateDraftDto dto, Long requesterId) {
+        return saveWorkingCopy(requestId, dto, requesterId, RequestStatus.DRAFT);
+    }
+
+    @Transactional
+    public RequestDetailDto updateReturned(Long requestId, UpdateDraftDto dto, Long requesterId) {
+        return saveWorkingCopy(requestId, dto, requesterId, RequestStatus.RETURNED);
+    }
+
+    private RequestDetailDto saveWorkingCopy(Long requestId, UpdateDraftDto dto, Long requesterId, RequestStatus expectedState) {
         var actor = authorization.lockForCommand(requesterId);
-        RequestJpaEntity request = getOwnedRequest(requestId, requesterId);
-        authorization.requireEmployeeOwner(actor, requestId, request.getRequester().getId());
-
-        if (request.getStatus() != RequestStatus.DRAFT && request.getStatus() != RequestStatus.RETURNED) {
-            throw new BusinessRuleException("INVALID_STATE", "Chỉ được sửa dữ liệu khi hồ sơ ở trạng thái DRAFT hoặc RETURNED");
+        var request = lockOwnedRequest(requestId, actor);
+        if (request.getStatus() != expectedState || !Objects.equals(dto.getRequestVersion(), request.getLockVersion())) {
+            throw new ConcurrencyConflictException("REQUEST_STALE", "Hồ sơ đã thay đổi hoặc sai trạng thái");
         }
-        if (dto.getRequestVersion() != null && !dto.getRequestVersion().equals(request.getLockVersion())) {
-            throw new ConcurrencyConflictException("REQUEST_STALE", "Hồ sơ đã thay đổi");
-        }
-
-        if (dto.getTitle() != null && !dto.getTitle().isBlank()) {
-            request.setTitle(dto.getTitle());
-            requestRepository.save(request);
-        }
-
-        RequestEditJpaEntity edit = editRepository.findById(requestId)
-                .orElseGet(() -> {
-                    RequestEditJpaEntity e = new RequestEditJpaEntity();
-                    e.setRequest(request);
-                    e.setUpdatedBy(request.getRequester());
-                    return e;
-                });
-        long editVersion = edit.getLockVersion() == null ? 0L : edit.getLockVersion();
-        if (dto.getEditVersion() != null && dto.getEditVersion() != editVersion) {
+        var edit = editRepository.findById(requestId)
+                .orElseThrow(() -> new ConcurrencyConflictException("EDIT_STALE", "Không còn bản soạn thảo"));
+        if (!Objects.equals(dto.getEditVersion(), edit.getLockVersion())) {
             throw new ConcurrencyConflictException("EDIT_STALE", "Dữ liệu soạn thảo đã thay đổi");
         }
-
-        JsonNode formData = dto.getFormData() == null ? objectMapper.createObjectNode() : dto.getFormData();
+        if (expectedState == RequestStatus.RETURNED && dto.getTitle() != null) {
+            throw new WorkflowValidationException(List.of(new Violation("title", "Chỉ sửa tiêu đề khi hồ sơ còn là nháp")));
+        }
+        JsonNode formData = dto.getFormData();
         validateFormData(request.getWorkflowVersion(), formData, false);
+        Instant now = clock.now().truncatedTo(ChronoUnit.MICROS);
+        if (expectedState == RequestStatus.DRAFT) {
+            if (dto.getTitle() != null && !dto.getTitle().isBlank()) request.setTitle(dto.getTitle());
+            // DELETE uses the root version, so a form-only edit must also dirty the root.
+            request.setUpdatedAt(now.equals(request.getUpdatedAt()) ? now.plus(1, ChronoUnit.MICROS) : now);
+        }
         edit.setFormData(formData.toString());
-        edit.setUpdatedAt(Instant.now());
-        edit = editRepository.saveAndFlush(edit);
-
+        edit.setUpdatedAt(now.equals(edit.getUpdatedAt()) ? now.plus(1, ChronoUnit.MICROS) : now);
+        editRepository.flush();
         return toDetailDto(request, edit, requesterId);
     }
 
@@ -610,6 +607,13 @@ public class RequestService {
         if (!Objects.equals(request.getRequester().getId(), requesterId)) {
             throw new ForbiddenActionException("ACCESS_DENIED", "Bạn không có quyền thao tác trên hồ sơ của người khác");
         }
+        return request;
+    }
+
+    private RequestJpaEntity lockOwnedRequest(Long requestId, ContextualAuthorizationPolicy.Actor actor) {
+        var request = requestRepository.lockById(requestId)
+                .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
+        authorization.requireEmployeeOwner(actor, requestId, request.getRequester().getId());
         return request;
     }
 

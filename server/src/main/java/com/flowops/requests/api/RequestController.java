@@ -57,14 +57,20 @@ public class RequestController {
         return ResponseEntity.status(HttpStatus.CREATED).body(requestService.createDraft(request, requesterId, key));
     }
 
-    @PatchMapping({"/{id}/draft", "/{id}/edit"})
+    @PatchMapping("/{id}/draft")
     @Operation(summary = "Cập nhật bản nháp hồ sơ")
     public ResponseEntity<RequestDetailDto> updateDraft(
             @PathVariable Long id,
-            @RequestBody UpdateDraftDto dto
+            @Valid @RequestBody UpdateDraftDto dto
     ) {
         Long requesterId = SecurityUtils.getRequiredCurrentUserId();
         return ResponseEntity.ok(requestService.updateDraft(id, dto, requesterId));
+    }
+
+    @PatchMapping("/{id}/edit")
+    @Operation(summary = "Lưu bản bổ sung của hồ sơ bị trả lại")
+    public RequestDetailDto updateReturned(@PathVariable Long id, @Valid @RequestBody UpdateDraftDto dto) {
+        return requestService.updateReturned(id, dto, SecurityUtils.getRequiredCurrentUserId());
     }
 
     @GetMapping("/{id}/edit")

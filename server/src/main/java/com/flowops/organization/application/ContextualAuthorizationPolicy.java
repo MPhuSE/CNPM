@@ -121,6 +121,10 @@ public class ContextualAuthorizationPolicy {
             deny(actor, "REQUEST", String.valueOf(requestId), Operation.REQUEST_WRITE);
     }
 
+    public void requireDraftCreate(Actor actor) {
+        requireRole(actor, RoleCode.ROLE_EMPLOYEE, "REQUEST", "CREATE", Operation.REQUEST_WRITE);
+    }
+
     public boolean canReadTask(Actor actor, TaskContext task) {
         if (!task.pending() || !actor.has(RoleCode.ROLE_APPROVER) || actor.id() == task.requesterId())
             return false;
