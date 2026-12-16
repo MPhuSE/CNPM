@@ -5,6 +5,23 @@
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FlowOps — Quản lý Quy trình & Phê duyệt</title>
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem('flowops-theme');
+          var isDark =
+            stored === 'dark' ||
+            (stored === 'system' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (isDark) {
+            document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -12,7 +29,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-gray-50 text-gray-900 min-h-screen antialiased">
+  <body class="bg-[#EEF2F7] text-slate-900 dark:bg-[#0B101B] dark:text-slate-100 min-h-screen antialiased transition-colors duration-200">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
