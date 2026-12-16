@@ -461,8 +461,7 @@ public class RequestService {
         Long definitionId = requestRepository.findDefinitionId(requestId)
                 .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
         var definition = definitions.lockForRequestUse(definitionId).orElseThrow();
-        var request = getOwnedRequest(requestId, requesterId);
-        authorization.requireEmployeeOwner(actor, requestId, request.getRequester().getId());
+        var request = lockOwnedRequest(requestId, actor);
         if (receipt != null && receipt.replay()) return receipts.response(receipt, RequestDetailDto.class);
         var edit = editRepository.findById(requestId)
                 .orElseThrow(() -> new ConcurrencyConflictException("EDIT_STALE", "Không còn bản soạn thảo"));
@@ -470,6 +469,9 @@ public class RequestService {
                 || !command.requestVersion().equals(request.getLockVersion())
                 || !command.editVersion().equals(edit.getLockVersion())) {
             throw new ConcurrencyConflictException("REQUEST_STALE", "Hồ sơ hoặc dữ liệu soạn thảo đã thay đổi");
+        }
+        if (request.getWorkflowVersion().getStatus() == VersionStatus.PUBLISHED) {
+            throw new ConcurrencyConflictException("WORKFLOW_VERSION_STILL_OPEN", "Phiên bản hiện tại vẫn nhận hồ sơ");
         }
         var target = versionRepository.findById(command.targetVersionId())
                 .orElseThrow(() -> new EntityNotFoundException("Phiên bản quy trình", command.targetVersionId()));
