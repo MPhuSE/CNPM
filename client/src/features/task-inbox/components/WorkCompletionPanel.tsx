@@ -43,36 +43,74 @@ export function WorkCompletionPanel({ task, onComplete, onRefresh }: {
   });
 
   return (
-    <Card title={completeLabel}>
+    <Card title={completeLabel} subtitle="Hoàn thành checklist và điền dữ liệu bàn giao giai đoạn">
       <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); mutation.mutate(); }}>
         {checklist.length > 0 && <fieldset className="space-y-2">
-          <legend className="mb-2 text-sm font-semibold">Danh sách kiểm tra</legend>
-          {checklist.map((item) => <label key={item} className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={items.includes(item)} onChange={(event) => {
-              setItems(event.target.checked ? [...items, item] : items.filter((value) => value !== item));
-            }} />
-            {item}
-          </label>)}
+          <legend className="mb-2 text-sm font-semibold text-slate-800 dark:text-slate-100">Danh sách kiểm tra</legend>
+          <div className="space-y-2">
+            {checklist.map((item) => {
+              const checked = items.includes(item);
+              return (
+                <label
+                  key={item}
+                  className={`flex items-center gap-3 text-sm rounded-xl border px-3.5 py-2.5 cursor-pointer transition-all ${
+                    checked
+                      ? 'bg-emerald-50/80 border-emerald-200 text-emerald-900 dark:bg-emerald-950/40 dark:border-emerald-800/70 dark:text-emerald-200'
+                      : 'bg-slate-50/75 border-slate-200/80 text-slate-700 hover:bg-white dark:bg-slate-800/50 dark:border-slate-700/70 dark:text-slate-200 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    onChange={(event) => {
+                      setItems(event.target.checked ? [...items, item] : items.filter((value) => value !== item));
+                    }}
+                  />
+                  <span className={checked ? 'line-through opacity-80' : ''}>{item}</span>
+                </label>
+              );
+            })}
+          </div>
         </fieldset>}
         {!!task.workItems?.length && <fieldset className="space-y-2">
-          <legend className="mb-2 text-sm font-semibold">Công việc con</legend>
-          {task.workItems.map((item) => <label key={item.number} className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={pendingItem?.number === item.number ? pendingItem.complete : item.complete}
-              disabled={!!pendingItem} onChange={(event) => {
-                const change = { number: item.number, complete: event.target.checked };
-                setPendingItem(change);
-                workItem.mutate(change);
-              }} />
-            {item.label}
-          </label>)}
+          <legend className="mb-2 text-sm font-semibold text-slate-800 dark:text-slate-100">Công việc con</legend>
+          <div className="space-y-2">
+            {task.workItems.map((item) => {
+              const isChecked = pendingItem?.number === item.number ? pendingItem.complete : item.complete;
+              return (
+                <label
+                  key={item.number}
+                  className={`flex items-center gap-3 text-sm rounded-xl border px-3.5 py-2.5 cursor-pointer transition-all ${
+                    isChecked
+                      ? 'bg-indigo-50/75 border-indigo-200 text-indigo-950 dark:bg-indigo-950/40 dark:border-indigo-800/70 dark:text-indigo-200'
+                      : 'bg-slate-50/75 border-slate-200/80 text-slate-700 hover:bg-white dark:bg-slate-800/50 dark:border-slate-700/70 dark:text-slate-200 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={isChecked}
+                    disabled={!!pendingItem}
+                    className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    onChange={(event) => {
+                      const change = { number: item.number, complete: event.target.checked };
+                      setPendingItem(change);
+                      workItem.mutate(change);
+                    }}
+                  />
+                  <span>{item.label}</span>
+                </label>
+              );
+            })}
+          </div>
         </fieldset>}
-        {task.work?.inputSchema && <fieldset className="space-y-2">
-          <legend className="text-sm font-semibold">Đầu vào giai đoạn</legend>
+        {task.work?.inputSchema && <fieldset className="space-y-2 pt-2 border-t border-slate-200/75 dark:border-slate-700/70">
+          <legend className="text-sm font-semibold text-slate-800 dark:text-slate-100">Đầu vào giai đoạn</legend>
           <ControlledRequestForm schema={task.work.inputSchema} values={input}
             onChange={(name, value) => setInput({ ...input, [name]: value })} />
         </fieldset>}
-        {task.work?.outputSchema && <fieldset className="space-y-2">
-          <legend className="text-sm font-semibold">Kết quả công việc</legend>
+        {task.work?.outputSchema && <fieldset className="space-y-2 pt-2 border-t border-slate-200/75 dark:border-slate-700/70">
+          <legend className="text-sm font-semibold text-slate-800 dark:text-slate-100">Kết quả công việc</legend>
           <ControlledRequestForm schema={task.work.outputSchema} values={output}
             onChange={(name, value) => setOutput({ ...output, [name]: value })} />
         </fieldset>}
