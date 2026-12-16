@@ -1,7 +1,8 @@
 package com.flowops.requests.api.dto;
 
 import com.flowops.workflowruntime.application.ExecutionRuntime.ActiveStep;
-
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.flowops.approvals.domain.AssignmentState;
 import com.flowops.requests.domain.RequestStatus;
 import com.flowops.workflowconfig.domain.WorkflowKind;
 
@@ -9,6 +10,8 @@ import java.time.Instant;
 import java.util.List;
 
 public class RequestDetailDto {
+    public record CurrentTask(String id, Long taskVersion, AssignmentState assignmentState, Instant dueAt) {}
+
     private String id;
     private String requestCode;
     private String workflowVersionId;
@@ -30,6 +33,7 @@ public class RequestDetailDto {
     private Instant lastSubmittedAt;
     private Instant completedAt;
     private String currentStepName;
+    private CurrentTask currentTask;
     private List<ActiveStep> activeSteps;
     private int modelVersion = 1;
 
@@ -75,10 +79,13 @@ public class RequestDetailDto {
     public void setLastSubmittedAt(Instant lastSubmittedAt) { this.lastSubmittedAt = lastSubmittedAt; }
     public Instant getCompletedAt() { return completedAt; }
     public String getCurrentStepName() { return currentStepName; }
+    public CurrentTask getCurrentTask() { return currentTask; }
+    public void setCurrentTask(CurrentTask currentTask) { this.currentTask = currentTask; }
     public String getCancelReason() { return cancelReason; }
     public void setCancelReason(String cancelReason) { this.cancelReason = cancelReason; }
     public Long getRequestVersion() { return requestVersion; }
     public void setRequestVersion(Long requestVersion) { this.requestVersion = requestVersion; }
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public Long getEditVersion() { return editVersion; }
     public void setEditVersion(Long editVersion) { this.editVersion = editVersion; }
     public List<String> getFlags() { return flags; }
@@ -108,6 +115,7 @@ public class RequestDetailDto {
         public Builder lastSubmittedAt(Instant t) { dto.setLastSubmittedAt(t); return this; }
         public Builder completedAt(Instant t) { dto.completedAt = t; return this; }
         public Builder currentStepName(String name) { dto.currentStepName = name; return this; }
+        public Builder currentTask(CurrentTask task) { dto.setCurrentTask(task); return this; }
         public Builder activeSteps(List<ActiveStep> steps) { dto.activeSteps = steps; return this; }
         public Builder modelVersion(int version) { dto.modelVersion = version; return this; }
         public Builder cancelReason(String reason) { dto.setCancelReason(reason); return this; }

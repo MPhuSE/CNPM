@@ -5,8 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.flowops.workflowconfig.application.WorkflowValidator;
 import com.flowops.workflowconfig.application.WorkflowValidationException;
+import com.flowops.approvals.domain.AssignmentState;
 import com.flowops.approvals.domain.TaskStatus;
 import com.flowops.approvals.infrastructure.persistence.SpringDataTaskRepository;
+import com.flowops.approvals.infrastructure.persistence.TaskJpaEntity;
 import com.flowops.audit.infrastructure.persistence.AuditLogJpaEntity;
 import com.flowops.audit.infrastructure.persistence.RequestEventJpaEntity;
 import com.flowops.audit.infrastructure.persistence.SpringDataAuditLogRepository;
@@ -144,7 +146,7 @@ public class RequestService {
         edit.setUpdatedBy(requester);
         edit = editRepository.save(edit);
 
-        var result = toDetailDto(request, edit, requesterId);
+        var result = toDetailDto(request, edit, actor);
         if (receipt != null) receipts.complete(receipt, request, null, 201, result);
         return result;
     }
@@ -184,7 +186,7 @@ public class RequestService {
         edit.setFormData(formData.toString());
         edit.setUpdatedAt(now.equals(edit.getUpdatedAt()) ? now.plus(1, ChronoUnit.MICROS) : now);
         editRepository.flush();
-        return toDetailDto(request, edit, requesterId);
+        return toDetailDto(request, edit, actor);
     }
 
     @Transactional
@@ -298,7 +300,7 @@ public class RequestService {
 
         editRepository.delete(edit);
         requestRepository.flush();
-        var response = toDetailDto(request, null, requesterId);
+        var response = toDetailDto(request, null, actor);
         receipts.complete(receipt, request, task, 200, response);
         return response;
     }
@@ -372,7 +374,7 @@ public class RequestService {
         auditLogRepository.save(audit);
         editRepository.delete(edit);
         requestRepository.flush();
-        var response = toDetailDto(request, null, requesterId);
+        var response = toDetailDto(request, null, actor);
         receipts.complete(receipt, request, task, 200, response);
         return response;
     }
@@ -434,7 +436,7 @@ public class RequestService {
         auditLogRepository.save(audit);
 
         requestRepository.flush();
-        var response = toDetailDto(request, null, requesterId);
+        var response = toDetailDto(request, null, actor);
         receipts.complete(receipt, request, task, 200, response);
         return response;
     }
@@ -472,13 +474,15 @@ public class RequestService {
         return PageResponse.of(dtos, requestPage.getNumber(), requestPage.getSize(), requestPage.getTotalElements());
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public RequestDetailDto getRequestDetail(Long requestId, Long requesterId) {
-        var request = getReadableRequest(requestId, requesterId);
-        var edit = Objects.equals(request.getRequester().getId(), requesterId)
-                && authorization.currentActor(requesterId).has(RoleCode.ROLE_EMPLOYEE)
+        var actor = authorization.currentActor(requesterId);
+        var request = findRequest(requestId);
+        var pending = currentTasks(request);
+        requireReadable(request, actor, pending);
+        var edit = authorization.canReadWorkingCopy(actor, request.getRequester().getId())
                 ? editRepository.findById(requestId).orElse(null) : null;
-        return toDetailDto(request, edit, requesterId);
+        return toDetailDto(request, edit, actor, pending);
     }
 
     @Transactional(readOnly = true)
@@ -515,39 +519,27 @@ public class RequestService {
         }
         request.setWorkflowVersion(target);
         requestRepository.flush();
-        var result = toDetailDto(request, edit, requesterId);
+        var result = toDetailDto(request, edit, actor);
         if (receipt != null) receipts.complete(receipt, request, null, 200, result);
         return result;
     }
 
-    @Transactional(readOnly = true)
-    public Map<String, Object> getWorkingCopy(Long id, Long callerId) {
-        var request = getReadableRequest(id, callerId);
-        if (!Objects.equals(request.getRequester().getId(), callerId)
-                || !authorization.currentActor(callerId).has(RoleCode.ROLE_EMPLOYEE)) {
-            throw new EntityNotFoundException("Bản nháp", id);
-        }
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public RequestWorkingCopyDto getWorkingCopy(Long id, Long callerId) {
+        var actor = authorization.currentActor(callerId);
+        var request = findRequest(id);
+        authorization.requireWorkingCopyRead(actor, id, request.getRequester().getId());
         var edit = editRepository.findById(id).orElseThrow(() -> new EntityNotFoundException("Bản nháp", id));
-        var result = new LinkedHashMap<String, Object>();
-        result.put("requestId", id.toString());
-        result.put("formData", readFormJson(edit.getFormData()));
-        result.put("requestVersion", request.getLockVersion());
-        result.put("editVersion", edit.getLockVersion());
-        result.put("updatedAt", edit.getUpdatedAt());
-        if (edit.getBaseRevision() != null) {
-            result.put("baseRevisionId", edit.getBaseRevision().getId().toString());
-            result.put("baseRevisionNo", edit.getBaseRevision().getRevisionNo());
-            if (request.getStatus() == RequestStatus.RETURNED) {
-                eventRepository.findFirstByRequestIdAndRevisionIdAndEventTypeOrderByIdDesc(
-                        id, edit.getBaseRevision().getId(), "REQUEST_CHANGES").ifPresent(event -> {
-                    result.put("returnReason", event.getReason());
-                    if (event.getTask() != null) {
-                        result.put("returnedStepName", event.getTask().getWorkflowStep().getStepName());
-                    }
-                });
-            }
-        }
-        return result;
+        var base = edit.getBaseRevision();
+        var returned = base != null && request.getStatus() == RequestStatus.RETURNED
+                ? eventRepository.findFirstByRequestIdAndRevisionIdAndEventTypeOrderByIdDesc(
+                        id, base.getId(), "REQUEST_CHANGES").orElse(null)
+                : null;
+        return new RequestWorkingCopyDto(id.toString(), readFormJson(edit.getFormData()), request.getLockVersion(),
+                edit.getLockVersion(), edit.getUpdatedAt(), base == null ? null : base.getId().toString(),
+                base == null ? null : base.getRevisionNo(), returned == null ? null : returned.getReason(),
+                returned == null || returned.getActor() == null ? null : returned.getActor().getFullName(),
+                returned == null || returned.getTask() == null ? null : returned.getTask().getWorkflowStep().getStepName());
     }
 
     @Transactional(readOnly = true)
@@ -609,31 +601,49 @@ public class RequestService {
 
     public RequestJpaEntity getReadableRequest(Long id, Long callerId) {
         var caller = authorization.currentActor(callerId);
-        var request = requestRepository.findById(id).orElseThrow(() -> new EntityNotFoundException("Hồ sơ", id));
-        boolean submitted = request.getFirstSubmittedAt() != null;
-        if (submitted && permissions.canRead(request, caller)) return request;
-        authorization.requireRequestRead(caller, id, currentReadContext(request, caller));
+        var request = findRequest(id);
+        requireReadable(request, caller, currentTasks(request));
         return request;
+    }
+
+    private RequestJpaEntity findRequest(Long id) {
+        return requestRepository.findById(id).orElseThrow(() -> new EntityNotFoundException("Hồ sơ", id));
+    }
+
+    private void requireReadable(RequestJpaEntity request, ContextualAuthorizationPolicy.Actor caller,
+                                 List<TaskJpaEntity> pending) {
+        if (request.getFirstSubmittedAt() != null && permissions.canRead(request, caller)) return;
+        authorization.requireRequestRead(caller, request.getId(), currentReadContext(request, caller, pending));
     }
 
     public boolean canReadLinkedRequest(Long id, long callerId) {
         var caller = authorization.currentActor(callerId);
         return requestRepository.findById(id).filter(request ->
                 (request.getFirstSubmittedAt() != null && permissions.canRead(request, caller))
-                        || authorization.canReadRequest(caller, currentReadContext(request, caller))).isPresent();
+                        || authorization.canReadRequest(caller, currentReadContext(request, caller, currentTasks(request)))).isPresent();
     }
 
     private ContextualAuthorizationPolicy.RequestContext currentReadContext(
-            RequestJpaEntity request, ContextualAuthorizationPolicy.Actor caller) {
-        var context = taskRepository.findAllByRequestIdAndStatus(request.getId(), TaskStatus.PENDING).stream()
-                .map(task -> new ContextualAuthorizationPolicy.TaskContext(
-                request.getRequester().getId(), task.getAssignee() == null ? null : task.getAssignee().getId(),
-                task.getCandidateGroup() == null ? null : task.getCandidateGroup().getId(),
-                task.getAssignmentState() == com.flowops.approvals.domain.AssignmentState.ASSIGNED,
-                task.getAssignmentState() == com.flowops.approvals.domain.AssignmentState.GROUP_OPEN, true))
+            RequestJpaEntity request, ContextualAuthorizationPolicy.Actor caller, List<TaskJpaEntity> pending) {
+        var context = pending.stream().map(task -> taskContext(request, task))
                 .filter(task -> authorization.canReadTask(caller, task)).findFirst().orElse(null);
         return new ContextualAuthorizationPolicy.RequestContext(
                 request.getRequester().getId(), request.getFirstSubmittedAt() != null, context);
+    }
+
+    private List<TaskJpaEntity> currentTasks(RequestJpaEntity request) {
+        var revision = request.getCurrentRevision();
+        if (request.getStatus() != RequestStatus.PENDING || revision == null) return List.of();
+        return taskRepository.findAllByRequestIdAndStatus(request.getId(), TaskStatus.PENDING).stream()
+                .filter(task -> revision.getId().equals(task.getRevision().getId())).toList();
+    }
+
+    private ContextualAuthorizationPolicy.TaskContext taskContext(RequestJpaEntity request, TaskJpaEntity task) {
+        return new ContextualAuthorizationPolicy.TaskContext(
+                request.getRequester().getId(), task.getAssignee() == null ? null : task.getAssignee().getId(),
+                task.getCandidateGroup() == null ? null : task.getCandidateGroup().getId(),
+                task.getAssignmentState() == AssignmentState.ASSIGNED,
+                task.getAssignmentState() == AssignmentState.GROUP_OPEN, true);
     }
 
     private RequestJpaEntity getOwnedRequest(Long requestId, Long requesterId) {
@@ -653,24 +663,45 @@ public class RequestService {
         return request;
     }
 
-    private RequestDetailDto toDetailDto(RequestJpaEntity req, RequestEditJpaEntity edit, Long callerId) {
+    private RequestDetailDto toDetailDto(RequestJpaEntity req, RequestEditJpaEntity edit,
+                                         ContextualAuthorizationPolicy.Actor actor) {
+        return toDetailDto(req, edit, actor, currentTasks(req));
+    }
+
+    private RequestDetailDto toDetailDto(RequestJpaEntity req, RequestEditJpaEntity edit,
+                                         ContextualAuthorizationPolicy.Actor actor, List<TaskJpaEntity> pending) {
         Object parsedSchema = parseJson(req.getWorkflowVersion().getFormSchema());
         Object parsedRevFormData = req.getCurrentRevision() != null ? readFormJson(req.getCurrentRevision().getFormData()) : null;
         Object parsedWorkingCopy = edit != null ? readFormJson(edit.getFormData()) : null;
 
         List<String> allowedActions = new ArrayList<>();
-        boolean isOwner = Objects.equals(req.getRequester().getId(), callerId);
+        boolean isOwner = authorization.canReadWorkingCopy(actor, req.getRequester().getId());
 
         if (isOwner) {
             if (req.getStatus() == RequestStatus.DRAFT) {
-                allowedActions.addAll(List.of("EDIT", "SUBMIT", "CANCEL", "DELETE"));
+                if (edit != null) {
+                    allowedActions.add("EDIT");
+                    var version = req.getWorkflowVersion();
+                    if (version.getStatus() == VersionStatus.PUBLISHED
+                            && Boolean.TRUE.equals(version.getWorkflowDefinition().getIsActive())) allowedActions.add("SUBMIT");
+                }
+                allowedActions.addAll(List.of("CANCEL", "DELETE"));
             } else if (req.getStatus() == RequestStatus.RETURNED) {
-                allowedActions.addAll(List.of("EDIT", "RESUBMIT", "CANCEL"));
+                if (edit != null) allowedActions.addAll(List.of("EDIT", "RESUBMIT"));
+                allowedActions.add("CANCEL");
             } else if (req.getStatus() == RequestStatus.PENDING) {
                 allowedActions.add("CANCEL");
             }
         }
         allowedActions.add("VIEW");
+        var visibleTasks = isOwner || actor.has(RoleCode.ROLE_ADMIN) ? pending : pending.stream()
+                .filter(task -> authorization.canReadTask(actor, taskContext(req, task))).toList();
+        RequestDetailDto.CurrentTask currentTask = null;
+        if (visibleTasks.size() == 1) {
+            var task = visibleTasks.getFirst();
+            currentTask = new RequestDetailDto.CurrentTask(task.getId().toString(), task.getLockVersion(),
+                    task.getAssignmentState(), task.getDueAt());
+        }
 
         return RequestDetailDto.builder()
                 .id(String.valueOf(req.getId()))
@@ -691,11 +722,12 @@ public class RequestService {
                 .lastSubmittedAt(req.getLastSubmittedAt())
                 .completedAt(req.getCompletedAt())
                 .currentStepName(req.getCurrentStep() == null ? null : req.getCurrentStep().getStepName())
+                .currentTask(currentTask)
                 .activeSteps(execution.activeSteps(req))
                 .modelVersion(req.getWorkflowVersion().getModelVersion())
                 .cancelReason(req.getCancelReason())
                 .requestVersion(req.getLockVersion())
-                .editVersion(edit != null ? edit.getLockVersion() : 0L)
+                .editVersion(edit != null && isOwner ? edit.getLockVersion() : null)
                 .flags(req.getStatus() == RequestStatus.PENDING
                         ? incidentRepository.findAllByRequestIdAndStatus(req.getId(), "OPEN").stream()
                                 .map(incident -> "ASSIGNMENT_REQUIRED".equals(incident.getIncidentType())

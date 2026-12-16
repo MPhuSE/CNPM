@@ -83,7 +83,7 @@ public class RequestController {
     }
 
     @GetMapping("/{id}/edit")
-    public Object getWorkingCopy(@PathVariable Long id) {
+    public RequestWorkingCopyDto getWorkingCopy(@PathVariable Long id) {
         return requestService.getWorkingCopy(id, SecurityUtils.getRequiredCurrentUserId());
     }
 
