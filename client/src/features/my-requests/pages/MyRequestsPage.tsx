@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import {
   ChevronLeft,
   ChevronRight,
+  Eye,
   FileText,
   FilterX,
   Lock,
@@ -26,7 +27,9 @@ import {
 } from '@/shared/ui/Table';
 import { Badge } from '@/shared/ui/Badge';
 import { Button } from '@/shared/ui/Button';
+import { EmptyState3D } from '@/shared/ui/EmptyState3D';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
+import { PageHeader } from '@/shared/ui/PageHeader';
 import { formatDateTime, getRequestStatusMeta } from '@/shared/utils/formatters';
 
 export const MyRequestsPage: React.FC<{ visible?: boolean }> = ({ visible = false }) => {
@@ -97,31 +100,44 @@ export const MyRequestsPage: React.FC<{ visible?: boolean }> = ({ visible = fals
 
   return (
     <div className="h-full flex flex-col space-y-4 overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">{visible ? 'Hồ sơ được xem' : 'Hồ sơ của tôi'}</h1>
-          <p className="text-sm text-gray-500 mt-1">
-            Danh sách hồ sơ thuộc phạm vi tài khoản hiện tại ({user?.fullName || 'Nhân viên'})
-          </p>
-        </div>
-        {canCreate && <Link to="/my-requests/new">
-          <Button className="flex items-center gap-2">
-            <PlusCircle className="w-4 h-4" />
-            Tạo hồ sơ mới
-          </Button>
-        </Link>}
+      <div className="shrink-0">
+        <PageHeader
+          title={visible ? 'Hồ sơ được xem' : 'Hồ sơ của tôi'}
+          subtitle={`Danh sách hồ sơ thuộc phạm vi tài khoản hiện tại (${user?.fullName || 'Nhân viên'})`}
+          icon={
+            visible ? (
+              <Eye className="w-6 h-6" aria-hidden="true" />
+            ) : (
+              <FileText className="w-6 h-6" aria-hidden="true" />
+            )
+          }
+          tone={visible ? 'blue' : 'indigo'}
+          actions={
+            canCreate && (
+              <Link to="/my-requests/new">
+                <Button className="flex items-center gap-2">
+                  <PlusCircle className="w-4 h-4" aria-hidden="true" />
+                  Tạo hồ sơ mới
+                </Button>
+              </Link>
+            )
+          }
+        />
       </div>
 
-      <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden p-5 flex-1 flex flex-col min-h-0">
+      <div className="surface-3d rounded-2xl overflow-hidden p-4 sm:p-5 flex-1 flex flex-col min-h-0">
         {/* Server-driven Filters */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mb-4 items-end shrink-0">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mb-4 items-end shrink-0 pb-4 border-b border-slate-200/75 dark:border-slate-700/70">
           <div>
-            <label htmlFor="filter-status" className="block text-xs font-medium text-gray-600 mb-1">
+            <label
+              htmlFor="filter-status"
+              className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"
+            >
               Trạng thái
             </label>
             <select
               id="filter-status"
-              className="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white"
+              className="w-full text-sm border border-slate-300/90 dark:border-slate-700 rounded-xl px-3 py-2 bg-white/95 dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 inset-recessed focus:outline-none focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500"
               value={statusFilter}
               onChange={(e) => {
                 setStatusFilter(e.target.value);
@@ -138,36 +154,44 @@ export const MyRequestsPage: React.FC<{ visible?: boolean }> = ({ visible = fals
             </select>
           </div>
 
-          {canFilterWorkflow && <div>
-            <label htmlFor="filter-workflow" className="block text-xs font-medium text-gray-600 mb-1">
-              Quy trình
-            </label>
-            <select
-              id="filter-workflow"
-              className="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white"
-              value={workflowFilter}
-              onChange={(e) => {
-                setWorkflowFilter(e.target.value);
-                setPage(0);
-              }}
-            >
-              <option value="">-- Tất cả quy trình --</option>
-              {(availableWorkflows ?? []).map((w) => (
-                <option key={w.id} value={w.code}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
-          </div>}
+          {canFilterWorkflow && (
+            <div>
+              <label
+                htmlFor="filter-workflow"
+                className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"
+              >
+                Quy trình
+              </label>
+              <select
+                id="filter-workflow"
+                className="w-full text-sm border border-slate-300/90 dark:border-slate-700 rounded-xl px-3 py-2 bg-white/95 dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 inset-recessed focus:outline-none focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500"
+                value={workflowFilter}
+                onChange={(e) => {
+                  setWorkflowFilter(e.target.value);
+                  setPage(0);
+                }}
+              >
+                <option value="">-- Tất cả quy trình --</option>
+                {(availableWorkflows ?? []).map((w) => (
+                  <option key={w.id} value={w.code}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div>
-            <label htmlFor="filter-from" className="block text-xs font-medium text-gray-600 mb-1">
+            <label
+              htmlFor="filter-from"
+              className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"
+            >
               Từ ngày
             </label>
             <input
               id="filter-from"
               type="date"
-              className="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white"
+              className="w-full text-sm border border-slate-300/90 dark:border-slate-700 rounded-xl px-3 py-2 bg-white/95 dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 inset-recessed focus:outline-none focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500"
               value={fromDate}
               onChange={(e) => {
                 setFromDate(e.target.value);
@@ -177,13 +201,16 @@ export const MyRequestsPage: React.FC<{ visible?: boolean }> = ({ visible = fals
           </div>
 
           <div>
-            <label htmlFor="filter-to" className="block text-xs font-medium text-gray-600 mb-1">
+            <label
+              htmlFor="filter-to"
+              className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"
+            >
               Đến ngày
             </label>
             <input
               id="filter-to"
               type="date"
-              className="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white"
+              className="w-full text-sm border border-slate-300/90 dark:border-slate-700 rounded-xl px-3 py-2 bg-white/95 dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 inset-recessed focus:outline-none focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500"
               value={toDate}
               onChange={(e) => {
                 setToDate(e.target.value);
@@ -201,19 +228,19 @@ export const MyRequestsPage: React.FC<{ visible?: boolean }> = ({ visible = fals
                 className="flex items-center gap-1.5"
                 onClick={handleResetFilters}
               >
-                <FilterX className="w-3.5 h-3.5" />
+                <FilterX className="w-3.5 h-3.5" aria-hidden="true" />
                 Xóa lọc
               </Button>
             )}
             <Button
               type="button"
-              variant="ghost"
+              variant="secondary"
               size="sm"
               className="flex items-center gap-1.5"
               onClick={() => void refetch()}
               disabled={isFetching}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
               Làm mới
             </Button>
           </div>
@@ -227,26 +254,26 @@ export const MyRequestsPage: React.FC<{ visible?: boolean }> = ({ visible = fals
         ) : isNoAccess ? (
           <div
             data-testid="my-requests-no-access"
-            className="flex-1 flex flex-col items-center justify-center text-center py-12 px-4 rounded-xl bg-rose-50/70 border border-rose-200 space-y-2"
+            className="flex-1 flex flex-col items-center justify-center text-center py-12 px-4 rounded-2xl bg-rose-50/80 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 space-y-2"
           >
-            <Lock className="w-8 h-8 text-rose-500 mx-auto" />
-            <div className="text-sm font-semibold text-rose-900">
+            <Lock className="w-8 h-8 text-rose-500 dark:text-rose-400 mx-auto" />
+            <div className="text-sm font-semibold text-rose-900 dark:text-rose-200">
               Bạn không có quyền truy cập danh sách hồ sơ này (403)
             </div>
-            <p className="text-xs text-rose-700">
+            <p className="text-xs text-rose-700 dark:text-rose-300">
               {apiError?.message || 'Vui lòng kiểm tra lại vai trò tài khoản hoặc đăng nhập lại.'}
             </p>
           </div>
         ) : isError ? (
           <div
             data-testid="my-requests-error"
-            className="flex-1 flex flex-col items-center justify-center text-center py-12 px-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-3"
+            className="flex-1 flex flex-col items-center justify-center text-center py-12 px-4 rounded-2xl bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 space-y-3"
           >
-            <ShieldAlert className="w-8 h-8 text-amber-600 mx-auto" />
-            <div className="text-sm font-semibold text-amber-900">
+            <ShieldAlert className="w-8 h-8 text-amber-600 dark:text-amber-400 mx-auto" />
+            <div className="text-sm font-semibold text-amber-900 dark:text-amber-200">
               Không thể tải danh sách hồ sơ từ máy chủ
             </div>
-            <p className="text-xs text-amber-800">
+            <p className="text-xs text-amber-800 dark:text-amber-300">
               {apiError?.message || 'Đã xảy ra lỗi kết nối. Vui lòng thử lại.'}
             </p>
             <Button variant="outline" size="sm" onClick={() => void refetch()}>
@@ -254,86 +281,104 @@ export const MyRequestsPage: React.FC<{ visible?: boolean }> = ({ visible = fals
             </Button>
           </div>
         ) : !data || data.items.length === 0 ? (
-          <div
-            data-testid="my-requests-empty"
-            className="flex-1 flex flex-col items-center justify-center text-center py-12 text-gray-500 space-y-3"
-          >
-            <FileText className="w-8 h-8 text-gray-300 mx-auto" />
-            <div className="text-sm font-medium text-gray-700">
-              {hasActiveFilters
-                ? 'Không tìm thấy hồ sơ nào khớp với bộ lọc hiện tại.'
-                : visible ? 'Chưa có hồ sơ trong phạm vi bạn được xem.' : 'Bạn chưa có hồ sơ nào. Bấm "Tạo hồ sơ mới" để bắt đầu!'}
-            </div>
-            {hasActiveFilters && (
-              <Button variant="outline" size="sm" onClick={handleResetFilters}>
-                Xóa bộ lọc
-              </Button>
-            )}
+          <div data-testid="my-requests-empty" className="flex-1 flex items-center justify-center">
+            <EmptyState3D
+              variant={hasActiveFilters ? 'search' : 'documents'}
+              className="w-full"
+              title={
+                hasActiveFilters
+                  ? 'Không tìm thấy hồ sơ nào khớp với bộ lọc hiện tại.'
+                  : visible
+                  ? 'Chưa có hồ sơ trong phạm vi bạn được xem.'
+                  : 'Bạn chưa có hồ sơ nào. Bấm "Tạo hồ sơ mới" để bắt đầu!'
+              }
+              action={
+                hasActiveFilters ? (
+                  <Button variant="outline" size="sm" onClick={handleResetFilters}>
+                    Xóa bộ lọc
+                  </Button>
+                ) : canCreate ? (
+                  <Link to="/my-requests/new">
+                    <Button size="sm" className="gap-1.5">
+                      <PlusCircle className="w-4 h-4" aria-hidden="true" />
+                      Tạo hồ sơ mới
+                    </Button>
+                  </Link>
+                ) : undefined
+              }
+            />
           </div>
         ) : (
           <div className="flex-1 flex flex-col min-h-0 gap-3">
             <div className="flex-1 min-h-0 overflow-auto">
               <Table>
-              <TableHead>
-                <TableRow>
-                  <TableHeaderCell>Mã hồ sơ</TableHeaderCell>
-                  <TableHeaderCell>Tiêu đề</TableHeaderCell>
-                  <TableHeaderCell>Quy trình</TableHeaderCell>
-                  <TableHeaderCell>Trạng thái</TableHeaderCell>
-                  <TableHeaderCell>Thời gian gửi đầu</TableHeaderCell>
-                  <TableHeaderCell>Thao tác</TableHeaderCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {data.items.map((req) => {
-                  const meta = getRequestStatusMeta(req.status);
-                  return (
-                    <TableRow key={req.id}>
-                      <TableCell className="font-mono font-medium text-xs text-gray-800">
-                        {req.requestCode || <span className="italic text-gray-400">Chưa cấp mã</span>}
-                      </TableCell>
-                      <TableCell className="font-medium text-gray-900">{req.title}</TableCell>
-                      <TableCell>
-                        <span className="text-xs bg-gray-100 text-gray-700 px-2 py-1 rounded font-medium">
-                          {req.workflowName}
-                          {req.workflowVersionNo ? ` (v${req.workflowVersionNo})` : ''}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <Badge color={meta.color}>{meta.label}</Badge>
-                      </TableCell>
-                      <TableCell className="text-xs text-gray-500">
-                        {formatDateTime(req.firstSubmittedAt)}
-                      </TableCell>
-                      <TableCell>
-                        <Link to={`/my-requests/${req.id}`}>
-                          <Button variant="outline" size="sm">
-                            Chi tiết
-                          </Button>
-                        </Link>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
+                <TableHead>
+                  <TableRow>
+                    <TableHeaderCell>Mã hồ sơ</TableHeaderCell>
+                    <TableHeaderCell>Tiêu đề</TableHeaderCell>
+                    <TableHeaderCell>Quy trình</TableHeaderCell>
+                    <TableHeaderCell>Trạng thái</TableHeaderCell>
+                    <TableHeaderCell>Thời gian gửi đầu</TableHeaderCell>
+                    <TableHeaderCell>Thao tác</TableHeaderCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {data.items.map((req) => {
+                    const meta = getRequestStatusMeta(req.status);
+                    return (
+                      <TableRow key={req.id}>
+                        <TableCell className="font-mono font-medium text-xs text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                          {req.requestCode || (
+                            <span className="italic text-slate-400 dark:text-slate-500">Chưa cấp mã</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="font-semibold text-slate-900 dark:text-slate-100">
+                          {req.title}
+                        </TableCell>
+                        <TableCell>
+                          <span className="inline-flex items-center text-xs bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 px-2.5 py-1 rounded-lg font-medium">
+                            {req.workflowName}
+                            {req.workflowVersionNo ? ` (v${req.workflowVersionNo})` : ''}
+                          </span>
+                        </TableCell>
+                        <TableCell>
+                          <Badge color={meta.color} dot>
+                            {meta.label}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                          {formatDateTime(req.firstSubmittedAt)}
+                        </TableCell>
+                        <TableCell>
+                          <Link to={`/my-requests/${req.id}`}>
+                            <Button variant="outline" size="sm">
+                              Chi tiết
+                            </Button>
+                          </Link>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
               </Table>
             </div>
 
             {/* Pagination Footer */}
             <div
               data-testid="my-requests-pagination"
-              className="shrink-0 flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-100 text-xs text-gray-600"
+              className="shrink-0 flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200/70 dark:border-slate-700/70 text-xs text-slate-600 dark:text-slate-400"
             >
               <div className="flex items-center gap-3">
                 <span>
-                  Tổng cộng <strong>{totalItems}</strong> hồ sơ · Trang{' '}
-                  <strong>{page + 1}</strong> / <strong>{totalPages}</strong>
+                  Tổng cộng <strong className="text-slate-900 dark:text-slate-100">{totalItems}</strong> hồ sơ · Trang{' '}
+                  <strong className="text-slate-900 dark:text-slate-100">{page + 1}</strong> /{' '}
+                  <strong className="text-slate-900 dark:text-slate-100">{totalPages}</strong>
                 </span>
                 <label className="inline-flex items-center gap-1.5">
                   <span>Hiển thị</span>
                   <select
                     aria-label="Số dòng mỗi trang"
-                    className="border border-gray-300 rounded px-2 py-1 bg-white text-xs"
+                    className="border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs"
                     value={size}
                     onChange={(e) => {
                       setSize(Number(e.target.value));
@@ -356,7 +401,7 @@ export const MyRequestsPage: React.FC<{ visible?: boolean }> = ({ visible = fals
                   onClick={() => setPage((p) => Math.max(0, p - 1))}
                   className="flex items-center gap-1"
                 >
-                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
                   Trang trước
                 </Button>
                 <Button
@@ -368,7 +413,7 @@ export const MyRequestsPage: React.FC<{ visible?: boolean }> = ({ visible = fals
                   className="flex items-center gap-1"
                 >
                   Trang sau
-                  <ChevronRight className="w-3.5 h-3.5" />
+                  <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </Button>
               </div>
             </div>
