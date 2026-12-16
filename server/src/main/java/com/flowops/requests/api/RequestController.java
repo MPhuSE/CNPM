@@ -2,6 +2,7 @@ package com.flowops.requests.api;
 
 import com.flowops.requests.api.dto.*;
 import com.flowops.requests.application.RequestService;
+import com.flowops.requests.domain.RequestListMode;
 import com.flowops.requests.domain.RequestStatus;
 import com.flowops.workflowconfig.domain.WorkflowKind;
 import com.flowops.shared.application.dto.PageResponse;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.UUID;
 import java.time.LocalDate;
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/requests")
@@ -28,18 +30,19 @@ public class RequestController {
     private final RequestService requestService;
 
     @GetMapping
-    @Operation(summary = "Lấy danh sách hồ sơ của người dùng hiện tại")
-    public ResponseEntity<PageResponse<RequestSummaryDto>> getMyRequests(
+    @Operation(summary = "Lấy danh sách hồ sơ trong phạm vi được phép")
+    public ResponseEntity<PageResponse<RequestSummaryDto>> getRequests(
             @RequestParam(required = false) RequestStatus status,
             @RequestParam(required = false) String workflow,
             @RequestParam(required = false) WorkflowKind kind,
+            @RequestParam(defaultValue = "MINE") RequestListMode scope,
             @RequestParam(required = false) LocalDate from,
             @RequestParam(required = false) LocalDate to,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
         Long requesterId = SecurityUtils.getRequiredCurrentUserId();
-        return ResponseEntity.ok(requestService.getMyRequests(requesterId, status, workflow, from, to, page, size, kind));
+        return ResponseEntity.ok(requestService.getRequests(requesterId, status, workflow, from, to, page, size, kind, scope));
     }
 
     @GetMapping("/{id}")
@@ -57,24 +60,42 @@ public class RequestController {
         return ResponseEntity.status(HttpStatus.CREATED).body(requestService.createDraft(request, requesterId, key));
     }
 
-    @PatchMapping({"/{id}/draft", "/{id}/edit"})
+    @PatchMapping("/{id}/draft")
     @Operation(summary = "Cập nhật bản nháp hồ sơ")
     public ResponseEntity<RequestDetailDto> updateDraft(
             @PathVariable Long id,
-            @RequestBody UpdateDraftDto dto
+            @Valid @RequestBody UpdateDraftDto dto
     ) {
         Long requesterId = SecurityUtils.getRequiredCurrentUserId();
         return ResponseEntity.ok(requestService.updateDraft(id, dto, requesterId));
     }
 
+    @PatchMapping("/{id}/edit")
+    @Operation(summary = "Lưu bản bổ sung của hồ sơ bị trả lại")
+    public RequestDetailDto updateReturned(@PathVariable Long id, @Valid @RequestBody UpdateDraftDto dto) {
+        return requestService.updateReturned(id, dto, SecurityUtils.getRequiredCurrentUserId());
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Xóa nháp chưa từng gửi")
+    public void deleteDraft(@PathVariable Long id, @Valid @RequestBody DeleteDraftDto dto) {
+        requestService.deleteDraft(id, dto, SecurityUtils.getRequiredCurrentUserId());
+    }
+
     @GetMapping("/{id}/edit")
-    public Object getWorkingCopy(@PathVariable Long id) {
+    public RequestWorkingCopyDto getWorkingCopy(@PathVariable Long id) {
         return requestService.getWorkingCopy(id, SecurityUtils.getRequiredCurrentUserId());
     }
 
-    @GetMapping({"/{id}/revisions", "/{id}/revisions/{revisionId}"})
-    public Object getRevisions(@PathVariable Long id, @PathVariable(required = false) Long revisionId) {
-        return requestService.getRevisions(id, revisionId, SecurityUtils.getRequiredCurrentUserId());
+    @GetMapping("/{id}/revisions")
+    public List<RequestRevisionDto.Summary> getRevisions(@PathVariable Long id) {
+        return requestService.getRevisions(id, SecurityUtils.getRequiredCurrentUserId());
+    }
+
+    @GetMapping("/{id}/revisions/{revisionId}")
+    public RequestRevisionDto.Detail getRevisionDetail(@PathVariable Long id, @PathVariable Long revisionId) {
+        return requestService.getRevisionDetail(id, revisionId, SecurityUtils.getRequiredCurrentUserId());
     }
 
     @GetMapping("/{id}/timeline")

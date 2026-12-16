@@ -1,0 +1,717 @@
+{
+  "info": {
+    "name": "FlowOps SCRUM-18 Request API",
+    "description": "Run in collection order on an isolated test database. Set baseUrl, workflowVersionId and the three bearer tokens in a private Postman environment. The collection creates and submits a synthetic Procurement request and deletes a disposable draft. The submitted request stays in the test database as evidence.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "",
+      "description": "Base URL of an isolated FlowOps test deployment"
+    },
+    {
+      "key": "workflowVersionId",
+      "value": "",
+      "description": "Published PROCUREMENT version with the seed form schema"
+    },
+    {
+      "key": "employeeToken",
+      "value": "",
+      "description": "Active Employee session with a valid Procurement assignment fixture"
+    },
+    {
+      "key": "adminToken",
+      "value": "",
+      "description": "Active Admin bearer token"
+    },
+    {
+      "key": "foreignToken",
+      "value": "",
+      "description": "Active user without visibility on the Employee draft or submitted fixture"
+    }
+  ],
+  "item": [
+    {
+      "name": "SCRUM-93 Create disposable draft",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{createKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"workflowVersionId\":\"{{workflowVersionId}}\",\"title\":\"{{draftTitle}}\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const id = pm.variables.replaceIn(\"{{$guid}}\");",
+              "pm.collectionVariables.set(\"createKey\", id);",
+              "pm.collectionVariables.set(\"draftTitle\", \"SCRUM-18 Postman \" + id);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+              "const draft = pm.response.json();",
+              "pm.test(\"Draft has no code or submitted revision\", () => {",
+              "  pm.expect(draft.status).to.eql(\"DRAFT\");",
+              "  pm.expect(draft.requestCode).to.be.null;",
+              "  pm.expect(draft.currentRevisionId).to.be.null;",
+              "  pm.expect(draft.currentTask).to.be.null;",
+              "});",
+              "pm.collectionVariables.set(\"draftId\", draft.id);",
+              "pm.collectionVariables.set(\"requestVersion\", draft.requestVersion);",
+              "pm.collectionVariables.set(\"editVersion\", draft.editVersion);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-93 Other actor cannot read draft",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{foreignToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{draftId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-93 Save partial form",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{draftId}}/draft",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{requestVersion}},\"editVersion\":{{editVersion}},\"formData\":{\"item\":\"Postman fixture\"}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const saved = pm.response.json();",
+              "pm.test(\"The root and working-copy versions increased\", () => {",
+              "  pm.expect(saved.requestVersion).to.be.above(Number(pm.collectionVariables.get(\"requestVersion\")));",
+              "  pm.expect(saved.editVersion).to.be.above(Number(pm.collectionVariables.get(\"editVersion\")));",
+              "});",
+              "pm.collectionVariables.set(\"staleVersion\", pm.collectionVariables.get(\"requestVersion\"));",
+              "pm.collectionVariables.set(\"requestVersion\", saved.requestVersion);",
+              "pm.collectionVariables.set(\"editVersion\", saved.editVersion);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-94 Reject incomplete persisted form",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{submitKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{draftId}}/submit",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{requestVersion}},\"editVersion\":{{editVersion}}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set(\"submitKey\", pm.variables.replaceIn(\"{{$guid}}\"));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 422\", () => pm.response.to.have.status(422));",
+              "pm.test(\"Field-level validation details\", () => pm.expect(pm.response.json().details).to.be.an(\"array\").that.is.not.empty);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-93 Reject stale draft deletion",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{draftId}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{staleVersion}}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-93 Delete latest draft",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{draftId}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{requestVersion}}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));",
+              "pm.test(\"No response body\", () => pm.expect(pm.response.text()).to.eql(\"\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-93 Identical create retry for deleted draft",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{createKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"workflowVersionId\":\"{{workflowVersionId}}\",\"title\":\"{{draftTitle}}\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-93 Create key still detects different input",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{createKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"workflowVersionId\":\"{{workflowVersionId}}\",\"title\":\"{{draftTitle}} (changed)\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+              "pm.test(\"Key mismatch\", () => pm.expect(pm.response.json().code).to.eql(\"IDEMPOTENCY_KEY_REUSED\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-94 Create submission fixture",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{createKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"workflowVersionId\":\"{{workflowVersionId}}\",\"title\":\"{{draftTitle}}\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const id = pm.variables.replaceIn(\"{{$guid}}\");",
+              "pm.collectionVariables.set(\"createKey\", id);",
+              "pm.collectionVariables.set(\"draftTitle\", \"SCRUM-18 Postman \" + id);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+              "const draft = pm.response.json();",
+              "pm.test(\"Draft has no code or submitted revision\", () => {",
+              "  pm.expect(draft.status).to.eql(\"DRAFT\");",
+              "  pm.expect(draft.requestCode).to.be.null;",
+              "  pm.expect(draft.currentRevisionId).to.be.null;",
+              "  pm.expect(draft.currentTask).to.be.null;",
+              "});",
+              "pm.collectionVariables.set(\"draftId\", draft.id);",
+              "pm.collectionVariables.set(\"requestVersion\", draft.requestVersion);",
+              "pm.collectionVariables.set(\"editVersion\", draft.editVersion);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-94 Save valid HTTPS reference",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{draftId}}/draft",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{requestVersion}},\"editVersion\":{{editVersion}},\"formData\":{\"item\":\"Postman fixture\",\"quantity\":1,\"amount\":\"5000000\",\"receiptUrl\":\"https://example.invalid/receipt\"}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const saved = pm.response.json();",
+              "pm.test(\"The root and working-copy versions increased\", () => {",
+              "  pm.expect(saved.requestVersion).to.be.above(Number(pm.collectionVariables.get(\"requestVersion\")));",
+              "  pm.expect(saved.editVersion).to.be.above(Number(pm.collectionVariables.get(\"editVersion\")));",
+              "});",
+              "pm.collectionVariables.set(\"staleVersion\", pm.collectionVariables.get(\"requestVersion\"));",
+              "pm.collectionVariables.set(\"requestVersion\", saved.requestVersion);",
+              "pm.collectionVariables.set(\"editVersion\", saved.editVersion);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-94 Submit persisted form",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{submitKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{draftId}}/submit",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{requestVersion}},\"editVersion\":{{editVersion}}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set(\"submitKey\", pm.variables.replaceIn(\"{{$guid}}\"));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const submitted = pm.response.json();",
+              "pm.test(\"First submitted revision and HTTPS reference\", () => {",
+              "  pm.expect(submitted.currentRevisionNo).to.eql(1);",
+              "  pm.expect(submitted.requestCode).to.be.a(\"string\").that.is.not.empty;",
+              "  pm.expect(submitted.formData.receiptUrl).to.eql(\"https://example.invalid/receipt\");",
+              "});",
+              "pm.collectionVariables.set(\"revisionId\", submitted.currentRevisionId);",
+              "pm.collectionVariables.set(\"submitResponse\", JSON.stringify(submitted));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-94 Retry exact submit command",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{submitKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{draftId}}/submit",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{requestVersion}},\"editVersion\":{{editVersion}}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Same original response\", () => pm.expect(pm.response.json()).to.deep.eql(JSON.parse(pm.collectionVariables.get(\"submitResponse\"))));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-95 Default own list and page shape",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests?workflow=PROCUREMENT"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const page = pm.response.json();",
+              "pm.test(\"First page uses size 20 and reports a scoped total\", () => {",
+              "  pm.expect(page.size).to.eql(20);",
+              "  pm.expect(page.items.length).to.be.at.most(20);",
+              "  pm.expect(page.total).to.be.at.least(page.items.length);",
+              "  pm.expect(page.items.map(item => item.id)).to.include(pm.collectionVariables.get(\"draftId\"));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-95 Admin visible submitted list",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests?workflow=PROCUREMENT&scope=VISIBLE"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Admin sees submitted fixture\", () => pm.expect(pm.response.json().items.map(item => item.id)).to.include(pm.collectionVariables.get(\"draftId\")));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-95 Read revision snapshot",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{draftId}}/revisions/{{revisionId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Pinned schema and stored provenance\", () => {",
+              "  const revision = pm.response.json();",
+              "  pm.expect(revision.id).to.eql(pm.collectionVariables.get(\"revisionId\"));",
+              "  pm.expect(revision.formSchema.fields).to.be.an(\"array\");",
+              "  pm.expect(revision.effectiveApprovals).to.be.an(\"array\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-95 Other actor cannot read revision",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{foreignToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{draftId}}/revisions/{{revisionId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-95 Admin cannot read the working copy",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{draftId}}/edit"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -19,4 +19,13 @@ public interface SpringDataCommandReceiptRepository extends JpaRepository<Comman
             ON CONFLICT (actor_id, command_type, client_key) DO NOTHING
             """, nativeQuery = true)
     int reserve(Long actorId, String commandType, UUID clientKey, String payloadHash);
+
+    @Modifying
+    @Query(value = """
+            UPDATE command_receipts
+            SET request_id = NULL, response_code = 404, response_body = '{"draftDeleted":true}'
+            WHERE request_id = :requestId AND command_type IN ('CREATE_DRAFT', 'MIGRATE_DRAFT')
+              AND completed_at IS NOT NULL
+            """, nativeQuery = true)
+    void tombstoneDraftReceipts(long requestId);
 }

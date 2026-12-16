@@ -109,16 +109,28 @@ public class ContextualAuthorizationPolicy {
     }
 
     public boolean canReadWorkingCopy(Actor actor, RequestContext request) {
-        return actor.has(RoleCode.ROLE_EMPLOYEE) && actor.id() == request.requesterId();
+        return canReadWorkingCopy(actor, request.requesterId());
     }
 
     public void requireRequestRead(Actor actor, long requestId, RequestContext request) {
         if (!canReadRequest(actor, request)) hide(actor, "REQUEST", requestId, Operation.REQUEST_READ);
     }
 
+    public void requireWorkingCopyRead(Actor actor, long requestId, long requesterId) {
+        if (!canReadWorkingCopy(actor, requesterId)) hide(actor, "REQUEST", requestId, Operation.REQUEST_READ);
+    }
+
+    public boolean canReadWorkingCopy(Actor actor, long requesterId) {
+        return actor.has(RoleCode.ROLE_EMPLOYEE) && actor.id() == requesterId;
+    }
+
     public void requireEmployeeOwner(Actor actor, long requestId, long ownerId) {
         if (!actor.has(RoleCode.ROLE_EMPLOYEE) || actor.id() != ownerId)
             deny(actor, "REQUEST", String.valueOf(requestId), Operation.REQUEST_WRITE);
+    }
+
+    public void requireDraftCreate(Actor actor) {
+        requireRole(actor, RoleCode.ROLE_EMPLOYEE, "REQUEST", "CREATE", Operation.REQUEST_WRITE);
     }
 
     public boolean canReadTask(Actor actor, TaskContext task) {

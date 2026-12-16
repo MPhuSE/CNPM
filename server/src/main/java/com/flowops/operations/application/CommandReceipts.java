@@ -7,6 +7,7 @@ import com.flowops.operations.infrastructure.persistence.CommandReceiptJpaEntity
 import com.flowops.operations.infrastructure.persistence.SpringDataCommandReceiptRepository;
 import com.flowops.requests.infrastructure.persistence.RequestJpaEntity;
 import com.flowops.shared.domain.ConcurrencyConflictException;
+import com.flowops.shared.domain.EntityNotFoundException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -65,8 +66,19 @@ public class CommandReceipts {
             if (row.getCompletedAt() == null || row.getResponseCode() == null || row.getResponseBody() == null) {
                 throw new IllegalStateException("Incomplete command receipt");
             }
+            if (isDeletedDraft()) throw new EntityNotFoundException("nháp", "đã xóa");
             return true;
         }
+
+        public boolean isDeletedDraft() {
+            return !inserted && ("CREATE_DRAFT".equals(row.getCommandType()) || "MIGRATE_DRAFT".equals(row.getCommandType()))
+                    && Integer.valueOf(404).equals(row.getResponseCode()) && row.getRequest() == null;
+        }
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void tombstoneDraftReceipts(long requestId) {
+        repository.tombstoneDraftReceipts(requestId);
     }
 
     public <T> T response(Reservation receipt, Class<T> type) {

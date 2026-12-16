@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: FlowOps API
   version: 1.0.0
-  description: Authentication, organization, contextual authorization, workflow configuration and first submission contracts.
+  description: Authentication, organization, contextual authorization, workflow configuration and request lifecycle contracts.
 servers:
   - url: /
 components:
@@ -258,6 +258,149 @@ components:
             handoff: { $ref: '#/components/schemas/WorkflowHandoffConfig' }
             status: { $ref: '#/components/schemas/WorkflowVersionStatus' }
             publishedAt: { type: string, format: date-time, nullable: true }
+    RequestStatus:
+      type: string
+      enum: [DRAFT, PENDING, RETURNED, APPROVED, REJECTED, CANCELLED]
+    RequestVersion:
+      type: integer
+      format: int64
+      minimum: 0
+    RequestVersions:
+      type: object
+      required: [requestVersion, editVersion]
+      properties:
+        requestVersion: { $ref: '#/components/schemas/RequestVersion' }
+        editVersion: { $ref: '#/components/schemas/RequestVersion' }
+    SaveRequestWorkingCopy:
+      allOf:
+        - $ref: '#/components/schemas/RequestVersions'
+        - type: object
+          required: [formData]
+          properties:
+            formData: { type: object, additionalProperties: true }
+    RequestSummary:
+      type: object
+      properties:
+        id: { type: string }
+        requestCode: { type: string, nullable: true }
+        workflowName: { type: string }
+        workflowCode: { type: string }
+        workflowVersionNo: { type: integer }
+        title: { type: string }
+        status: { $ref: '#/components/schemas/RequestStatus' }
+        requesterName: { type: string }
+        firstSubmittedAt: { type: string, format: date-time, nullable: true }
+        lastSubmittedAt: { type: string, format: date-time, nullable: true }
+        completedAt: { type: string, format: date-time, nullable: true }
+        flags: { type: array, items: { type: string } }
+    RequestPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/RequestSummary' } }
+        page: { type: integer, minimum: 0 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, format: int64, minimum: 0 }
+    RequestCurrentTask:
+      type: object
+      nullable: true
+      properties:
+        id: { type: string }
+        taskVersion: { $ref: '#/components/schemas/RequestVersion' }
+        assignmentState: { type: string, enum: [ASSIGNED, GROUP_OPEN, NEEDS_ASSIGNMENT] }
+        dueAt: { type: string, format: date-time, nullable: true }
+    RequestDetail:
+      type: object
+      properties:
+        id: { type: string }
+        requestCode: { type: string, nullable: true }
+        workflowVersionId: { type: string }
+        workflowName: { type: string }
+        workflowKind: { $ref: '#/components/schemas/WorkflowKind' }
+        formSchema: { $ref: '#/components/schemas/WorkflowFormSchema' }
+        requesterId: { type: string }
+        requesterName: { type: string }
+        title: { type: string }
+        status: { $ref: '#/components/schemas/RequestStatus' }
+        currentRevisionId: { type: string, nullable: true }
+        currentRevisionNo: { type: integer, nullable: true }
+        formData: { type: object, nullable: true, additionalProperties: true }
+        workingCopyData:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: Visible to the current Employee owner only.
+        firstSubmittedAt: { type: string, format: date-time, nullable: true }
+        lastSubmittedAt: { type: string, format: date-time, nullable: true }
+        completedAt: { type: string, format: date-time, nullable: true }
+        currentStepName: { type: string, nullable: true }
+        currentTask: { $ref: '#/components/schemas/RequestCurrentTask' }
+        activeSteps:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              stepKey: { type: string }
+              name: { type: string }
+              kind: { type: string }
+              dueAt: { type: string, format: date-time, nullable: true }
+              childRequestId: { type: string, nullable: true }
+        modelVersion: { type: integer, enum: [1, 2] }
+        cancelReason: { type: string, nullable: true }
+        requestVersion: { $ref: '#/components/schemas/RequestVersion' }
+        editVersion:
+          type: integer
+          format: int64
+          description: Included only while the Employee owner has a working copy.
+        flags: { type: array, items: { type: string } }
+        allowedActions:
+          type: array
+          items: { type: string, enum: [VIEW, EDIT, SUBMIT, CANCEL, DELETE, RESUBMIT] }
+    RequestWorkingCopy:
+      allOf:
+        - $ref: '#/components/schemas/RequestVersions'
+        - type: object
+          properties:
+            requestId: { type: string }
+            formData: { type: object, additionalProperties: true }
+            updatedAt: { type: string, format: date-time }
+            baseRevisionId: { type: string }
+            baseRevisionNo: { type: integer }
+            returnReason: { type: string, nullable: true }
+            returnedByName: { type: string }
+            returnedStepName: { type: string }
+    RequestRevisionSummary:
+      type: object
+      properties:
+        id: { type: string }
+        requestId: { type: string }
+        revisionNo: { type: integer }
+        submittedAt: { type: string, format: date-time }
+        submittedByName: { type: string }
+        changedFields: { type: array, items: { type: string } }
+        restartRequired: { type: boolean }
+        resumeStepId: { type: string }
+        resumeStepKey: { type: string }
+        resumeStepName: { type: string }
+    RequestRevisionDetail:
+      allOf:
+        - $ref: '#/components/schemas/RequestRevisionSummary'
+        - type: object
+          properties:
+            formData: { type: object, additionalProperties: true }
+            formSchema: { $ref: '#/components/schemas/WorkflowFormSchema' }
+            effectiveApprovals:
+              type: array
+              items:
+                type: object
+                properties:
+                  workflowStepId: { type: string }
+                  stepKey: { type: string }
+                  stepName: { type: string }
+                  sourceTaskId: { type: string }
+                  isInherited: { type: boolean }
+                  createdAt: { type: string, format: date-time }
     WorkflowKind:
       type: string
       enum: [REQUEST, WORKFLOW]
@@ -525,66 +668,32 @@ paths:
   /api/v1/requests/{id}/submit:
     post:
       summary: Submit a draft for approval
-      description: Replay the original response for the same authenticated actor, key, request ID and input versions.
-      security:
-        - bearerAuth: []
+      description: Validates the DB working copy against the pinned schema. Form URLs must be HTTPS without credentials. Replays the original response for the same actor, key, request ID and versions. If assignment is unavailable the request remains pending and an incident is recorded.
+      security: [{ bearerAuth: [] }]
       parameters:
-        - name: id
-          in: path
-          required: true
-          schema: { type: integer, format: int64 }
-        - name: Idempotency-Key
-          in: header
-          required: true
-          schema: { type: string, format: uuid }
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [requestVersion, editVersion]
-              properties:
-                requestVersion: { type: integer, format: int64, minimum: 0 }
-                editVersion: { type: integer, format: int64, minimum: 0 }
+            schema: { $ref: '#/components/schemas/RequestVersions' }
       responses:
         '200':
-          description: Submitted request detail. The request is PENDING even when no eligible assignee exists.
+          description: First submitted revision with current workflow state
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  id: { type: string }
-                  requestCode: { type: string }
-                  workflowVersionId: { type: string }
-                  workflowName: { type: string }
-                  formSchema: { type: object }
-                  requesterId: { type: string }
-                  requesterName: { type: string }
-                  title: { type: string }
-                  status: { type: string, enum: [PENDING] }
-                  currentRevisionId: { type: string }
-                  currentRevisionNo: { type: integer, enum: [1] }
-                  formData: { type: object }
-                  workingCopyData: { type: object, nullable: true }
-                  firstSubmittedAt: { type: string, format: date-time }
-                  lastSubmittedAt: { type: string, format: date-time }
-                  cancelReason: { type: string, nullable: true }
-                  requestVersion: { type: integer, format: int64 }
-                  editVersion: { type: integer, format: int64 }
-                  flags: { type: array, items: { type: string } }
-                  allowedActions: { type: array, items: { type: string } }
+              schema: { $ref: '#/components/schemas/RequestDetail' }
         '400': { description: Missing or invalid key or input versions }
-        '401': { description: Authentication required }
-        '403': { description: The caller is not the active employee who owns the request }
-        '404': { description: Request not found }
-        '409':
-          description: Stale request or edit version, workflow closed for submissions, or key reused with different input.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+        '409': { $ref: '#/components/responses/ContextConflict' }
+        '422':
+          description: Invalid persisted form, missing working copy or invalid routing
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
-        '422': { description: Invalid form, missing working copy or invalid start step }
   /api/v1/users:
     get:
       summary: List users (Admin)
@@ -762,48 +871,211 @@ paths:
   /api/v1/requests:
     get:
       summary: List requests in the caller's current authorization scope
-      description: Employee-owned requests, all submitted requests for Admin, and submitted requests with a currently eligible Approver task. Apply the same DB predicate to page and count; no historical approval grant. Request owner integration pending.
-      x-flowops-integration: pending-request-owner
+      description: MINE lists own requests for an Employee. VISIBLE also includes submitted requests for Admin and submitted requests with a currently eligible Approver task. The same visibility predicate applies to page content and total. Followers and workflow or stage managers have dedicated views.
       security: [{ bearerAuth: [] }]
       parameters:
+        - { name: scope, in: query, schema: { type: string, enum: [MINE, VISIBLE], default: MINE } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/RequestStatus' } }
+        - { name: workflow, in: query, schema: { type: string } }
         - { name: kind, in: query, schema: { $ref: '#/components/schemas/WorkflowKind' } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
       responses:
-        '200': { description: Permission-filtered request page }
+        '200':
+          description: Permission-filtered request page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestPage' }
+        '400': { description: Invalid filter value }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       summary: Create an Employee-owned draft
-      description: Active ROLE_EMPLOYEE required, including for an Admin creating their own request. Request owner integration pending.
-      x-flowops-integration: pending-request-owner
+      description: Creates a draft and empty working copy. The request code, submitted revision and task are assigned during submission.
       security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: Idempotency-Key, in: header, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workflowVersionId, title]
+              properties:
+                workflowVersionId: { type: string, pattern: '^[0-9]{1,19}$' }
+                title: { type: string, minLength: 1, maxLength: 250 }
       responses:
-        '201': { description: Created draft }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-  /api/v1/requests/{id}:
-    get:
-      summary: Read a request visible under current policy
-      description: Employee owner may read any own request and its working copy. Admin may read requests submitted at least once, never another user's draft or working copy. Approver may read a submitted request only through a currently eligible pending task; no working copy. Out-of-scope detail is hidden as 404. Request owner integration pending.
-      x-flowops-integration: pending-request-owner
-      security: [{ bearerAuth: [] }]
-      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
-      responses:
-        '200': { description: Redacted detail under current permission }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '404': { $ref: '#/components/responses/ContextNotFound' }
-  /api/v1/requests/{id}/draft:
-    patch:
-      summary: Update the Employee owner's draft
-      description: Active ROLE_EMPLOYEE and current ownership required before state/version checks. Request owner integration pending.
-      x-flowops-integration: pending-request-owner
-      security: [{ bearerAuth: [] }]
-      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
-      responses:
-        '200': { description: Updated draft }
+        '201':
+          description: Created draft or replay of the original response
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestDetail' }
+        '400': { description: Invalid request body or idempotency key }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/ContextNotFound' }
         '409': { $ref: '#/components/responses/ContextConflict' }
+        '422': { description: Selected workflow version does not accept new drafts }
+  /api/v1/requests/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+    get:
+      summary: Read a request visible under current policy
+      description: A working copy is available only to the Employee owner. Eligible Approvers, Admin and current V2 grants can expose submitted requests. currentTask is populated for a single visible current task. For parallel workflow progress, read activeSteps.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Detail under current permission
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+    delete:
+      summary: Delete an unsubmitted draft owned by the Employee caller
+      description: Deletes only a DRAFT that has never been submitted. Any linked create or migration receipt keeps its key and fingerprint. A same-input retry of such a command receives 404.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestVersion]
+              properties:
+                requestVersion: { $ref: '#/components/schemas/RequestVersion' }
+      responses:
+        '204': { description: Draft and working copy deleted }
+        '400': { description: Missing or invalid request version }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+        '409': { $ref: '#/components/responses/ContextConflict' }
+  /api/v1/requests/{id}/draft:
+    patch:
+      summary: Update the Employee owner's draft
+      description: Checks both versions. Missing required form fields are allowed until submit. Every successful save increments the request and edit versions.
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/SaveRequestWorkingCopy'
+                - type: object
+                  properties:
+                    title: { type: string, maxLength: 250 }
+      responses:
+        '200':
+          description: Updated draft with fresh versions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestDetail' }
+        '400': { description: Missing or invalid versions or form data }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+        '409': { $ref: '#/components/responses/ContextConflict' }
+        '422': { description: A submitted field does not match the pinned form schema }
+  /api/v1/requests/{id}/draft-version:
+    post:
+      summary: Confirm moving a draft to a version that accepts requests
+      description: Requires the pinned version to be closed. The target must be published in the same active workflow. The saved form data is preserved and is checked against the new schema on subsequent save or submit.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: Idempotency-Key, in: header, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/RequestVersions'
+                - type: object
+                  required: [targetVersionId]
+                  properties:
+                    targetVersionId:
+                      oneOf:
+                        - { type: integer, format: int64, minimum: 1 }
+                        - { type: string, pattern: '^[0-9]{1,19}$' }
+      responses:
+        '200':
+          description: Draft pinned to the target version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestDetail' }
+        '400': { description: Invalid command body or idempotency key }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+        '409': { $ref: '#/components/responses/ContextConflict' }
+  /api/v1/requests/{id}/edit:
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+    get:
+      summary: Read the Employee owner's working copy
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Working copy with current versions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestWorkingCopy' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+    patch:
+      summary: Edit the Employee owner's returned request
+      description: Applies only to a RETURNED working copy and accepts form data and both versions. The submitted title and revisions are immutable for this command.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SaveRequestWorkingCopy' }
+      responses:
+        '200':
+          description: Updated working copy details
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestDetail' }
+        '400': { description: Invalid input }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+        '409': { $ref: '#/components/responses/ContextConflict' }
+        '422': { description: Form data fails validation or a title change was submitted }
+  /api/v1/requests/{id}/revisions:
+    get:
+      summary: List submitted revisions of a request visible under current policy
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      responses:
+        '200':
+          description: Revision metadata in descending revision order
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/RequestRevisionSummary' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
+  /api/v1/requests/{id}/revisions/{revisionId}:
+    get:
+      summary: Read a submitted revision snapshot and its stored approval provenance
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: revisionId, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '200':
+          description: Revision form data, pinned schema and recorded effective approvals
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestRevisionDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/ContextNotFound' }
   /api/v1/requests/{id}/resubmit:
     post:
       summary: Resubmit the Employee owner's returned request
