@@ -36,11 +36,13 @@ import com.flowops.workflowconfig.infrastructure.persistence.SpringDataWorkflowD
 import com.flowops.operations.application.CommandReceipts;
 import com.flowops.organization.application.ContextualAuthorizationPolicy;
 import com.flowops.shared.domain.ConcurrencyConflictException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -106,7 +108,11 @@ public class RequestService {
         var requester = userRepository.getReferenceById(requesterId);
         Long versionId = Long.valueOf(req.getWorkflowVersionId());
         var receipt = key == null ? null : receipts.begin(requesterId, "CREATE_DRAFT", key, versionId, req.getTitle());
-        if (receipt != null && receipt.replay()) return receipts.response(receipt, RequestDetailDto.class);
+        if (receipt != null && receipt.replay()) {
+            // Hold the request lock until the replay commits. DELETE uses the same lock.
+            lockOwnedRequest(receipt.row().getRequest().getId(), actor);
+            return receipts.response(receipt, RequestDetailDto.class);
+        }
 
         Long definitionId = versionRepository.findDefinitionId(versionId)
                 .orElseThrow(() -> new EntityNotFoundException("Phiên bản quy trình", versionId));
@@ -179,6 +185,34 @@ public class RequestService {
         return toDetailDto(request, edit, requesterId);
     }
 
+    @Transactional
+    public void deleteDraft(Long requestId, DeleteDraftDto dto, Long requesterId) {
+        var actor = authorization.lockForCommand(requesterId);
+        var request = lockOwnedRequest(requestId, actor);
+        if (request.getStatus() != RequestStatus.DRAFT || request.getFirstSubmittedAt() != null
+                || !Objects.equals(dto.requestVersion(), request.getLockVersion())) {
+            throw new ConcurrencyConflictException("REQUEST_STALE", "Hồ sơ đã thay đổi hoặc đã được gửi");
+        }
+        editRepository.findById(requestId).ifPresent(editRepository::delete);
+        receipts.tombstoneDraftReceipts(requestId);
+        try {
+            if (requestRepository.deleteUnsubmittedDraft(requestId, dto.requestVersion()) != 1) {
+                throw new ConcurrencyConflictException("REQUEST_STALE", "Hồ sơ đã thay đổi");
+            }
+        } catch (DataIntegrityViolationException ex) {
+            if (ex.getMostSpecificCause() instanceof SQLException sql && "23503".equals(sql.getSQLState())) {
+                throw new ConcurrencyConflictException("DRAFT_HAS_DEPENDENCIES", "Nháp đang được dữ liệu khác tham chiếu");
+            }
+            throw ex;
+        }
+        var audit = new AuditLogJpaEntity();
+        audit.setEventKey(UUID.randomUUID());
+        audit.setActor(userRepository.getReferenceById(requesterId));
+        audit.setAction("REQUEST_DRAFT_DELETED");
+        audit.setEntityType("REQUEST");
+        audit.setEntityId(requestId.toString());
+        auditLogRepository.save(audit);
+    }
     @Transactional
     public RequestDetailDto submitRequest(Long requestId, SubmitRequestDto dto, Long requesterId, UUID commandKey) {
         var actor = authorization.lockForCommand(requesterId);
@@ -458,6 +492,7 @@ public class RequestService {
         var actor = authorization.lockForCommand(requesterId);
         var receipt = key == null ? null : receipts.begin(requesterId, "MIGRATE_DRAFT", key, requestId,
                 command.targetVersionId(), command.requestVersion(), command.editVersion());
+        if (receipt != null && receipt.isDeletedDraft()) receipt.replay();
         Long definitionId = requestRepository.findDefinitionId(requestId)
                 .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
         var definition = definitions.lockForRequestUse(definitionId).orElseThrow();

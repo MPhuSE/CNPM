@@ -73,6 +73,13 @@ public class RequestController {
         return requestService.updateReturned(id, dto, SecurityUtils.getRequiredCurrentUserId());
     }
 
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Xóa nháp chưa từng gửi")
+    public void deleteDraft(@PathVariable Long id, @Valid @RequestBody DeleteDraftDto dto) {
+        requestService.deleteDraft(id, dto, SecurityUtils.getRequiredCurrentUserId());
+    }
+
     @GetMapping("/{id}/edit")
     public Object getWorkingCopy(@PathVariable Long id) {
         return requestService.getWorkingCopy(id, SecurityUtils.getRequiredCurrentUserId());

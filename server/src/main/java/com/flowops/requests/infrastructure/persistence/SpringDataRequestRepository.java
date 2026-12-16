@@ -6,6 +6,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import jakarta.persistence.LockModeType;
 import org.springframework.stereotype.Repository;
@@ -20,6 +21,14 @@ public interface SpringDataRequestRepository extends JpaRepository<RequestJpaEnt
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select e from RequestJpaEntity e where e.id = :id")
     Optional<RequestJpaEntity> lockById(Long id);
+
+    // Delete the row directly so the JPA revision relationship cannot cascade.
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = """
+            DELETE FROM requests WHERE id = :id AND lock_version = :version
+              AND status = 'DRAFT' AND first_submitted_at IS NULL
+            """, nativeQuery = true)
+    int deleteUnsubmittedDraft(Long id, Long version);
 
     Page<RequestJpaEntity> findByRequesterId(Long requesterId, Pageable pageable);
     Page<RequestJpaEntity> findByRequesterIdAndStatus(Long requesterId, RequestStatus status, Pageable pageable);
