@@ -1,5 +1,7 @@
 # FlowOps — Tài liệu thiết kế và phát triển cho team
 
+> Tài liệu thiết kế gốc ngày 07/11/2026, giữ để đối chiếu SRS và quyết định lịch sử. Xem [Thiết kế hệ thống hiện hành](FlowOps_System_Design.md) để triển khai, vận hành hoặc nghiệm thu bản Request, Workflow và BPM.
+
 **Mã tài liệu:** FLO-DEV-001  
 **Phiên bản:** 1.0 DRAFT · **Ngày:** 07/11/2026  
 **Đối tượng:** Leader, Backend, Frontend, QA và người triển khai.  

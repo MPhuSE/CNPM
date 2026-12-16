@@ -12,6 +12,7 @@ import { PageResponse } from '@/shared/api/types';
 
 export const requestApi = {
   getMyRequests: async (params?: {
+    scope?: 'MINE' | 'VISIBLE';
     kind?: import('@/shared/types/workflow').WorkflowKind;
     page?: number;
     size?: number;
@@ -26,6 +27,7 @@ export const requestApi = {
     if (params?.status) query.set('status', params.status);
     if (params?.workflow) query.set('workflow', params.workflow);
     if (params?.kind) query.set('kind', params.kind);
+    if (params?.scope) query.set('scope', params.scope);
     if (params?.from) query.set('from', params.from);
     if (params?.to) query.set('to', params.to);
     const suffix = query.toString();

@@ -15,6 +15,7 @@ export function WorkCompletionPanel({ task, onComplete, onRefresh }: {
   const [items, setItems] = useState<string[]>([]);
   const [input, setInput] = useState<Record<string, unknown>>(task.stageInput ?? {});
   const [output, setOutput] = useState<Record<string, unknown>>({});
+  const [pendingItem, setPendingItem] = useState<{ number: number; complete: boolean }>();
   const key = useCommandKey();
   const checklist = task.work?.checklist ?? [];
   const completeLabel = task.workflowKind === 'WORKFLOW' ? 'Hoàn thành giai đoạn' : 'Hoàn thành công việc';
@@ -38,6 +39,7 @@ export function WorkCompletionPanel({ task, onComplete, onRefresh }: {
       });
     },
     onSuccess: onRefresh,
+    onSettled: () => setPendingItem(undefined),
   });
 
   return (
@@ -55,9 +57,12 @@ export function WorkCompletionPanel({ task, onComplete, onRefresh }: {
         {!!task.workItems?.length && <fieldset className="space-y-2">
           <legend className="mb-2 text-sm font-semibold">Công việc con</legend>
           {task.workItems.map((item) => <label key={item.number} className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={workItem.isPending && workItem.variables?.number === item.number
-              ? workItem.variables.complete : item.complete} disabled={workItem.isPending}
-              onChange={(event) => workItem.mutate({ number: item.number, complete: event.target.checked })} />
+            <input type="checkbox" checked={pendingItem?.number === item.number ? pendingItem.complete : item.complete}
+              disabled={!!pendingItem} onChange={(event) => {
+                const change = { number: item.number, complete: event.target.checked };
+                setPendingItem(change);
+                workItem.mutate(change);
+              }} />
             {item.label}
           </label>)}
         </fieldset>}
@@ -72,7 +77,7 @@ export function WorkCompletionPanel({ task, onComplete, onRefresh }: {
             onChange={(name, value) => setOutput({ ...output, [name]: value })} />
         </fieldset>}
         {(mutation.error || workItem.error) && <Alert variant="error">{(mutation.error ?? workItem.error)?.message}</Alert>}
-        <Button type="submit" disabled={items.length !== checklist.length || workItem.isPending
+        <Button type="submit" disabled={items.length !== checklist.length || !!pendingItem
           || task.workItems?.some((item) => !item.complete)}
           isLoading={mutation.isPending}>{completeLabel}</Button>
       </form>

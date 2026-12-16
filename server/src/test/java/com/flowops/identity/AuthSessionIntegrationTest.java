@@ -24,13 +24,13 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
+import com.flowops.testsupport.PostgresFixture;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.time.Instant;
 import java.util.List;
@@ -45,21 +45,18 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
-@Testcontainers
 @SpringBootTest(classes = FlowOpsApplication.class, properties = {"flowops.auth.bcrypt-strength=4", "flowops.auth.cookie.secure=false",
         "flowops.auth.rate-limit.account-failures=100", "flowops.auth.rate-limit.ip-attempts=100",
         "spring.jpa.hibernate.ddl-auto=validate"})
 @AutoConfigureMockMvc
+@DirtiesContext
 class AuthSessionIntegrationTest {
-    @Container
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
-            .withDatabaseName("flowops_test").withUsername("flowops").withPassword("flowops");
+    @RegisterExtension
+    static final PostgresFixture postgres = new PostgresFixture();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
+        postgres.register(registry);
     }
 
     @Autowired MockMvc mvc;

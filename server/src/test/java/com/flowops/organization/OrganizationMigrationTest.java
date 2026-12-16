@@ -4,17 +4,16 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.containers.PostgreSQLContainer;
+import com.flowops.testsupport.PostgresFixture;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OrganizationMigrationTest {
     @Test
     void v7UpgradeAdvancesIdentitySequencesWithoutDecreasingExistingValue() {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
-                .withDatabaseName("flowops_upgrade").withUsername("flowops").withPassword("flowops")) {
+        try (var postgres = new PostgresFixture()) {
             postgres.start();
-            var source = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+            var source = new DriverManagerDataSource(postgres.jdbcUrl(), postgres.username(), postgres.password());
             Flyway.configure().dataSource(source).locations("classpath:db/migration").target("7").load().migrate();
             JdbcTemplate jdbc = new JdbcTemplate(source);
             jdbc.execute("SELECT setval('users_id_seq', 5000, true)");

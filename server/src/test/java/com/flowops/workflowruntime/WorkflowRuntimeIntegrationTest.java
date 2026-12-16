@@ -27,7 +27,6 @@ import com.flowops.workflowconfig.application.WorkflowValidationException;
 import com.flowops.workflowconfig.domain.AssigneeType;
 import com.flowops.workflowconfig.domain.WorkflowKind;
 import com.flowops.workflowruntime.application.WorkflowHandoffs;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -35,12 +34,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.testcontainers.containers.PostgreSQLContainer;
+import com.flowops.testsupport.PostgresFixture;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.util.List;
 import java.util.Map;
@@ -68,32 +69,25 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "logging.level.org.hibernate.SQL=WARN"
 })
 @AutoConfigureMockMvc
+@DirtiesContext
 class WorkflowRuntimeIntegrationTest {
-    private static PostgreSQLContainer<?> postgres;
+    @RegisterExtension
+    static final PostgresFixture postgres = new PostgresFixture();
     private static final long EMPLOYEE = 3L;
     private static final long MANAGER = 4L;
     private static final long FINANCE = 5L;
     private static final long IT = 6L;
 
     @DynamicPropertySource
-    static void database(DynamicPropertyRegistry properties) {
-        String databaseUrl = System.getenv("FLOWOPS_RUNTIME_TEST_DB_URL");
-        if (databaseUrl != null) {
-            properties.add("spring.datasource.url", () -> databaseUrl);
-            properties.add("spring.datasource.username", () -> System.getenv("FLOWOPS_RUNTIME_TEST_DB_USER"));
-            properties.add("spring.datasource.password", () -> System.getenv("FLOWOPS_RUNTIME_TEST_DB_PASSWORD"));
+    static void database(DynamicPropertyRegistry registry) {
+        String override = System.getenv("FLOWOPS_RUNTIME_TEST_DB_URL");
+        if (override != null && !override.isBlank()) {
+            registry.add("spring.datasource.url", () -> override);
+            registry.add("spring.datasource.username", () -> System.getenv("FLOWOPS_RUNTIME_TEST_DB_USER"));
+            registry.add("spring.datasource.password", () -> System.getenv("FLOWOPS_RUNTIME_TEST_DB_PASSWORD"));
             return;
         }
-        postgres = new PostgreSQLContainer<>("postgres:16-alpine");
-        postgres.start();
-        properties.add("spring.datasource.url", postgres::getJdbcUrl);
-        properties.add("spring.datasource.username", postgres::getUsername);
-        properties.add("spring.datasource.password", postgres::getPassword);
-    }
-
-    @AfterAll
-    static void stopDatabase() {
-        if (postgres != null) postgres.stop();
+        postgres.register(registry);
     }
 
     @Autowired JdbcTemplate jdbc;

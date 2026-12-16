@@ -56,7 +56,7 @@ export async function getRealApiHeaders(request: APIRequestContext, actor: RealA
   const credentials = getRealCredentials(actor);
   if (!credentials) throw new Error(`Thiếu tài khoản kiểm thử ${actor}.`);
   const response = await request.post('/api/v1/auth/login', {
-    headers: { Origin: 'http://localhost:5173', 'X-FlowOps-CSRF': '1' },
+    headers: { Origin: new URL(process.env.FLOWOPS_E2E_BASE_URL || 'http://localhost:5173').origin, 'X-FlowOps-CSRF': '1' },
     data: credentials,
   });
   expect(response.status()).toBe(200);
@@ -107,7 +107,7 @@ export async function captureSprint4Evidence(
   caseName: string,
   status: 'PASS' | 'FAIL' = 'PASS'
 ): Promise<string> {
-  const filePath = `${process.env.FLOWOPS_E2E_EVIDENCE_DIR || 'e2e-evidence'}/${caseName}.png`;
+  const filePath = `${process.env.FLOWOPS_E2E_EVIDENCE_DIR || 'test-results/evidence'}/${caseName}.png`;
   await page.screenshot({ path: filePath, fullPage: true });
   return filePath;
 }

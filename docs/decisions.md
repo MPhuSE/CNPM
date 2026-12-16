@@ -29,7 +29,7 @@ This file records the auth, organization and contextual authorization decisions 
 
 ## SCRUM-76 remaining dependencies
 
-- FE owner must send mandatory user `lockVersion` on PATCH and per-changed-user `memberVersions` on group membership PATCH. The current FE adapter omits the latter; its user editor trims initial passwords and validates only six characters, conflicting with SCRUM-75 password policy.
+- The frontend sends user `lockVersion` on PATCH and `memberVersions` for changed group members. Initial passwords use the SCRUM-75 length policy and are sent as entered.
 - V7 demo BCrypt hashes do not match README demo passwords. The production migration does not rewrite seed credentials; Owner/Leader must resolve demo fixture credentials separately.
 
 ## SCRUM-77 approved contextual authorization policy
@@ -38,11 +38,11 @@ This file records the auth, organization and contextual authorization decisions 
 - Request lists use the union of Employee-owned requests, Admin-visible submitted requests and submitted requests with a currently eligible Approver task. Task lists use current assignee or active-group membership, exclude self-approval and filter in SQL before pagination and count. A completed approval or past membership never grants access. TBD07 remains OPEN.
 - A direct assigned task needs the current assignee to be active with ROLE_APPROVER. A task originating from a group additionally needs current active membership in that group. A GROUP_OPEN task needs current active group membership and ROLE_APPROVER. Read detail outside current visibility returns 404; a forbidden command returns 403; an authorized actor losing a state/version race receives 409. Invalid authentication remains 401 under SCRUM-75.
 - Protected commands take a shared lock on the three role rows in ID order at transaction entry, then reload actor roles/membership and apply contextual policy before request/task state checks. SCRUM-76 mutations take the conflicting exclusive lock. Keep policy → receipt → request → task lock order. Contextual denials are appended to audit_logs in a separate transaction with actor, resource ID, operation and status only; no request body, password, token or revision content.
-- The shared policy is used by Sprint 3 task commands, task reads, submit and cancellation. Other request endpoints still carry their OpenAPI integration markers.
+- The shared policy is used for requests and tasks. V2 grants may also allow authorized followers, workflow managers, or managers of a currently active stage to read a submitted request.
 
-## SCRUM-77 owner integration still pending
+## SCRUM-77 request list integration
 
-- Request owner: `RequestService.getMyRequests/getRequestDetail/createDraft/updateDraft/resubmitRequest` and `SpringDataRequestRepository`. Use `requestListScope` and a single SQL visibility predicate for data and count. Check detail visibility before loading the edit and fetch the working copy for the Employee owner. Agree the list response/filter contract before claiming API acceptance.
+- `GET /api/v1/requests` defaults to `scope=MINE` for the owner's page. `scope=VISIBLE` combines the role predicates for the request register and applies the same database filter to data and count. Historical approvals do not add list access. Followers and assigned Workflow stages have dedicated views.
 
 ## Baseline corrections from SCRUM-75
 

@@ -2,6 +2,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 declare const process: { env: Record<string, string | undefined> };
 
+const baseURL = process.env.FLOWOPS_E2E_BASE_URL || 'http://localhost:5173';
+
 /**
  * Playwright Test Configuration for FlowOps E2E Test Harness
  * Tiêu chuẩn truy vết: FR13-FR17, AT01-AT14 (SCRUM-15)
@@ -21,10 +23,10 @@ export default defineConfig({
     ['list'],
   ],
   use: {
-    baseURL: 'http://localhost:5173',
+    baseURL,
     trace: 'retain-on-failure',
     screenshot: 'on',
-    video: 'retain-on-failure',
+    video: process.env.FLOWOPS_E2E_VIDEO === 'off' ? 'off' : 'retain-on-failure',
   },
   outputDir: 'test-results',
   projects: [
@@ -32,13 +34,14 @@ export default defineConfig({
       name: 'chromium',
       use: {
         ...devices['Desktop Chrome'],
+        channel: process.env.FLOWOPS_E2E_BROWSER_CHANNEL || undefined,
         viewport: { width: 1366, height: 768 },
       },
     },
   ],
-  webServer: {
+  webServer: process.env.FLOWOPS_E2E_BASE_URL ? undefined : {
     command: 'npm run dev',
-    url: 'http://localhost:5173',
+    url: baseURL,
     reuseExistingServer: true,
     timeout: 120 * 1000,
   },

@@ -19,13 +19,13 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
+import com.flowops.testsupport.PostgresFixture;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.util.Set;
 import java.util.UUID;
@@ -39,21 +39,18 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.doAnswer;
 
-@Testcontainers
 @SpringBootTest(classes = FlowOpsApplication.class, properties = {
         "spring.jpa.hibernate.ddl-auto=validate", "flowops.auth.bcrypt-strength=4",
         "flowops.auth.cookie.secure=false", "flowops.auth.rate-limit.account-failures=100",
         "flowops.auth.rate-limit.ip-attempts=100"})
+@DirtiesContext
 class ContextualAuthorizationIntegrationTest {
-    @Container
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
-            .withDatabaseName("flowops_policy_test").withUsername("flowops").withPassword("flowops");
+    @RegisterExtension
+    static final PostgresFixture postgres = new PostgresFixture();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
+        postgres.register(registry);
     }
 
     @Autowired ObjectMapper mapper;

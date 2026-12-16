@@ -109,6 +109,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {renderSection('Request', [
           ...(hasRole('ROLE_EMPLOYEE') ? employeeNav : []),
           ...(hasRole('ROLE_APPROVER') ? approverNav : []),
+          ...(hasRole('ROLE_ADMIN') || hasRole('ROLE_APPROVER') ? [{
+            to: '/request-register', label: 'Hồ sơ được xem', icon: <FileText className="w-4 h-4" aria-hidden="true" />,
+          }] : []),
           { to: '/my-requests/following', label: 'Hồ sơ theo dõi', icon: <FileText className="w-4 h-4" aria-hidden="true" /> },
         ], onNavigate)}
         {renderSection('Workflow', [

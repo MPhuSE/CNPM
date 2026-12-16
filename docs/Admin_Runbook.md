@@ -1,77 +1,33 @@
-# Runbook Quản Trị Viên (Admin) & Bàn Giao Cấu Hình — FlowOps
+# FlowOps — Runbook quản trị
 
-- **Phạm vi**: Tổ chức, 3 roles, Workflow, Publish/Version pin, Incidents/Điều phối (`NEEDS_ASSIGNMENT`), Audit Logs, Dữ liệu demo & Giới hạn hệ thống.
-- **Truy vết**: `SCRUM-136` (Parent `SCRUM-31`), `FR02–07`, `FR15`, `AT03`, `AT10–11`.
-- **Phiên bản khớp build**: FlowOps `v2.0 MVP` (Spring Boot `3.3.5`, PostgreSQL `16`, Flyway `V1–V9`).
+Áp dụng cho bản `dev` với Request, Workflow, BPM và Flyway V1–V11. Xem [README](../README.md) để dựng môi trường và [thiết kế hiện hành](FlowOps_System_Design.md) để đối chiếu hành vi.
 
----
+## Tài khoản và quyền
 
-## 1. Khởi chạy & Cấu hình Môi trường
-1. Copy `infra/.env.example` thành `infra/.env` và cấu hình:
-   - `SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/flowops`
-   - `SPRING_DATASOURCE_USERNAME=flowops`
-   - `SPRING_DATASOURCE_PASSWORD=flowopspassword`
-   - `FLOWOPS_JWT_SECRET` (tối thiểu 32 bytes)
-2. Bật PostgreSQL:
-   ```powershell
-   docker compose -f infra/compose.yaml up -d postgres
-   ```
-3. Chạy Backend (`server/`):
-   ```powershell
-   .\mvnw.cmd spring-boot:run
-   ```
-4. Chạy Frontend (`client/`):
-   ```powershell
-   npm run dev
-   ```
+- Dùng **Tài khoản & Nhóm** để quản lý người dùng, phòng ban, quản lý trực tiếp và nhóm duyệt. Ba vai trò hệ thống là `ROLE_ADMIN`, `ROLE_EMPLOYEE`, `ROLE_APPROVER`. Một người có thể có nhiều vai trò.
+- Mật khẩu mới cần ít nhất 15 ký tự Unicode và tối đa 72 byte UTF-8. API cập nhật người dùng yêu cầu `lockVersion`. Khi thay đổi thành viên nhóm, gửi `memberVersions` của các thành viên thay đổi. Hệ thống bảo vệ Admin hoạt động cuối cùng.
+- **Hồ sơ được xem** liệt kê hồ sơ đã gửi trong phạm vi quản trị. Hồ sơ nháp thuộc người tạo. Quyền Admin không thay thế điều kiện nhận hoặc duyệt tác vụ. Người gửi không tự nhận hoặc tự duyệt hồ sơ của mình.
+- Tài khoản mẫu V7 cần mật khẩu demo được cấp riêng theo môi trường. Quản lý thông tin đăng nhập và khóa JWT bên ngoài Git. Môi trường production dùng profile `prod`, HTTPS, `FLOWOPS_COOKIE_SECURE=true` và origin frontend được cho phép cụ thể.
 
----
+## Cấu hình và xuất bản
 
-## 2. Quản lý Tổ chức & 3 Roles (`ADMIN`, `EMPLOYEE`, `APPROVER`)
-- **3 roles hệ thống cố định**: `ROLE_ADMIN`, `ROLE_EMPLOYEE`, `ROLE_APPROVER`.
-- **LastAdmin Guard**: Hệ thống chặn việc vô hiệu hóa hoặc gỡ `ROLE_ADMIN` của Admin hoạt động cuối cùng.
-- **Quy tắc cập nhật (`PATCH`)**:
-  - `username` và `code` của nhóm duyệt là bất biến.
-  - Bắt buộc gửi `lockVersion` của user khi cập nhật thông tin hoặc thành viên nhóm.
-  - Mật khẩu mới phải đạt tối thiểu 15 Unicode code points (tối đa 72 UTF-8 bytes, mã hóa BCrypt).
-- **Giới hạn quyền Admin**: Admin có thể đọc mọi hồ sơ đã gửi (kể cả đã trả về/hoàn tất) và xem Audit Logs, nhưng **không được tự duyệt hoặc duyệt thay** tác vụ không thuộc quyền của mình.
+1. Mở **BPM → Thiết kế quy trình** để tạo mẫu **Request** hoặc **Workflow**, tạo bản nháp V2 và cấu hình biểu mẫu, bước xử lý, người nhận và điều kiện.
+2. Với bàn giao tự động, xuất bản mẫu đích Workflow trước. Sau đó chọn mẫu đích ở bản nháp Request, ánh xạ các trường bắt buộc, lưu nháp và xuất bản mẫu nguồn. [Cấu hình pilot](Workflow_V2_Pilot.md)
+3. Để cập nhật mẫu đã xuất bản, tạo bản nháp từ phiên bản đang dùng. Việc xuất bản áp dụng cho phiên bản mới của mẫu. Kiểm tra riêng các hồ sơ đang chạy vì chúng tiếp tục dùng phiên bản đã ghim.
+4. Ở phần quyền quy trình, cấp quyền theo mã người dùng. Để trống mã bước cho phạm vi cả quy trình hoặc chọn mã bước để giới hạn theo giai đoạn. Chỉ người được giao hợp lệ thực hiện quyết định hoặc hoàn thành công việc.
+5. Mở **Cấu hình V1** trong BPM khi cần thao tác trên mẫu V1. Các trang và hồ sơ V1 được giữ để vận hành theo dữ liệu đã có.
 
----
+## Điều phối và xử lý lỗi
 
-## 3. Cấu hình Workflow, Publish & Version Pin
-- **Trạng thái**:
-  - `DRAFT`: Có thể chỉnh sửa schema biểu mẫu và các bước duyệt.
-  - `PUBLISHED`: **Bất biến (Read-only)**. Mọi hồ sơ đã gửi được ghim (pin) vào đúng `workflowVersion` tại thời điểm gửi; việc publish bản `v2` mới không làm ảnh hưởng các hồ sơ `v1` đang chạy.
-- **Kiểm tra hợp lệ khi Publish**:
-  - Hệ thống từ chối publish nếu phát hiện vòng lặp (`cycle`), bước không thể tới (`unreachable`), thiếu nhánh mặc định (`default`), hoặc sai kiểu đích (`typed targets`).
-- **Chỉnh sửa quy trình đã Publish**: Dùng chức năng **Clone** để tạo bản nháp mới rồi mới chỉnh sửa và publish.
+| Hiện tượng | Thao tác |
+|---|---|
+| **Chưa phân công** | Mở **Điều phối & Sự cố** hoặc bảng Workflow trong phạm vi được cấp. Xem ứng viên hợp lệ và phân công kèm lý do. Thao tác giữ SLA của tác vụ. |
+| **Lỗi định tuyến hoặc quy trình con** | Xem sự cố, revision và phiên bản mẫu. Xử lý nguyên nhân rồi dùng chức năng khôi phục nếu trạng thái cho phép. Đối chiếu dòng thời gian và Audit Logs. |
+| **Bàn giao BPM lỗi** | Vào **BPM → Lịch sử bàn giao**, xem mã lỗi. Nếu mẫu đích bị tắt, bật lại mẫu được ghim rồi chọn **Chạy lại**. Kiểm tra dữ liệu nguồn và kiểu trường nếu báo lỗi ánh xạ. Mỗi nguồn có một bản ghi bàn giao và tối đa một nhiệm vụ đích. |
+| **Không đăng nhập được** | Kiểm tra tài khoản được cấp, trạng thái hoạt động và backend health. Nếu API báo `429`, chờ theo `Retry-After`. Nếu lỗi origin, dùng URL frontend trong `FLOWOPS_CORS_ORIGINS`. |
 
----
+## Nâng cấp, sao lưu và nghiệm thu
 
-## 4. Xử lý Incident & Điều phối (`NEEDS_ASSIGNMENT`)
-- Khi một user bị vô hiệu hóa, bị gỡ `ROLE_APPROVER`, hoặc bị rút khỏi nhóm duyệt, các tác vụ đang chờ của họ sẽ tự động chuyển sang trạng thái **`NEEDS_ASSIGNMENT`** (bảo toàn lịch sử, revision và deadline).
-- **Thao tác của Admin**:
-  1. Vào màn hình **Điều phối / Hàng đợi `NEEDS_ASSIGNMENT`**.
-  2. Chọn người duyệt thay thế đủ điều kiện (`ROLE_APPROVER` đang active, thuộc nhóm duyệt hợp lệ và **không phải người tạo hồ sơ** để tránh tự duyệt).
-  3. Thực hiện **Reassign**. Admin không được bấm Approve/Reject thay.
-
----
-
-## 5. Audit Logs
-- Mọi thao tác quản trị (tạo/sửa user, department, approval group, publish workflow, reassign, và các lệnh bị từ chối `403`) đều được ghi vào `audit_logs`.
-- Bản ghi Audit Log là **bất biến (append-only)**, không có API chỉnh sửa hoặc xóa; dữ liệu nhạy cảm (mật khẩu, token) được lọc bỏ trước khi lưu.
-
----
-
-## 6. Dữ liệu Demo & Phần Giới hạn
-- **Dữ liệu seed (`V7__dev_seed.sql`)**: Tạo sẵn cơ cấu phòng ban, nhóm duyệt và tài khoản mẫu. *(Lưu ý: Theo `docs/decisions.md`, hash BCrypt trong `V7__dev_seed.sql` cần được Owner/Leader đồng bộ lại nếu dùng cho môi trường demo/E2E thật qua biến `FLOWOPS_E2E_*`).*
-- **Giới hạn hiện tại**:
-  - Bộ đếm rate-limit đăng nhập lưu trong bộ nhớ tiến trình (process-local), cần thay bằng store dùng chung nếu deploy nhiều instance.
-
----
-
-## 7. Danh sách Quyết định DEC / TBD đang `OPEN`
-Các mục sau **chưa chốt**, giữ nguyên trạng thái `OPEN` (không dùng giả định để đóng acceptance):
-- **`DEC02` (OPEN)**: Chính sách người thay thế khi thiếu người duyệt / điều phối (giữ hạn chế Admin không approve thay).
-- **`TBD07` (OPEN)**: Phạm vi hiển thị lịch sử sau khi mất quyền / thu hồi nhóm.
-- **`TBD09` (OPEN)**: Chính sách mật khẩu & rate-limit chính thức cho môi trường production.
+- Kiểm tra [Backend health](http://localhost:8080/actuator/health) và các bản ghi thành công trong `flyway_schema_history`. V11 phân loại mẫu sẵn có là `REQUEST`. Nghiệm thu đã kiểm tra nâng cấp từ V10 với hồ sơ V1 và V2.
+- Dùng `pg_dump -Fc` để tạo bản sao và `pg_restore --exit-on-error` để diễn tập trên **database khôi phục riêng**. Sau khôi phục, đối chiếu hồ sơ, revision, quyết định duyệt, bàn giao, audit, sự kiện và thông báo. Kiểm tra ứng dụng kết nối được với dữ liệu khôi phục trước khi xác nhận kết quả.
+- Kết quả tải local và đối soát khôi phục nằm trong [báo cáo nghiệm thu](release_acceptance_report.md). Khi triển khai thật, chốt cấu hình hạ tầng, lịch sao lưu, RPO/RTO và ngưỡng tải theo `DEC03`–`DEC04`. Bộ đếm đăng nhập hiện theo tiến trình. Chính sách nhiều instance và các quyết định phân quyền, lưu giữ còn mở được theo dõi trong [nhật ký quyết định](decisions.md).

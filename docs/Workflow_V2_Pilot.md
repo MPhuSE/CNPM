@@ -1,17 +1,23 @@
-# Vận hành thử FlowOps V2
+# Pilot FlowOps — Mua và bàn giao thiết bị
 
-Chạy backend trên PostgreSQL staging để Flyway áp dụng các migration đến V11. Mở **BPM → Thiết kế quy trình**, chọn mẫu, tạo bản nháp, lưu và xuất bản. Việc xuất bản áp dụng phiên bản mới cho hồ sơ tạo sau đó. Hồ sơ đã gửi tiếp tục theo phiên bản đã ghim.
+Chạy bản FlowOps đã áp dụng Flyway V11. Dùng các tài khoản có vai trò nhân viên, người duyệt và quản trị đã được cấp trên môi trường demo. Xem [cách khởi chạy](../README.md) và [thiết kế hiện hành](FlowOps_System_Design.md).
 
-## Pilot mua và bàn giao thiết bị
+## Cấu hình mẫu trên môi trường mới
 
-1. Trong BPM, tạo mẫu **Workflow** “Bàn giao thiết bị”. Thêm trường hồ sơ bắt buộc `equipment` kiểu văn bản. Đặt bước thực hiện giao cho IT, khai báo SLA, checklist kiểm tra và công việc con “Giao thiết bị”. Thêm trường kết quả bắt buộc `result` kiểu văn bản, nối sang bước kết thúc và xuất bản.
-2. Tạo mẫu **Request** “Đề xuất mua thiết bị”. Thêm trường văn bản bắt buộc `item` và cấu hình người duyệt. Ở **Bàn giao sau khi đề xuất được duyệt**, chọn mẫu Workflow vừa phát hành, ánh xạ `equipment` từ `item`, rồi lưu và xuất bản.
-3. Nhân viên tạo đề xuất từ khu Request và gửi duyệt. Sau lần duyệt cuối, mở **BPM → Lịch sử bàn giao** để kiểm tra hai hồ sơ liên kết. Nhân viên cũng có thể mở nhiệm vụ từ mục **Bàn giao BPM** trong đề xuất.
+1. Trong **BPM → Thiết kế quy trình**, tạo mẫu **Workflow** “Bàn giao thiết bị - Pilot”. Thêm `equipment` kiểu văn bản và `quantity` kiểu số, cả hai bắt buộc. Giao bước thực hiện cho người dùng IT có quyền Approver. Đặt SLA 24 giờ, checklist kiểm tra, việc con “Giao thiết bị” và trường kết quả văn bản bắt buộc `result`. Nối đến bước kết thúc rồi lưu và xuất bản.
+2. Tạo mẫu **Request** “Mua thiết bị - Pilot”. Thêm `item` kiểu văn bản và `quantity` kiểu số, cả hai bắt buộc. Cấu hình khối duyệt tuần tự qua quản lý rồi tài chính.
+3. Tại **Bàn giao sau khi đề xuất được duyệt**, chọn phiên bản Workflow vừa phát hành. Ánh xạ `equipment` từ `item` và `quantity` từ `quantity`. Lưu bản nháp rồi xuất bản.
+
+## Chạy demo
+
+1. Nhân viên chọn **Mua thiết bị - Pilot**, nhập thiết bị và số lượng rồi gửi duyệt.
+2. Quản lý mở **Hộp thư duyệt** và chấp thuận. Tài chính chấp thuận ở lượt kế tiếp.
+3. Admin mở **BPM → Lịch sử bàn giao** để xem hai hồ sơ liên kết. Nhân viên cũng có thể mở nhiệm vụ từ mục **Bàn giao BPM** trong đề xuất.
 4. IT mở nhiệm vụ từ **Workflow → Bảng giai đoạn**, hoàn thành công việc con, đánh dấu checklist, nhập kết quả và chọn **Hoàn thành giai đoạn**. Nhân viên mở nhiệm vụ được liên kết để xem kết quả.
 
 Nếu mẫu nhận bị tắt hoặc dữ liệu bàn giao không đạt kiểm tra, lịch sử BPM hiển thị lỗi. Sau khi xử lý nguyên nhân, quản trị viên chọn **Chạy lại**. Một đề xuất chỉ tạo tối đa một nhiệm vụ bàn giao. Có thể bắt đầu công việc trực tiếp từ **Workflow → Tạo nhiệm vụ**.
 
-## Kịch bản demo
+## Kịch bản kiểm tra bổ sung
 
 1. **Request.** Tạo khối duyệt tuần tự qua quản lý, sau đó đến khối duyệt đồng thời qua hai người có quyền Approver. Nhân viên gửi hồ sơ, thêm người theo dõi trong mục **Trao đổi** và gửi bình luận. Người được thêm thấy hồ sơ ở **Hồ sơ theo dõi**.
 2. **Workflow.** Nối bước duyệt tới bước **Thực hiện**, đặt SLA, checklist, công việc con và biểu mẫu đầu ra. Người thực thi hoàn tất từng công việc con, chọn checklist và nhập kết quả để chuyển tiếp. Xem số việc đang xử lý và quá hạn ở bảng giai đoạn.

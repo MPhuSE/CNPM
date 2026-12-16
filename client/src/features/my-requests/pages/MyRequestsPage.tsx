@@ -29,8 +29,10 @@ import { Button } from '@/shared/ui/Button';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
 import { formatDateTime, getRequestStatusMeta } from '@/shared/utils/formatters';
 
-export const MyRequestsPage: React.FC = () => {
-  const { user } = useAuth();
+export const MyRequestsPage: React.FC<{ visible?: boolean }> = ({ visible = false }) => {
+  const { user, hasRole } = useAuth();
+  const canCreate = hasRole('ROLE_EMPLOYEE');
+  const canFilterWorkflow = canCreate || hasRole('ROLE_ADMIN');
   const [page, setPage] = useState(0);
   const [size, setSize] = useState(20);
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -41,6 +43,7 @@ export const MyRequestsPage: React.FC = () => {
   const { data: availableWorkflows } = useQuery({
     queryKey: ['workflows-available'],
     queryFn: () => apiClient<WorkflowSummary[]>(ENDPOINTS.WORKFLOWS_AVAILABLE),
+    enabled: canFilterWorkflow,
     retry: false,
     staleTime: 60_000,
   });
@@ -56,6 +59,7 @@ export const MyRequestsPage: React.FC = () => {
     queryKey: [
       'my-requests',
       user?.id ?? 'anon',
+      visible,
       page,
       size,
       statusFilter,
@@ -65,6 +69,7 @@ export const MyRequestsPage: React.FC = () => {
     ],
     queryFn: () =>
       requestApi.getMyRequests({
+        scope: visible ? 'VISIBLE' : undefined,
         kind: 'REQUEST',
         page,
         size,
@@ -94,17 +99,17 @@ export const MyRequestsPage: React.FC = () => {
     <div className="h-full flex flex-col space-y-4 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Hồ sơ của tôi</h1>
+          <h1 className="text-2xl font-bold text-gray-900">{visible ? 'Hồ sơ được xem' : 'Hồ sơ của tôi'}</h1>
           <p className="text-sm text-gray-500 mt-1">
             Danh sách hồ sơ thuộc phạm vi tài khoản hiện tại ({user?.fullName || 'Nhân viên'})
           </p>
         </div>
-        <Link to="/my-requests/new">
+        {canCreate && <Link to="/my-requests/new">
           <Button className="flex items-center gap-2">
             <PlusCircle className="w-4 h-4" />
             Tạo hồ sơ mới
           </Button>
-        </Link>
+        </Link>}
       </div>
 
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden p-5 flex-1 flex flex-col min-h-0">
@@ -133,7 +138,7 @@ export const MyRequestsPage: React.FC = () => {
             </select>
           </div>
 
-          <div>
+          {canFilterWorkflow && <div>
             <label htmlFor="filter-workflow" className="block text-xs font-medium text-gray-600 mb-1">
               Quy trình
             </label>
@@ -153,7 +158,7 @@ export const MyRequestsPage: React.FC = () => {
                 </option>
               ))}
             </select>
-          </div>
+          </div>}
 
           <div>
             <label htmlFor="filter-from" className="block text-xs font-medium text-gray-600 mb-1">
@@ -257,7 +262,7 @@ export const MyRequestsPage: React.FC = () => {
             <div className="text-sm font-medium text-gray-700">
               {hasActiveFilters
                 ? 'Không tìm thấy hồ sơ nào khớp với bộ lọc hiện tại.'
-                : 'Bạn chưa có hồ sơ nào. Bấm "Tạo hồ sơ mới" để bắt đầu!'}
+                : visible ? 'Chưa có hồ sơ trong phạm vi bạn được xem.' : 'Bạn chưa có hồ sơ nào. Bấm "Tạo hồ sơ mới" để bắt đầu!'}
             </div>
             {hasActiveFilters && (
               <Button variant="outline" size="sm" onClick={handleResetFilters}>

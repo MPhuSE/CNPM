@@ -11,16 +11,17 @@ import com.flowops.workflowconfig.api.dto.WorkflowVersionDetailDto;
 import com.flowops.workflowconfig.application.WorkflowConfigService;
 import com.flowops.workflowconfig.domain.AssigneeType;
 import com.flowops.workflowconfig.domain.TargetType;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
+import com.flowops.testsupport.PostgresFixture;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.util.List;
 import java.util.UUID;
@@ -32,34 +33,25 @@ import static com.flowops.workflowconfig.domain.VersionStatus.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest(classes = FlowOpsApplication.class, properties = {"spring.jpa.hibernate.ddl-auto=none", "spring.jpa.show-sql=false"})
+@DirtiesContext
 class WorkflowPublishIntegrationTest {
-    private static PostgreSQLContainer<?> postgres;
+    @RegisterExtension
+    static final PostgresFixture postgres = new PostgresFixture();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
-        String url = System.getenv("FLOWOPS_TEST_JDBC_URL");
-        if (url == null || url.isBlank()) {
-            postgres = new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("flowops_test").withUsername("flowops").withPassword("flowops");
-            postgres.start();
-            registry.add("spring.datasource.url", postgres::getJdbcUrl);
-            registry.add("spring.datasource.username", postgres::getUsername);
-            registry.add("spring.datasource.password", postgres::getPassword);
-        } else {
-            // Explicit override for running against a disposable local database without Docker.
-            registry.add("spring.datasource.url", () -> url);
+        String override = System.getenv("FLOWOPS_TEST_JDBC_URL");
+        if (override != null && !override.isBlank()) {
+            registry.add("spring.datasource.url", () -> override);
+            return;
         }
+        postgres.register(registry);
     }
 
     @BeforeAll
     static void baselineCompatibility(@Autowired JdbcTemplate jdbc) {
         jdbc.execute("ALTER TABLE departments ADD COLUMN IF NOT EXISTS lock_version BIGINT NOT NULL DEFAULT 0");
         jdbc.execute("ALTER TABLE approval_groups ADD COLUMN IF NOT EXISTS lock_version BIGINT NOT NULL DEFAULT 0");
-    }
-
-    @AfterAll
-    static void stopDatabase() {
-        if (postgres != null) postgres.stop();
     }
 
     @Autowired WorkflowConfigService workflows;

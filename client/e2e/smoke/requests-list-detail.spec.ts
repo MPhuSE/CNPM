@@ -280,8 +280,8 @@ test.describe('@smoke Danh sách, chi tiết hồ sơ và lịch sử phiên b�
 
     // Refresh sau submit & revision history hiển thị
     expect(detailGetCount).toBeGreaterThan(getsBeforeSubmit);
-    expect(revisionsGetCount).toBeGreaterThanOrEqual(1);
     await expect(page.locator('text=Revision #1').first()).toBeVisible();
+    expect(revisionsGetCount).toBeGreaterThanOrEqual(1);
 
     // Chỉ đọc revision đã gửi
     await expect(page.locator('body')).toContainText('Thiết bị chính thức Rev1');

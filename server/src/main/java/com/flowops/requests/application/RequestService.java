@@ -17,6 +17,7 @@ import com.flowops.operations.infrastructure.persistence.SpringDataIncidentRepos
 import com.flowops.requests.api.dto.*;
 import com.flowops.identity.domain.RoleCode;
 import com.flowops.requests.domain.RequestStatus;
+import com.flowops.requests.domain.RequestListMode;
 import com.flowops.requests.infrastructure.persistence.*;
 import com.flowops.shared.application.ClockPort;
 import com.flowops.shared.application.dto.PageResponse;
@@ -416,8 +417,17 @@ public class RequestService {
     @Transactional(readOnly = true)
     public PageResponse<RequestSummaryDto> getMyRequests(Long requesterId, RequestStatus status, String workflow,
             java.time.LocalDate from, java.time.LocalDate to, int page, int size, WorkflowKind kind) {
+        return getRequests(requesterId, status, workflow, from, to, page, size, kind, RequestListMode.MINE);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<RequestSummaryDto> getRequests(long requesterId, RequestStatus status, String workflow,
+            java.time.LocalDate from, java.time.LocalDate to, int page, int size, WorkflowKind kind, RequestListMode mode) {
         var zone = java.time.ZoneId.of("Asia/Bangkok");
-        Page<RequestJpaEntity> requestPage = requestRepository.findOwned(requesterId, status, workflow, kind,
+        var scope = authorization.requestListScope(requesterId);
+        boolean visible = mode == RequestListMode.VISIBLE;
+        Page<RequestJpaEntity> requestPage = requestRepository.findVisible(scope.actorId(), scope.ownerEmployee(),
+                visible && scope.submittedAdmin(), visible && scope.currentApprover(), status, workflow, kind,
                 from == null ? null : from.atStartOfDay(zone).toInstant(),
                 to == null ? null : to.plusDays(1).atStartOfDay(zone).toInstant(),
                 PageRequest.of(Math.max(0, page), Math.clamp(size, 1, 100)));
