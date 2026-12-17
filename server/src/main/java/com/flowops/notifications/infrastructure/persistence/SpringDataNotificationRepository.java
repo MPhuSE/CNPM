@@ -36,9 +36,9 @@ public interface SpringDataNotificationRepository extends JpaRepository<Notifica
 
     @Modifying
     @Query(value = """
-            INSERT INTO notifications (event_key, user_id, notification_type, request_id, task_id, title, message)
-            VALUES (:eventKey, :userId, 'TASK_OVERDUE', :requestId, :taskId, :title, :message)
-            ON CONFLICT DO NOTHING
+            INSERT INTO notifications (event_key, user_id, notification_type, request_id, task_id, title)
+            VALUES (:eventKey, :userId, 'TASK_OVERDUE', :requestId, :taskId, :title)
+            ON CONFLICT (task_id, user_id) WHERE notification_type = 'TASK_OVERDUE' DO NOTHING
             """, nativeQuery = true)
-    int insertOverdue(UUID eventKey, Long userId, Long requestId, Long taskId, String title, String message);
+    int insertOverdue(UUID eventKey, Long userId, Long requestId, Long taskId, String title);
 }

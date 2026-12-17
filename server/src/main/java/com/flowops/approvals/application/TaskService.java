@@ -12,6 +12,7 @@ import com.flowops.audit.infrastructure.persistence.SpringDataAuditLogRepository
 import com.flowops.audit.infrastructure.persistence.SpringDataRequestEventRepository;
 import com.flowops.identity.infrastructure.persistence.SpringDataUserRepository;
 import com.flowops.identity.infrastructure.persistence.UserJpaEntity;
+import com.flowops.notifications.application.OverdueNotificationWriter;
 import com.flowops.notifications.infrastructure.persistence.NotificationJpaEntity;
 import com.flowops.notifications.infrastructure.persistence.SpringDataNotificationRepository;
 import com.flowops.operations.infrastructure.persistence.SpringDataIncidentRepository;
@@ -56,7 +57,7 @@ public class TaskService {
     public TaskService(SpringDataTaskRepository taskRepository, SpringDataRevisionApprovalRepository revisionApprovalRepository, SpringDataRequestRepository requestRepository, SpringDataRequestEditRepository editRepository, SpringDataUserRepository userRepository, SpringDataIncidentRepository incidentRepository, SpringDataRequestEventRepository eventRepository, SpringDataAuditLogRepository auditLogRepository, SpringDataNotificationRepository notificationRepository, WorkflowEngine workflowEngine, ObjectMapper objectMapper, PlatformTransactionManager transactionManager,
                        AssignmentResolver assignments, WorkflowTaskWriter taskWriter, OrganizationPolicyLock policyLock,
                        ContextualAuthorizationPolicy authorization, CommandReceipts receipts, ExecutionRuntime execution,
-                       WorkflowPermissions workflowPermissions) {
+                       WorkflowPermissions workflowPermissions, OverdueNotificationWriter overdueWriter) {
         this.taskRepository = taskRepository;
         this.revisionApprovalRepository = revisionApprovalRepository;
         this.requestRepository = requestRepository;
@@ -75,6 +76,7 @@ public class TaskService {
         this.receipts = receipts;
         this.execution = execution;
         this.workflowPermissions = workflowPermissions;
+        this.overdueWriter = overdueWriter;
         this.decisionTransaction = new TransactionTemplate(transactionManager);
         this.decisionTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -99,6 +101,7 @@ public class TaskService {
     private final CommandReceipts receipts;
     private final ExecutionRuntime execution;
     private final WorkflowPermissions workflowPermissions;
+    private final OverdueNotificationWriter overdueWriter;
 
     @Transactional(readOnly = true)
     public PageResponse<TaskSummaryDto> getTasks(String scope, AssignmentState assignmentState, Boolean overdue,
@@ -611,8 +614,7 @@ public class TaskService {
         sendNotification(eventKey, newAssignee, "TASK_REASSIGNED", task,
                 "Bạn được phân công nhiệm vụ mới", "Hồ sơ: " + request.getTitle());
         if (task.getDueAt() != null && task.getDueAt().isBefore(Instant.now())) {
-            notificationRepository.insertOverdue(eventKey, newAssigneeId, request.getId(), taskId,
-                    "Nhiệm vụ đã quá hạn", "Hồ sơ: " + request.getTitle());
+            overdueWriter.write(task, newAssigneeId);
         }
         receipts.complete(receipt, request, task, 200, Map.of());
     }
