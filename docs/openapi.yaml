@@ -265,6 +265,10 @@ components:
       type: integer
       format: int64
       minimum: 0
+    RequestVersionValue:
+      type: string
+      pattern: '^[0-9]+$'
+      description: Non-negative int64 version serialized as a decimal string.
     RequestVersions:
       type: object
       required: [requestVersion, editVersion]
@@ -306,7 +310,7 @@ components:
       nullable: true
       properties:
         id: { type: string }
-        taskVersion: { $ref: '#/components/schemas/RequestVersion' }
+        taskVersion: { $ref: '#/components/schemas/RequestVersionValue' }
         assignmentState: { type: string, enum: [ASSIGNED, GROUP_OPEN, NEEDS_ASSIGNMENT] }
         dueAt: { type: string, format: date-time, nullable: true }
     RequestDetail:
@@ -348,28 +352,29 @@ components:
               childRequestId: { type: string, nullable: true }
         modelVersion: { type: integer, enum: [1, 2] }
         cancelReason: { type: string, nullable: true }
-        requestVersion: { $ref: '#/components/schemas/RequestVersion' }
+        requestVersion: { $ref: '#/components/schemas/RequestVersionValue' }
         editVersion:
-          type: integer
-          format: int64
+          type: string
+          pattern: '^[0-9]+$'
           description: Included only while the Employee owner has a working copy.
         flags: { type: array, items: { type: string } }
         allowedActions:
           type: array
           items: { type: string, enum: [VIEW, EDIT, SUBMIT, CANCEL, DELETE, RESUBMIT] }
     RequestWorkingCopy:
-      allOf:
-        - $ref: '#/components/schemas/RequestVersions'
-        - type: object
-          properties:
-            requestId: { type: string }
-            formData: { type: object, additionalProperties: true }
-            updatedAt: { type: string, format: date-time }
-            baseRevisionId: { type: string }
-            baseRevisionNo: { type: integer }
-            returnReason: { type: string, nullable: true }
-            returnedByName: { type: string }
-            returnedStepName: { type: string }
+      type: object
+      required: [requestId, formData, requestVersion, editVersion]
+      properties:
+        requestId: { type: string }
+        formData: { type: object, additionalProperties: true }
+        requestVersion: { $ref: '#/components/schemas/RequestVersionValue' }
+        editVersion: { $ref: '#/components/schemas/RequestVersionValue' }
+        updatedAt: { type: string, format: date-time }
+        baseRevisionId: { type: string }
+        baseRevisionNo: { type: integer }
+        returnReason: { type: string }
+        returnedByName: { type: string }
+        returnedStepName: { type: string }
     RequestRevisionSummary:
       type: object
       properties:
@@ -1018,6 +1023,7 @@ paths:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
     get:
       summary: Read the Employee owner's working copy
+      description: Working copies are readable in DRAFT and RETURNED. Terminal requests hide any retained working copy.
       security: [{ bearerAuth: [] }]
       responses:
         '200':
@@ -1029,7 +1035,7 @@ paths:
         '404': { $ref: '#/components/responses/ContextNotFound' }
     patch:
       summary: Edit the Employee owner's returned request
-      description: Applies only to a RETURNED working copy and accepts form data and both versions. The submitted title and revisions are immutable for this command.
+      description: Applies only to a RETURNED working copy whose base revision is still current. Checks both versions and validates fields against the pinned schema. The submitted title and revisions are immutable for this command.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -1079,20 +1085,49 @@ paths:
   /api/v1/requests/{id}/resubmit:
     post:
       summary: Resubmit the Employee owner's returned request
-      description: Current ownership and ROLE_EMPLOYEE are checked under the shared policy guard. Request owner integration pending.
-      x-flowops-integration: pending-request-owner
+      description: Validates the stored working copy against its pinned schema and restarts from the first step, including when the canonical diff is empty. DEC01 is open. Prior revisions and approvals remain stored with their original revision. The same authenticated owner can replay a committed response using the same key and input.
       security: [{ bearerAuth: [] }]
-      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/RequestVersions'
+                - type: object
+                  required: [baseRevisionId]
+                  properties:
+                    baseRevisionId:
+                      type: string
+                      pattern: '^[1-9][0-9]{0,18}$'
+                      description: Positive int64 identifier matching both the current revision and the working-copy base.
       responses:
-        '200': { description: Resubmitted request }
+        '200':
+          description: Request detail for the restarted workflow or its stored replay
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestDetail' }
+        '400': { description: Missing or malformed versions, base revision ID or idempotency key }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/ContextNotFound' }
-        '409': { $ref: '#/components/responses/ContextConflict' }
+        '409':
+          description: Wrong request state, stale versions or working-copy base, or idempotency key reuse with different input
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: Invalid form data persisted in the working copy or invalid routing
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/requests/{id}/cancel:
     post:
       summary: Cancel a request as its Employee owner
-      description: Cancels the pending task and closes open incidents under the request lock.
+      description: Cancels a DRAFT, PENDING or RETURNED request. Closes pending tasks, active execution and open incidents and writes one REQUEST_CANCELLED notification for the owner in the same transaction. A retained working copy is hidden once the request is terminal.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
@@ -1105,10 +1140,14 @@ paths:
               type: object
               required: [requestVersion, reason]
               properties:
-                requestVersion: { type: integer, format: int64, minimum: 0 }
+                requestVersion: { $ref: '#/components/schemas/RequestVersion' }
                 reason: { type: string, minLength: 1 }
       responses:
-        '200': { description: Cancelled request detail or its stored replay }
+        '200':
+          description: Cancelled request detail or its stored replay
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestDetail' }
         '400': { description: Invalid or missing required input }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }

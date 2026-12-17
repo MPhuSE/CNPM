@@ -1,0 +1,683 @@
+{
+  "info": {
+    "name": "FlowOps SCRUM-23 Request Revision and Cancellation",
+    "description": "Run in collection order on an isolated test database. Set the four input variables in a private Postman environment. This collection creates, returns, resubmits and cancels a synthetic Procurement request.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "",
+      "description": "Base URL of an isolated FlowOps test deployment"
+    },
+    {
+      "key": "workflowVersionId",
+      "value": "",
+      "description": "Published V1 PROCUREMENT version using the seed field schema"
+    },
+    {
+      "key": "employeeToken",
+      "value": "",
+      "description": "Private bearer token of an active Employee"
+    },
+    {
+      "key": "approverToken",
+      "value": "",
+      "description": "Private bearer token of the Employee snapshot manager eligible to approve"
+    }
+  ],
+  "item": [
+    {
+      "name": "SCRUM-109 Create Procurement draft",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{fixtureId}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"workflowVersionId\":\"{{workflowVersionId}}\",\"title\":\"SCRUM-23 Postman {{fixtureId}}\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set(\"fixtureId\", pm.variables.replaceIn(\"{{$guid}}\"));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+              "const saved = pm.response.json();",
+              "pm.collectionVariables.set(\"requestId\", saved.id);",
+              "pm.collectionVariables.set(\"requestVersion\", saved.requestVersion);",
+              "pm.collectionVariables.set(\"editVersion\", saved.editVersion);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-109 Save the initial form",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{requestId}}/draft",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{requestVersion}},\"editVersion\":{{editVersion}},\"formData\":{\"item\":\"Equipment\",\"quantity\":1,\"amount\":\"12000000\"}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const saved = pm.response.json();",
+              "pm.collectionVariables.set(\"requestVersion\", saved.requestVersion);",
+              "pm.collectionVariables.set(\"editVersion\", saved.editVersion);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-109 Submit the initial form",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{submitKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{requestId}}/submit",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{requestVersion}},\"editVersion\":{{editVersion}}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set(\"submitKey\", pm.variables.replaceIn(\"{{$guid}}\"));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const saved = pm.response.json();",
+              "pm.collectionVariables.set(\"firstRevisionId\", saved.currentRevisionId);",
+              "pm.collectionVariables.set(\"firstSubmittedAt\", saved.firstSubmittedAt);",
+              "pm.collectionVariables.set(\"requestVersion\", saved.requestVersion);",
+              "pm.collectionVariables.set(\"taskId\", saved.currentTask.id);",
+              "pm.collectionVariables.set(\"taskVersion\", saved.currentTask.taskVersion);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-109 Approver requests changes",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{approverToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{decisionKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/tasks/{{taskId}}/decisions",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{requestVersion}},\"taskVersion\":{{taskVersion}},\"revisionId\":\"{{firstRevisionId}}\",\"action\":\"REQUEST_CHANGES\",\"reason\":\"Update the amount\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set(\"decisionKey\", pm.variables.replaceIn(\"{{$guid}}\"));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-109 Read returned working copy",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{requestId}}/edit"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const saved = pm.response.json();",
+              "pm.test(\"Working-copy base is the submitted revision\", () => pm.expect(saved.baseRevisionId).to.eql(pm.collectionVariables.get(\"firstRevisionId\")));",
+              "pm.collectionVariables.set(\"baseRevisionId\", saved.baseRevisionId);",
+              "pm.collectionVariables.set(\"requestVersion\", saved.requestVersion);",
+              "pm.collectionVariables.set(\"editVersion\", saved.editVersion);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-109 Save the material change",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{requestId}}/edit",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{requestVersion}},\"editVersion\":{{editVersion}},\"formData\":{\"item\":\"Equipment\",\"quantity\":1,\"amount\":\"120000000\"}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const saved = pm.response.json();",
+              "pm.collectionVariables.set(\"requestVersion\", saved.requestVersion);",
+              "pm.collectionVariables.set(\"editVersion\", saved.editVersion);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-110 Resubmit and start a new revision",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{resubmitKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{requestId}}/resubmit",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{requestVersion}},\"editVersion\":{{editVersion}},\"baseRevisionId\":\"{{baseRevisionId}}\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set(\"resubmitKey\", pm.variables.replaceIn(\"{{$guid}}\"));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const result = pm.response.json();",
+              "pm.test(\"New revision preserves firstSubmittedAt\", () => {",
+              "  pm.expect(result.currentRevisionNo).to.eql(2);",
+              "  pm.expect(result.firstSubmittedAt).to.eql(pm.collectionVariables.get(\"firstSubmittedAt\"));",
+              "});",
+              "pm.collectionVariables.set(\"nextRevisionId\", result.currentRevisionId);",
+              "pm.collectionVariables.set(\"cancelVersion\", result.requestVersion);",
+              "pm.collectionVariables.set(\"resubmitResponse\", JSON.stringify(result));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-110 Read restart decision",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{requestId}}/revisions/{{nextRevisionId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Restarts for the changed amount\", () => {",
+              "  const revision = pm.response.json();",
+              "  pm.expect(revision.restartRequired).to.eql(true);",
+              "  pm.expect(revision.changedFields).to.eql([\"amount\"]);",
+              "  pm.expect(revision.effectiveApprovals).to.eql([]);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-110 Check the old snapshot stays unchanged",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{requestId}}/revisions/{{firstRevisionId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Old amount preserved\", () => pm.expect(pm.response.json().formData.amount).to.eql(\"12000000\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-110 Replay the same resubmit command",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{resubmitKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{requestId}}/resubmit",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{requestVersion}},\"editVersion\":{{editVersion}},\"baseRevisionId\":\"{{baseRevisionId}}\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Original response replayed\", () => pm.expect(pm.response.json()).to.deep.eql(JSON.parse(pm.collectionVariables.get(\"resubmitResponse\"))));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-110 Reject key reuse with different input",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{resubmitKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{requestId}}/resubmit",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{requestVersion}},\"editVersion\":{{differentEditVersion}},\"baseRevisionId\":\"{{baseRevisionId}}\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set(\"differentEditVersion\", Number(pm.collectionVariables.get(\"editVersion\")) + 1);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+              "pm.test(\"Key already used\", () => pm.expect(pm.response.json().code).to.eql(\"IDEMPOTENCY_KEY_REUSED\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-111 Cancel the pending request",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{cancelKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{requestId}}/cancel",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{cancelVersion}},\"reason\":\"Withdraw synthetic request\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set(\"cancelKey\", pm.variables.replaceIn(\"{{$guid}}\"));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const result = pm.response.json();",
+              "pm.test(\"State is terminal\", () => pm.expect(result.status).to.eql(\"CANCELLED\"));",
+              "pm.collectionVariables.set(\"cancelResponse\", JSON.stringify(result));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-111 Replay cancel",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{cancelKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{requestId}}/cancel",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{cancelVersion}},\"reason\":\"Withdraw synthetic request\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Original cancellation replayed\", () => pm.expect(pm.response.json()).to.deep.eql(JSON.parse(pm.collectionVariables.get(\"cancelResponse\"))));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-111 Terminal detail hides working copy",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{requestId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Terminal response hides edit state\", () => {",
+              "  const request = pm.response.json();",
+              "  pm.expect(request.workingCopyData).to.be.null;",
+              "  pm.expect(request).not.to.have.property(\"editVersion\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-111 Terminal working copy unavailable",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{requestId}}/edit"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCRUM-111 Owner receives exactly one cancellation notification",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/notifications?page=0&size=100"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"One notification for this request\", () => {",
+              "  const id = pm.collectionVariables.get(\"requestId\");",
+              "  const notices = pm.response.json().items.filter(n => n.requestId === id && n.type === \"REQUEST_CANCELLED\");",
+              "  pm.expect(notices.length).to.eql(1);",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

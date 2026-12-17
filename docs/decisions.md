@@ -49,6 +49,13 @@ This file records the auth, organization and contextual authorization decisions 
 - Detail only exposes a working copy and its version to an Employee owner. `currentTask` summarizes a single visible task of the current revision. Parallel V2 progress uses `activeSteps`. Task commands still require their own authorization. Revision detail exposes stored approval provenance after the request and revision scope checks.
 - `effectiveApprovals` reads `revision_approvals`. V2 decisions currently advance the runtime without writing that table, so a V2 revision may have an empty provenance list. Persisting V2 provenance belongs to the Approvals and Workflow owners.
 
+## SCRUM-23 amendment, resubmission and cancellation
+
+- DEC01 remains OPEN. Resubmission always creates a fresh revision and restarts from the pinned workflow's first step, including when the canonical diff is empty. Approval provenance stays on its original revision. Number and VND diffs use exact decimal comparison. Workflow versions, request codes, source snapshots and first-submission timestamps remain tied to the original request.
+- The Employee owner edits and submits a RETURNED working copy only while its base revision is current. Successful resubmit removes the working copy. Cancellation retains any working copy in storage and hides it from terminal request detail and working-copy APIs.
+- Cancellation closes the root request's pending tasks, active execution and open incidents. It writes a single `REQUEST_CANCELLED` notification for the owner with the cancellation event key in the same transaction as state, audit and receipt. Retries replay after checking current ownership and role. Request cancellation leaves the existing runtime's descendant handling in place.
+- SCRUM-22 owns task decisions and runtime integration evidence. SCRUM-25 owns FE amendment previews and notification labels. The existing CONTINUE preview for legacy fields is advisory while DEC01 is open. The optional resubmit reason sent by FE is outside the current backend contract and remains unstored.
+
 ## Baseline corrections from SCRUM-75
 
 - V1 omits `lock_version` from `departments` and `approval_groups`; SCRUM-76 corrected their mapping without altering the applied migration. Hibernate validation on a fresh database no longer needs a test shim.

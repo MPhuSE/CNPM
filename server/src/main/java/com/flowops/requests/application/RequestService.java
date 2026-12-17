@@ -16,6 +16,8 @@ import com.flowops.audit.infrastructure.persistence.SpringDataAuditLogRepository
 import com.flowops.audit.infrastructure.persistence.SpringDataRequestEventRepository;
 import com.flowops.identity.infrastructure.persistence.SpringDataUserRepository;
 import com.flowops.identity.infrastructure.persistence.UserJpaEntity;
+import com.flowops.notifications.infrastructure.persistence.NotificationJpaEntity;
+import com.flowops.notifications.infrastructure.persistence.SpringDataNotificationRepository;
 import com.flowops.operations.infrastructure.persistence.SpringDataIncidentRepository;
 import com.flowops.requests.api.dto.*;
 import com.flowops.identity.domain.RoleCode;
@@ -26,7 +28,6 @@ import com.flowops.shared.application.ClockPort;
 import com.flowops.shared.application.dto.PageResponse;
 import com.flowops.shared.domain.BusinessRuleException;
 import com.flowops.shared.domain.EntityNotFoundException;
-import com.flowops.shared.domain.ForbiddenActionException;
 import com.flowops.workflowconfig.api.dto.WorkflowCommands.Violation;
 import com.flowops.workflowconfig.domain.VersionStatus;
 import com.flowops.workflowconfig.domain.WorkflowKind;
@@ -59,7 +60,8 @@ public class RequestService {
                           SpringDataWorkflowDefinitionRepository definitions, ContextualAuthorizationPolicy authorization,
                           ClockPort clock, ExecutionRuntime execution,
                           com.flowops.workflowconfig.application.WorkflowPermissions permissions,
-                          SpringDataRevisionApprovalRepository revisionApprovals) {
+                          SpringDataRevisionApprovalRepository revisionApprovals,
+                          SpringDataNotificationRepository notifications) {
         this.requestRepository = requestRepository;
         this.revisionRepository = revisionRepository;
         this.editRepository = editRepository;
@@ -80,6 +82,7 @@ public class RequestService {
         this.execution = execution;
         this.permissions = permissions;
         this.revisionApprovals = revisionApprovals;
+        this.notifications = notifications;
     }
 
 
@@ -103,6 +106,7 @@ public class RequestService {
     private final ExecutionRuntime execution;
     private final com.flowops.workflowconfig.application.WorkflowPermissions permissions;
     private final SpringDataRevisionApprovalRepository revisionApprovals;
+    private final SpringDataNotificationRepository notifications;
 
     @Transactional
     public RequestDetailDto createDraft(CreateDraftRequest req, Long requesterId) {
@@ -176,8 +180,11 @@ public class RequestService {
         if (!Objects.equals(dto.getEditVersion(), edit.getLockVersion())) {
             throw new ConcurrencyConflictException("EDIT_STALE", "Dữ liệu soạn thảo đã thay đổi");
         }
-        if (expectedState == RequestStatus.RETURNED && dto.getTitle() != null) {
-            throw new WorkflowValidationException(List.of(new Violation("title", "Chỉ sửa tiêu đề khi hồ sơ còn là nháp")));
+        if (expectedState == RequestStatus.RETURNED) {
+            requireCurrentEditBase(request, edit);
+            if (dto.getTitle() != null) {
+                throw new WorkflowValidationException(List.of(new Violation("title", "Chỉ sửa tiêu đề khi hồ sơ còn là nháp")));
+            }
         }
         JsonNode formData = dto.getFormData();
         validateFormData(request.getWorkflowVersion(), formData, false);
@@ -314,11 +321,11 @@ public class RequestService {
         var actor = authorization.lockForCommand(requesterId);
         var receipt = receipts.begin(requesterId, "RESUBMIT", key, requestId, dto.getRequestVersion(),
                 dto.getEditVersion(), dto.getBaseRevisionId());
-        var request = getOwnedRequest(requestId, requesterId);
-        authorization.requireEmployeeOwner(actor, requestId, request.getRequester().getId());
+        var request = lockOwnedRequest(requestId, actor);
         if (receipt.replay()) return receipts.response(receipt, RequestDetailDto.class);
+        var base = request.getCurrentRevision();
         if (request.getStatus() != RequestStatus.RETURNED || !Objects.equals(dto.getRequestVersion(), request.getLockVersion())
-                || request.getCurrentRevision() == null || !request.getCurrentRevision().getId().toString().equals(dto.getBaseRevisionId())) {
+                || base == null || !base.getId().toString().equals(dto.getBaseRevisionId())) {
             throw new ConcurrencyConflictException("REQUEST_STALE", "Hồ sơ bổ sung đã thay đổi");
         }
         var edit = editRepository.findById(requestId)
@@ -326,39 +333,37 @@ public class RequestService {
         if (!Objects.equals(dto.getEditVersion(), edit.getLockVersion())) {
             throw new ConcurrencyConflictException("EDIT_STALE", "Dữ liệu bổ sung đã thay đổi");
         }
-        var before = readFormJson(request.getCurrentRevision().getFormData());
+        requireCurrentEditBase(request, edit);
+        var before = readFormJson(base.getFormData());
         var after = readFormJson(edit.getFormData());
-        var fields = new TreeSet<String>();
-        before.fieldNames().forEachRemaining(fields::add);
-        after.fieldNames().forEachRemaining(fields::add);
-        var changed = objectMapper.createArrayNode();
-        fields.stream().filter(field -> !Objects.equals(before.get(field), after.get(field))).forEach(changed::add);
         WorkflowVersionJpaEntity version = request.getWorkflowVersion();
-        validateFormData(version, readFormJson(edit.getFormData()), true);
+        validateFormData(version, after, true);
+        var changed = RevisionChangeClassifier.changedFields(readFormJson(version.getFormSchema()), before, after);
         WorkflowStepJpaEntity startStep = version.getStartStep();
-
-        // Increment revision
-        int nextRevNo = request.getCurrentRevision() != null ? request.getCurrentRevision().getRevisionNo() + 1 : 2;
+        Instant now = clock.now().truncatedTo(ChronoUnit.MICROS);
+        stopExecution(request, now, "Hồ sơ được gửi lại theo lần chạy mới");
+        // Release pending-task constraints before the runtime inserts a task for the new revision.
+        taskRepository.flush();
 
         RequestRevisionJpaEntity newRev = new RequestRevisionJpaEntity();
         newRev.setRequest(request);
-        newRev.setRevisionNo(nextRevNo);
+        newRev.setRevisionNo(base.getRevisionNo() + 1);
         newRev.setFormData(edit.getFormData());
-        newRev.setChangedFields(changed.toString());
+        newRev.setChangedFields(objectMapper.valueToTree(changed).toString());
         newRev.setRestartRequired(true);
         newRev.setResumeStep(startStep);
         newRev.setSubmittedBy(request.getRequester());
-        newRev.setSubmittedAt(Instant.now());
+        newRev.setSubmittedAt(now);
         newRev = revisionRepository.save(newRev);
 
         request.setCurrentRevision(newRev);
         request.setStatus(RequestStatus.PENDING);
-        request.setLastSubmittedAt(Instant.now());
+        request.setLastSubmittedAt(now);
         request.setCurrentStep(startStep);
         request = requestRepository.save(request);
 
         UUID eventKey = UUID.randomUUID();
-        var task = startExecution(request, newRev, eventKey, Instant.now());
+        var task = startExecution(request, newRev, eventKey, now);
         var event = new RequestEventJpaEntity();
         event.setEventKey(eventKey);
         event.setRequest(request);
@@ -388,9 +393,7 @@ public class RequestService {
         var actor = authorization.lockForCommand(requesterId);
         String reason = dto.getReason().strip();
         var receipt = receipts.begin(requesterId, "CANCEL", key, requestId, dto.getRequestVersion(), reason);
-        var request = requestRepository.lockById(requestId)
-                .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
-        authorization.requireEmployeeOwner(actor, requestId, request.getRequester().getId());
+        var request = lockOwnedRequest(requestId, actor);
         if (receipt.replay()) return receipts.response(receipt, RequestDetailDto.class);
 
         if (!Objects.equals(dto.getRequestVersion(), request.getLockVersion())
@@ -399,23 +402,11 @@ public class RequestService {
             throw new ConcurrencyConflictException("REQUEST_STALE", "Hồ sơ đã thay đổi hoặc đã kết thúc");
         }
 
-        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
-        var task = request.getWorkflowVersion().getModelVersion() == 1
-                ? taskRepository.lockPendingByRequestId(requestId).orElse(null) : null;
-        if (request.getWorkflowVersion().getModelVersion() == 2) execution.cancel(request, now);
+        Instant now = clock.now().truncatedTo(ChronoUnit.MICROS);
+        var task = stopExecution(request, now, reason);
         request.setStatus(RequestStatus.CANCELLED);
         request.setCancelReason(reason);
         request.setCompletedAt(now);
-        if (task != null) {
-            task.setStatus(TaskStatus.CANCELLED);
-            task.setCompletedAt(now);
-        }
-        incidentRepository.findAllByRequestIdAndStatus(requestId, "OPEN").forEach(incident -> {
-            incident.setStatus("CLOSED_CANCELLED");
-            incident.setClosedAt(now);
-            incident.setResolutionReason(reason);
-        });
-
         var revision = request.getCurrentRevision();
         UUID eventKey = UUID.randomUUID();
         var event = new RequestEventJpaEntity();
@@ -438,6 +429,15 @@ public class RequestService {
         audit.setEntityId(requestId.toString());
         audit.setDetails(objectMapper.createObjectNode().put("reason", reason).toString());
         auditLogRepository.save(audit);
+
+        var notification = new NotificationJpaEntity();
+        notification.setEventKey(eventKey);
+        notification.setUser(request.getRequester());
+        notification.setRequest(request);
+        notification.setNotificationType("REQUEST_CANCELLED");
+        notification.setTitle("Hồ sơ đã được hủy");
+        notification.setCreatedAt(now);
+        notifications.save(notification);
 
         requestRepository.flush();
         var response = toDetailDto(request, null, actor);
@@ -484,7 +484,7 @@ public class RequestService {
         var request = findRequest(requestId);
         var pending = currentTasks(request);
         requireReadable(request, actor, pending);
-        var edit = authorization.canReadWorkingCopy(actor, request.getRequester().getId())
+        var edit = hasOpenWorkingCopy(request) && authorization.canReadWorkingCopy(actor, request.getRequester().getId())
                 ? editRepository.findById(requestId).orElse(null) : null;
         return toDetailDto(request, edit, actor, pending);
     }
@@ -533,6 +533,7 @@ public class RequestService {
         var actor = authorization.currentActor(callerId);
         var request = findRequest(id);
         authorization.requireWorkingCopyRead(actor, id, request.getRequester().getId());
+        if (!hasOpenWorkingCopy(request)) throw new EntityNotFoundException("Bản nháp", id);
         var edit = editRepository.findById(id).orElseThrow(() -> new EntityNotFoundException("Bản nháp", id));
         var base = edit.getBaseRevision();
         var returned = base != null && request.getStatus() == RequestStatus.RETURNED
@@ -655,14 +656,37 @@ public class RequestService {
                 task.getAssignmentState() == AssignmentState.GROUP_OPEN, true);
     }
 
-    private RequestJpaEntity getOwnedRequest(Long requestId, Long requesterId) {
-        RequestJpaEntity request = requestRepository.lockById(requestId)
-                .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
+    private boolean hasOpenWorkingCopy(RequestJpaEntity request) {
+        return request.getStatus() == RequestStatus.DRAFT || request.getStatus() == RequestStatus.RETURNED;
+    }
 
-        if (!Objects.equals(request.getRequester().getId(), requesterId)) {
-            throw new ForbiddenActionException("ACCESS_DENIED", "Bạn không có quyền thao tác trên hồ sơ của người khác");
+    private void requireCurrentEditBase(RequestJpaEntity request, RequestEditJpaEntity edit) {
+        var base = edit.getBaseRevision();
+        var current = request.getCurrentRevision();
+        if (base == null || current == null || !base.getId().equals(current.getId())) {
+            throw new ConcurrencyConflictException("EDIT_STALE", "Bản soạn thảo không còn khớp phiên bản đang được bổ sung");
         }
-        return request;
+    }
+
+    private TaskJpaEntity stopExecution(RequestJpaEntity request, Instant now, String reason) {
+        // V2 may close some incidents itself. Capture the open rows before stopping it.
+        var openIncidents = incidentRepository.findAllByRequestIdAndStatus(request.getId(), "OPEN");
+        TaskJpaEntity task = null;
+        if (request.getWorkflowVersion().getModelVersion() == 2) {
+            execution.cancel(request, now);
+        } else {
+            task = taskRepository.lockPendingByRequestId(request.getId()).orElse(null);
+            if (task != null) {
+                task.setStatus(TaskStatus.CANCELLED);
+                task.setCompletedAt(now);
+            }
+        }
+        for (var incident : openIncidents) {
+            incident.setStatus("CLOSED_CANCELLED");
+            incident.setClosedAt(now);
+            incident.setResolutionReason(reason);
+        }
+        return task;
     }
 
     private RequestJpaEntity lockOwnedRequest(Long requestId, ContextualAuthorizationPolicy.Actor actor) {
