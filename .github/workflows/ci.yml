@@ -1,0 +1,73 @@
+name: FlowOps CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: |
+            server/pom.xml
+            server/.mvn/wrapper/maven-wrapper.properties
+      - name: Verify on PostgreSQL Testcontainers
+        shell: bash
+        run: |
+          ./mvnw --batch-mode clean verify -Dapi.version=1.44 \
+            -Dflowops.scheduler.cron=- \
+            -Dflowops.workflow.worker-delay-ms=3600000 \
+            -Dflowops.workflow.handoff-worker-enabled=false 2>&1 | tee maven-verify.log
+      - name: Upload Surefire reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: |
+            server/maven-verify.log
+            server/target/surefire-reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Playwright Smoke with API fixtures
+        env:
+          FLOWOPS_E2E_EVIDENCE_DIR: test-results/smoke-evidence
+        run: npm run test:smoke
+      - name: Upload Playwright failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-smoke-failure
+          path: |
+            client/playwright-report/
+            client/test-results/
+          if-no-files-found: ignore
+          retention-days: 7

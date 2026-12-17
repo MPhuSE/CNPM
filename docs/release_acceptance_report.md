@@ -1,73 +1,41 @@
-# Báo cáo Nghiệm thu & Checklist Bàn giao Release — FlowOps (SRS 2.0)
+# Báo cáo nghiệm thu và bàn giao release FlowOps
 
-- **Phiên bản:** `1.0.0-SNAPSHOT` (Nhánh `Trinh`)
-- **Ngày lập:** 2026-12-08
-- **Phạm vi:** Sprint 1–4 (FR01–FR21, AT01–14, NFR)
+- Baseline `0f6582d7a3c4b711ac0c4d76b84c77357fef8fa9` từ `dev`. Phiên chạy 2026-12-17 trên working tree Phase B `chore/flowops-deployment-qa`.
+- Môi trường macOS arm64, Docker Desktop 29.8.2 (VM 8 CPU, 10,68 GiB), PostgreSQL 16.16, Temurin JRE 21.0.13.1 và Nginx. Project `flowops-qa-86ddd17f` dùng volume riêng. Maven dùng PostgreSQL Testcontainers riêng. Frontend chạy kiểm tra local với Node 24.22.2 và Playwright 1.65.1, CI cấu hình Node 22.
+- [Ma trận AT01–14](sprint4_acceptance_test_matrix.md) ghi lệnh, từng AC, kết quả và artifact của phiên chạy.
 
----
+## 1. Đóng gói và chạy hệ thống
 
-## 1. Bảng ánh xạ truy vết (Traceability Matrix: FR $\rightarrow$ Module $\rightarrow$ AT)
+- Backend build bằng Maven Wrapper 3.9.14 với checksum đã pin. Builder cài `unzip` để Wrapper tải đúng archive ZIP. Image runtime chạy UID/GID 10001, profile `prod`, và chờ PostgreSQL trả lời trước khi Spring Boot áp dụng Flyway V1–V11. JAR deploy loại cấu hình dev. Runtime nhận JWT secret và DB password từ môi trường.
+- Docker Compose ghi nhận cả ba container healthy, cổng Nginx QA `15173`, API `18080` và PostgreSQL `15432` trên loopback. Qua Nginx, cả năm tài khoản đăng nhập và gọi `/me` thành công. Endpoint refresh quay cookie `Secure`/`HttpOnly` và Origin ngoài allowlist trả `403`.
+- Hai lần build cùng context cho cùng application manifest `sha256:bdac353933fe635e5be7d9ea95bda1829e4979e887d39d71aa075aa3eca2cfdb` và cùng image config. BuildKit tạo provenance attestation riêng cho từng lần. Xem `image-verification.log`, `compose-ps.log` và `nginx-preflight.log`.
 
-| FR | Mô tả ngắn | Module Backend / Frontend | Test Case (AT) | Trạng thái thực tế |
-|---|---|---|---|---|
-| **FR01** | Đăng nhập, JWT session, refresh rotation, logout, đổi mật khẩu | `identity` / `features/auth` | AT01 | Unit PASS; DB Integration BLOCKED (thiếu Docker) |
-| **FR02** | Quản lý phòng ban, người dùng, nhóm duyệt | `organization`, `identity` / `features/organization` | AT02 | Đã triển khai & build sạch; E2E BLOCKED (thiếu DB) |
-| **FR03** | Phân quyền 3 roles (`EMPLOYEE`, `APPROVER`, `ADMIN`), chống IDOR | `shared/infrastructure`, `RequireRole` | AT01, AT02 | `@PreAuthorize` & `RequireRole` hoàn chỉnh; E2E BLOCKED |
-| **FR04–07** | Định nghĩa workflow, form schema, rule AND/OR, publish/archive v2 | `workflowconfig`, `workflowruntime` / `workflow-builder` | AT03, AT08 | `RuleEvaluatorTest` (4/4 PASS); E2E BLOCKED |
-| **FR08–12** | Tạo nháp, submit, xem hồ sơ, yêu cầu bổ sung, resubmit revision | `requests` / `features/my-requests` | AT04, AT05, AT08 | Đã triển khai; E2E BLOCKED |
-| **FR13–14** | Task Inbox (mine/group), Claim (`GROUP_OPEN -> ASSIGNED`), Decision | `approvals` / `features/task-inbox` | AT06, AT07, AT09 | `TaskServiceUnitTest` (5/5 PASS); DB Integration BLOCKED |
-| **FR15** | Hàng đợi điều phối `NEEDS_ASSIGNMENT`, Reassign theo DEC02, giữ SLA | `operations`, `approvals` / `features/coordination` | AT09, AT10 | `CoordinationAndIncidentUnitTest` PASS; E2E BLOCKED |
-| **FR16** | Sự cố `ROUTING_ERROR`, `safeTrace`, Recover giữ `workflow_version_id` | `operations` / `features/coordination` | AT11 | `CoordinationAndIncidentUnitTest` PASS; E2E BLOCKED |
-| **FR17** | Idempotency-Key (`command_receipts`) & Khóa lạc quan (`lock_version`) | `operations`, `approvals`, `requests` | AT04, AT06, AT09 | Unit PASS; DB constraint test BLOCKED |
-| **FR18–19** | Thông báo in-app & Scheduler nhắc quá hạn SLA | `notifications` / `features/notifications` | AT12 | Đã triển khai; Scheduler DB test BLOCKED |
-| **FR20** | Request timeline (`request_events`) & Audit log quản trị | `audit` / `features/audit` | AT13 | Đã triển khai; E2E BLOCKED |
-| **FR21** | Admin Dashboard (`UTC+7`, `first_submitted_at`, `0–4h` due-soon, drill-down) | `reporting` / `features/dashboard` | AT13 | `DashboardServiceUnitTest` (2/2 PASS); E2E BLOCKED |
+## 2. Kiểm thử và tích hợp liên tục
 
----
-
-## 2. Tổng hợp số liệu kiểm thử thực tế
-
-- **Backend Unit Tests:** `23/23 PASS` (0 fail, 0 skip).
-- **Frontend TypeScript (`tsc --noEmit`) & Production Build (`vite build`):** `PASS` (0 errors).
-- **Ma trận `AT01–14`:**
-  - **PASS (mức Unit/Build):** 0 (nếu tính end-to-end DB đầy đủ), **4 nhóm AT có Unit Test PASS trực tiếp** (`AT01`, `AT10`, `AT11`, `AT13` phần logic).
-  - **FAIL:** 0 (3 lỗi biên dịch/TS phát hiện trong quá trình phát triển đã được sửa và retest PASS).
-  - **BLOCKED:** Các bài test tích hợp PostgreSQL/Docker (`TaskVerticalSliceIntegrationTest`, `AuthSessionIntegrationTest`), E2E full-flow và `AT14` (Load/Backup-Restore) bị **BLOCKED** do môi trường thực thi hiện tại không có Docker daemon / PostgreSQL instance đang chạy.
-
----
-
-## 3. Hạn chế, Rủi ro & Quyết định còn mở (`DEC/TBD`)
-
-| Mã | Trạng thái | Tác động & Phương án kiểm soát rủi ro |
+| Bộ kiểm thử | Pass / fail / skip | Ghi nhận |
 |---|---|---|
-| **DEC02** | `OPEN` | Chỉ mở luồng Reassign cho bước `GROUP` (thành viên active có `ROLE_APPROVER`, khác `requester_id`). Bước `USER`/`MANAGER` bị cô lập và trả `422 ASSIGNEE_NOT_ELIGIBLE` nếu chọn thay thế tùy ý. |
-| **DEC03** | `OPEN` | Chưa chốt máy tham chiếu & ngưỡng p95 cho NFR01; cần chạy benchmark trên môi trường staging có PostgreSQL. |
-| **DEC04** | `OPEN` | Chưa chốt retention policy & lịch backup/restore tự động; hiện không tự xóa log/receipt. |
-| **TBD07–10** | `OPEN` | Giữ mặc định bảo mật chặt (chỉ quyền hiện tại được đọc, không auto-escalation khi requester là manager, giữ nguyên V7 seed dev). |
-| **Schema Baseline** | `OPEN` | Theo `docs/decisions.md`, Flyway `V1` chưa có `lock_version` cho `departments`/`approval_groups` trong khi `BaseEntity` ánh xạ cột này; cần migration bổ sung được Owner phê duyệt trước khi chạy `ddl-auto: validate` trên DB sạch. |
+| Maven verify | **119 / 0 / 0** | 26 unit và 93 integration, gồm 10 ca SLA/Notification trên PostgreSQL. |
+| Frontend | **3 / 0 / 0** lệnh | `npm ci`, lint, production build. |
+| Playwright Smoke | **21 / 0 / 0** | API fixture, 14 ảnh. |
+| API Smoke | **5 / 0 / 0** | Health, login, `/me`, danh mục workflow và requests trên API QA. |
+| Playwright Real-API | **17 / 0 / 0** | Chromium qua Nginx, 33,7 giây, 13 ảnh. Bao gồm UI 360px/1366px và thao tác bàn phím Tab, Enter, Escape. |
+| Validation CI | **1 / 0 / 0** | `actionlint` pass. Workflow GitHub-hosted chờ chạy sau khi đưa nhánh lên remote. |
 
----
+Lượt Real-API đầu ghi nhận HTTP 429 khi nhiều tài khoản dùng chung IP của proxy. Lượt cuối dùng giới hạn 120 lần trong 15 phút trên project QA. Mặc định server vẫn 30. Hai ca thao tác work item chờ PUT trả `204` và trạng thái đã lưu trước bước kế tiếp.
 
-## 4. Hướng dẫn Demo & Thứ tự Vận hành Chuẩn
+## 3. Backup/restore và tải
 
-1. **Khởi động PostgreSQL** (PostgreSQL 16+, database `flowops`).
-2. **Khởi động Backend (`server/`):**
-   - Cấu hình biến môi trường DB (`SPRING_DATASOURCE_URL`, `USER`, `PASSWORD`), `FLOWOPS_JWT_SECRET`.
-   - Chạy `./mvnw spring-boot:run` — Flyway tự động chạy migration `V1..V7` (seed 3 workflows mẫu: `PROCUREMENT`, `EXPENSE_REIMBURSEMENT`, `ACCESS_REQUEST` và các tài khoản mẫu).
-3. **Khởi động Frontend (`client/`):**
-   - `npm install && npm run dev` (truy cập `http://localhost:5173`, proxy `/api` về `http://localhost:8080`).
-4. **Kịch bản Demo End-to-End chuẩn:**
-   - **Bước 1 (Employee):** Đăng nhập `ROLE_EMPLOYEE` -> tạo & submit hồ sơ `PROCUREMENT` với `amount = 15,000,000` (qua nhánh Finance) và `EXPENSE_REIMBURSEMENT`.
-   - **Bước 2 (Approver):** Đăng nhập `ROLE_APPROVER` -> vào `/inbox` -> `Claim` task nhóm -> `REQUEST_CHANGES` -> Employee chỉnh sửa & `Resubmit` -> Approver `APPROVE` kết thúc.
-   - **Bước 3 (Admin Coordination):** Submit `ACCESS_REQUEST` từ trưởng bộ phận (kích hoạt `NEEDS_ASSIGNMENT`) -> Đăng nhập `ROLE_ADMIN` -> vào `/coordination` -> lọc độc lập theo trạng thái/cờ/SLA -> thực hiện `Reassign` (theo DEC02, giữ nguyên `dueAt`) hoặc `Recover` sự cố `ROUTING_ERROR`.
-   - **Bước 4 (Admin Dashboard):** Vào `/dashboard` -> lọc khoảng ngày `UTC+7` & Workflow -> kiểm tra số liệu không đếm trùng resubmit, kiểm thẻ `0–4h` sắp hạn và bấm drill-down đối chiếu tổng số bản ghi khớp tuyệt đối.
+- Backup custom format **134.711 byte**, mode `0600`, mất **0,70 giây**. Restore vào DB mới `flowops_qa_restore_drill` mất **0,57 giây**, gồm kiểm archive và tạo DB. Dừng API QA trước khi dump. Số dòng và fingerprint khớp **8/8 bảng**, gồm 11 Flyway records, 13 requests, 14 revisions, 2 approvals, 83 audit entries, 31 notifications, 63 events và 19 tasks. Kiểm chứng đã chặn archive sai, ghi đè output, project ngoài QA, đích là DB nguồn và DB đích đã tồn tại.
+- k6 **1.0.0**, 60 giây ramp với tối đa 16 VU đọc và 4 VU ghi, tổng đỉnh **20 VU**. Employee và Approver chạy trên QA, với chu trình ghi Create → Patch → Submit → Cancel. **5/5 ngưỡng pass**, p95 đọc **12,04 ms**, p95 ghi **25,64 ms**, **0/5.429** HTTP lỗi, **88,23 req/s**, **5.430/5.430** checks. Sau tải có **115 hồ sơ và 115 task đều CANCELLED**. Các bản ghi lịch sử vẫn ở DB QA.
+- Restore chạy trên cùng máy, cùng phiên bản PostgreSQL và một fixture nhỏ. `pg_dump` theo từng DB và không bao gồm role cấp cluster. Các số liệu tải là của QA local. **DEC03** còn môi trường tham chiếu. **DEC04** còn retention, lịch backup, RPO và RTO production.
 
----
+## 4. Điều kiện còn mở
 
-## 5. Checklist Bàn giao Release
+| Nội dung | Trạng thái |
+|---|---|
+| AT12 trên deployment nhiều instance và toàn chu kỳ cron | **PARTIAL**, đã kiểm worker cạnh tranh trong integration và stack Compose một instance. |
+| AT14 trên môi trường tham chiếu và kiểm accessibility diện rộng | **PARTIAL**, có load, restore drill và kiểm responsive/bàn phím trên fixture đã nêu. |
+| DEC01, DEC02 và các TBD nghiệp vụ | Giữ trạng thái theo [decision log](decisions.md). |
+| CI trên GitHub Actions | **NOT RUN**, phần local xác minh các lệnh và cú pháp workflow. |
 
-- [x] Code Frontend & Backend biên dịch sạch (`npm run lint && npm run build`, `./mvnw test-compile`).
-- [x] Unit tests Backend chạy thực tế (`23/23 PASS`).
-- [x] API Contract (`docs/openapi.yaml`) đồng bộ với các endpoint Sprint 3 & Sprint 4.
-- [x] Không chứa secret/credentials thật trong source code hoặc log.
-- [ ] **Điều kiện trước khi Go-Live:** Chạy đầy đủ `AT01–14` trên môi trường có Docker/PostgreSQL thật và xác nhận đóng hoặc phê duyệt miễn trừ cho các mục `DEC/TBD` đang `OPEN`.
+Cách tái lập môi trường và vận hành nằm trong [README](../README.md#3-khởi-chạy-hệ-thống). Đường dẫn log và ảnh của lượt chạy ở [ma trận nghiệm thu](sprint4_acceptance_test_matrix.md#1-lệnh-và-kết-quả).

@@ -68,50 +68,61 @@ flowops/
 
 ## 3. Khởi chạy hệ thống
 
-### Bước 1: Khởi động Cơ sở dữ liệu (PostgreSQL 16)
+### Docker Compose đầy đủ
 
 ```bash
-# Chạy từ thư mục gốc CNPM; chỉ cần copy lần đầu.
-cp infra/.env.example infra/.env
-# Sửa FLOWOPS_JWT_SECRET trong infra/.env bằng một key riêng, ví dụ output của: openssl rand -base64 48
-# Với Docker volume đã tồn tại, giữ đúng DB name/user/password hiện có; đổi POSTGRES_PASSWORD không đổi password trong volume cũ.
-docker compose --env-file infra/.env -f infra/compose.yaml up -d
+# Chạy ở thư mục gốc CNPM.
+test -f infra/.env || (umask 077; cp infra/.env.example infra/.env)
+# Điền SPRING_DATASOURCE_PASSWORD và JWT secret riêng vào infra/.env trước khi chạy.
+# Có thể dùng openssl rand -hex 48 để tạo JWT secret.
+docker compose --env-file infra/.env -f infra/compose.yaml up -d --build --wait
 docker compose --env-file infra/.env -f infra/compose.yaml ps
+curl -fsS http://localhost:8080/actuator/health
 ```
 
-`infra/.env.example` là template được commit; `infra/.env` bị Git ignore. Compose lấy cùng `SPRING_DATASOURCE_USERNAME/PASSWORD` mà backend dùng. Nếu cổng 5432 đã được PostgreSQL khác dùng, xử lý xung đột cổng trước khi khởi động; không xóa volume để reset.
+Mở `http://localhost:5173` để vào Nginx. Nginx chuyển `/api/` tới `server:8080` trên mạng Compose. Server chạy `prod`, vào PostgreSQL qua `postgres:5432`, và đặt refresh cookie `Secure`. Dùng `localhost` cho demo loopback. Nếu triển khai qua hostname khác, cung cấp HTTPS và khai báo đúng Origin trình duyệt. PostgreSQL phải trả lời `SELECT 1` trước khi API khởi động. Nginx chờ API qua `/actuator/health`, rồi healthcheck trang chủ.
 
-### Bước 2: Khởi động Backend (Spring Boot)
+Compose project mặc định tiếp tục dùng volume hiện có của project. Giữ DB name, user và password khớp volume cũ, vì biến `POSTGRES_PASSWORD` chỉ khởi tạo password trên volume mới. `FLOWOPS_DB_HOST_PORT`, `FLOWOPS_API_HOST_PORT` và `FLOWOPS_WEB_HOST_PORT` đặt cổng loopback. Khi đổi cổng web, cập nhật `FLOWOPS_CORS_ORIGINS` theo URL mới.
+
+### Chỉ chạy PostgreSQL, dùng Spring Boot và Vite trên host
 
 ```bash
+docker compose --env-file infra/.env -f infra/compose.yaml up -d --wait postgres
 cd server
 ./mvnw spring-boot:run
 ```
 
-Profile `dev` tự đọc `../infra/.env` khi chạy lệnh từ thư mục `server`; không cần `source` trong terminal. Nếu file thiếu, hãy copy template ở bước 1 trước khi chạy. Profile production không nạp file dev và vẫn yêu cầu biến môi trường riêng.
+Profile `dev` tự đọc `../infra/.env` từ thư mục `server`. Backend mặc định ở `http://localhost:8080`, Swagger UI ở `/swagger-ui/index.html`. Flyway áp dụng các migration đến V11 trên DB mới.
 
-* Backend chạy tại: `http://localhost:8080`
-* Swagger UI: `http://localhost:8080/swagger-ui/index.html`
-* Flyway chạy các migration đến V11, bao gồm cấu trúc thực thi V2 và bàn giao BPM.
-
-Kiểm tra DB local sau khi backend khởi động (không thay đổi dữ liệu):
+Từ thư mục gốc, kiểm tra Flyway trên DB Compose sau khi backend khởi động.
 
 ```bash
-docker exec flowops-postgres psql -U flowops -d flowops -c "SELECT installed_rank, version, description, success FROM flyway_schema_history ORDER BY installed_rank;"
-docker exec flowops-postgres psql -U flowops -d flowops -c "SELECT count(*) AS table_count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'flyway_schema_history';"
-curl -i http://localhost:8080/actuator/health
+docker compose --env-file infra/.env -f infra/compose.yaml exec -T postgres sh -c \
+  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT installed_rank, version, description, success FROM flyway_schema_history ORDER BY installed_rank"'
+curl -fsS http://localhost:8080/actuator/health
 ```
 
-`./mvnw clean verify -Dapi.version=1.44` dùng PostgreSQL tạm của Testcontainers; nó không kiểm tra database trong Docker Compose. Để xem V8/V9 trên DB local hiện có, phải chạy backend với `infra/.env` rồi truy vấn `flyway_schema_history` như trên. Không chạy `docker compose down -v`.
+`./mvnw clean verify -Dapi.version=1.44` chạy trên PostgreSQL tạm của Testcontainers. Docker Desktop trên Mac có thể cần `DOCKER_HOST=unix://$HOME/.docker/run/docker.sock`. Thứ tự và các tùy chọn chạy trong CI nằm trong [workflow](.github/workflows/ci.yml).
 
-### Bước 3: Khởi động Frontend (React + Tailwind CSS)
+Mở tab riêng để chạy Vite từ `client/` khi dùng backend trên host.
 
 ```bash
-cd client
+npm ci
 npm run dev
 ```
 
-* Frontend chạy tại: `http://localhost:5173`
+### QA cách ly và diễn tập backup/restore
+
+- Dùng project riêng tên `flowops-qa-*`, file env riêng có `FLOWOPS_ENVIRONMENT=qa`, DB nguồn tên `flowops_qa_*` và ba cổng loopback chưa sử dụng. Compose tạo network và volume theo tên project. Cấp riêng năm tài khoản QA theo vai trò Employee, Manager, Finance, IT và Admin. Chỉ đặt lại mật khẩu seed trên DB QA mới, giữ quan hệ manager và approval group. Giữ secrets, archive và trace ngoài checkout.
+- Real-API nhận `FLOWOPS_E2E_BASE_URL` là URL của Nginx QA. Từ `client/`, chạy `npm ci`, `npx --no-install playwright install chromium`, rồi `npx --no-install playwright test e2e/real-api` với năm cặp `FLOWOPS_E2E_<ACTOR>_USER/PASS`. `npm run test:smoke` trong CI dùng API fixture. API Smoke dùng URL API và `FLOWOPS_ORIGIN` đúng với URL Nginx. Chạy k6 sau kiểm thử chức năng với tài khoản Employee và Approver QA, rồi đối chiếu trạng thái hồ sơ do workload tạo.
+- `backup.sh` tạo archive PostgreSQL custom format với quyền hạn chế. `restore.sh` yêu cầu archive tin cậy và tên DB chưa tồn tại bắt đầu bằng `flowops_qa_restore_`. Đối soát Flyway history, requests, revisions, approvals, audit, notifications và events giữa snapshot nguồn và DB phục hồi. **DEC04 vẫn OPEN** cho lịch, retention, RPO và RTO.
+
+```bash
+scripts/backup.sh "$QA_PROJECT" "$QA_ENV_FILE" flowops_qa_source "$QA_OUTPUT/flowops.dump"
+scripts/restore.sh "$QA_PROJECT" "$QA_ENV_FILE" "$QA_OUTPUT/flowops.dump" flowops_qa_restore_drill
+```
+
+Xem [ma trận nghiệm thu](docs/sprint4_acceptance_test_matrix.md) và [báo cáo release](docs/release_acceptance_report.md) để đối chiếu phiên kiểm chứng và artifact.
 
 ---
 
