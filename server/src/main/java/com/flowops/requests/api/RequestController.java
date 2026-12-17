@@ -126,7 +126,7 @@ public class RequestController {
     public ResponseEntity<RequestDetailDto> resubmitRequest(
             @PathVariable Long id,
             @RequestHeader("Idempotency-Key") UUID key,
-            @RequestBody ResubmitRequestDto dto
+            @Valid @RequestBody ResubmitRequestDto dto
     ) {
         Long requesterId = SecurityUtils.getRequiredCurrentUserId();
         return ResponseEntity.ok(requestService.resubmitRequest(id, dto, requesterId, key));

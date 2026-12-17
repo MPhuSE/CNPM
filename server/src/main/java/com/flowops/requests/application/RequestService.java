@@ -26,7 +26,6 @@ import com.flowops.shared.application.ClockPort;
 import com.flowops.shared.application.dto.PageResponse;
 import com.flowops.shared.domain.BusinessRuleException;
 import com.flowops.shared.domain.EntityNotFoundException;
-import com.flowops.shared.domain.ForbiddenActionException;
 import com.flowops.workflowconfig.api.dto.WorkflowCommands.Violation;
 import com.flowops.workflowconfig.domain.VersionStatus;
 import com.flowops.workflowconfig.domain.WorkflowKind;
@@ -317,11 +316,11 @@ public class RequestService {
         var actor = authorization.lockForCommand(requesterId);
         var receipt = receipts.begin(requesterId, "RESUBMIT", key, requestId, dto.getRequestVersion(),
                 dto.getEditVersion(), dto.getBaseRevisionId());
-        var request = getOwnedRequest(requestId, requesterId);
-        authorization.requireEmployeeOwner(actor, requestId, request.getRequester().getId());
+        var request = lockOwnedRequest(requestId, actor);
         if (receipt.replay()) return receipts.response(receipt, RequestDetailDto.class);
+        var base = request.getCurrentRevision();
         if (request.getStatus() != RequestStatus.RETURNED || !Objects.equals(dto.getRequestVersion(), request.getLockVersion())
-                || request.getCurrentRevision() == null || !request.getCurrentRevision().getId().toString().equals(dto.getBaseRevisionId())) {
+                || base == null || !base.getId().toString().equals(dto.getBaseRevisionId())) {
             throw new ConcurrencyConflictException("REQUEST_STALE", "Hồ sơ bổ sung đã thay đổi");
         }
         var edit = editRepository.findById(requestId)
@@ -329,39 +328,37 @@ public class RequestService {
         if (!Objects.equals(dto.getEditVersion(), edit.getLockVersion())) {
             throw new ConcurrencyConflictException("EDIT_STALE", "Dữ liệu bổ sung đã thay đổi");
         }
-        var before = readFormJson(request.getCurrentRevision().getFormData());
+        requireCurrentEditBase(request, edit);
+        var before = readFormJson(base.getFormData());
         var after = readFormJson(edit.getFormData());
-        var fields = new TreeSet<String>();
-        before.fieldNames().forEachRemaining(fields::add);
-        after.fieldNames().forEachRemaining(fields::add);
-        var changed = objectMapper.createArrayNode();
-        fields.stream().filter(field -> !Objects.equals(before.get(field), after.get(field))).forEach(changed::add);
         WorkflowVersionJpaEntity version = request.getWorkflowVersion();
-        validateFormData(version, readFormJson(edit.getFormData()), true);
+        validateFormData(version, after, true);
+        var changed = RevisionChangeClassifier.changedFields(readFormJson(version.getFormSchema()), before, after);
         WorkflowStepJpaEntity startStep = version.getStartStep();
-
-        // Increment revision
-        int nextRevNo = request.getCurrentRevision() != null ? request.getCurrentRevision().getRevisionNo() + 1 : 2;
+        Instant now = clock.now().truncatedTo(ChronoUnit.MICROS);
+        stopExecution(request, now, "Hồ sơ được gửi lại theo lần chạy mới");
+        // Release pending-task constraints before the runtime inserts a task for the new revision.
+        taskRepository.flush();
 
         RequestRevisionJpaEntity newRev = new RequestRevisionJpaEntity();
         newRev.setRequest(request);
-        newRev.setRevisionNo(nextRevNo);
+        newRev.setRevisionNo(base.getRevisionNo() + 1);
         newRev.setFormData(edit.getFormData());
-        newRev.setChangedFields(changed.toString());
+        newRev.setChangedFields(objectMapper.valueToTree(changed).toString());
         newRev.setRestartRequired(true);
         newRev.setResumeStep(startStep);
         newRev.setSubmittedBy(request.getRequester());
-        newRev.setSubmittedAt(Instant.now());
+        newRev.setSubmittedAt(now);
         newRev = revisionRepository.save(newRev);
 
         request.setCurrentRevision(newRev);
         request.setStatus(RequestStatus.PENDING);
-        request.setLastSubmittedAt(Instant.now());
+        request.setLastSubmittedAt(now);
         request.setCurrentStep(startStep);
         request = requestRepository.save(request);
 
         UUID eventKey = UUID.randomUUID();
-        var task = startExecution(request, newRev, eventKey, Instant.now());
+        var task = startExecution(request, newRev, eventKey, now);
         var event = new RequestEventJpaEntity();
         event.setEventKey(eventKey);
         event.setRequest(request);
@@ -658,22 +655,33 @@ public class RequestService {
                 task.getAssignmentState() == AssignmentState.GROUP_OPEN, true);
     }
 
-    private RequestJpaEntity getOwnedRequest(Long requestId, Long requesterId) {
-        RequestJpaEntity request = requestRepository.lockById(requestId)
-                .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
-
-        if (!Objects.equals(request.getRequester().getId(), requesterId)) {
-            throw new ForbiddenActionException("ACCESS_DENIED", "Bạn không có quyền thao tác trên hồ sơ của người khác");
-        }
-        return request;
-    }
-
     private void requireCurrentEditBase(RequestJpaEntity request, RequestEditJpaEntity edit) {
         var base = edit.getBaseRevision();
         var current = request.getCurrentRevision();
         if (base == null || current == null || !base.getId().equals(current.getId())) {
             throw new ConcurrencyConflictException("EDIT_STALE", "Bản soạn thảo không còn khớp phiên bản đang được bổ sung");
         }
+    }
+
+    private TaskJpaEntity stopExecution(RequestJpaEntity request, Instant now, String reason) {
+        // V2 may close some incidents itself. Capture the open rows before stopping it.
+        var openIncidents = incidentRepository.findAllByRequestIdAndStatus(request.getId(), "OPEN");
+        TaskJpaEntity task = null;
+        if (request.getWorkflowVersion().getModelVersion() == 2) {
+            execution.cancel(request, now);
+        } else {
+            task = taskRepository.lockPendingByRequestId(request.getId()).orElse(null);
+            if (task != null) {
+                task.setStatus(TaskStatus.CANCELLED);
+                task.setCompletedAt(now);
+            }
+        }
+        for (var incident : openIncidents) {
+            incident.setStatus("CLOSED_CANCELLED");
+            incident.setClosedAt(now);
+            incident.setResolutionReason(reason);
+        }
+        return task;
     }
 
     private RequestJpaEntity lockOwnedRequest(Long requestId, ContextualAuthorizationPolicy.Actor actor) {
