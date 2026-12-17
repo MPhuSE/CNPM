@@ -16,6 +16,8 @@ import com.flowops.audit.infrastructure.persistence.SpringDataAuditLogRepository
 import com.flowops.audit.infrastructure.persistence.SpringDataRequestEventRepository;
 import com.flowops.identity.infrastructure.persistence.SpringDataUserRepository;
 import com.flowops.identity.infrastructure.persistence.UserJpaEntity;
+import com.flowops.notifications.infrastructure.persistence.NotificationJpaEntity;
+import com.flowops.notifications.infrastructure.persistence.SpringDataNotificationRepository;
 import com.flowops.operations.infrastructure.persistence.SpringDataIncidentRepository;
 import com.flowops.requests.api.dto.*;
 import com.flowops.identity.domain.RoleCode;
@@ -58,7 +60,8 @@ public class RequestService {
                           SpringDataWorkflowDefinitionRepository definitions, ContextualAuthorizationPolicy authorization,
                           ClockPort clock, ExecutionRuntime execution,
                           com.flowops.workflowconfig.application.WorkflowPermissions permissions,
-                          SpringDataRevisionApprovalRepository revisionApprovals) {
+                          SpringDataRevisionApprovalRepository revisionApprovals,
+                          SpringDataNotificationRepository notifications) {
         this.requestRepository = requestRepository;
         this.revisionRepository = revisionRepository;
         this.editRepository = editRepository;
@@ -79,6 +82,7 @@ public class RequestService {
         this.execution = execution;
         this.permissions = permissions;
         this.revisionApprovals = revisionApprovals;
+        this.notifications = notifications;
     }
 
 
@@ -102,6 +106,7 @@ public class RequestService {
     private final ExecutionRuntime execution;
     private final com.flowops.workflowconfig.application.WorkflowPermissions permissions;
     private final SpringDataRevisionApprovalRepository revisionApprovals;
+    private final SpringDataNotificationRepository notifications;
 
     @Transactional
     public RequestDetailDto createDraft(CreateDraftRequest req, Long requesterId) {
@@ -388,9 +393,7 @@ public class RequestService {
         var actor = authorization.lockForCommand(requesterId);
         String reason = dto.getReason().strip();
         var receipt = receipts.begin(requesterId, "CANCEL", key, requestId, dto.getRequestVersion(), reason);
-        var request = requestRepository.lockById(requestId)
-                .orElseThrow(() -> new EntityNotFoundException("Hồ sơ", requestId));
-        authorization.requireEmployeeOwner(actor, requestId, request.getRequester().getId());
+        var request = lockOwnedRequest(requestId, actor);
         if (receipt.replay()) return receipts.response(receipt, RequestDetailDto.class);
 
         if (!Objects.equals(dto.getRequestVersion(), request.getLockVersion())
@@ -399,23 +402,11 @@ public class RequestService {
             throw new ConcurrencyConflictException("REQUEST_STALE", "Hồ sơ đã thay đổi hoặc đã kết thúc");
         }
 
-        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
-        var task = request.getWorkflowVersion().getModelVersion() == 1
-                ? taskRepository.lockPendingByRequestId(requestId).orElse(null) : null;
-        if (request.getWorkflowVersion().getModelVersion() == 2) execution.cancel(request, now);
+        Instant now = clock.now().truncatedTo(ChronoUnit.MICROS);
+        var task = stopExecution(request, now, reason);
         request.setStatus(RequestStatus.CANCELLED);
         request.setCancelReason(reason);
         request.setCompletedAt(now);
-        if (task != null) {
-            task.setStatus(TaskStatus.CANCELLED);
-            task.setCompletedAt(now);
-        }
-        incidentRepository.findAllByRequestIdAndStatus(requestId, "OPEN").forEach(incident -> {
-            incident.setStatus("CLOSED_CANCELLED");
-            incident.setClosedAt(now);
-            incident.setResolutionReason(reason);
-        });
-
         var revision = request.getCurrentRevision();
         UUID eventKey = UUID.randomUUID();
         var event = new RequestEventJpaEntity();
@@ -438,6 +429,15 @@ public class RequestService {
         audit.setEntityId(requestId.toString());
         audit.setDetails(objectMapper.createObjectNode().put("reason", reason).toString());
         auditLogRepository.save(audit);
+
+        var notification = new NotificationJpaEntity();
+        notification.setEventKey(eventKey);
+        notification.setUser(request.getRequester());
+        notification.setRequest(request);
+        notification.setNotificationType("REQUEST_CANCELLED");
+        notification.setTitle("Hồ sơ đã được hủy");
+        notification.setCreatedAt(now);
+        notifications.save(notification);
 
         requestRepository.flush();
         var response = toDetailDto(request, null, actor);
@@ -484,7 +484,7 @@ public class RequestService {
         var request = findRequest(requestId);
         var pending = currentTasks(request);
         requireReadable(request, actor, pending);
-        var edit = authorization.canReadWorkingCopy(actor, request.getRequester().getId())
+        var edit = hasOpenWorkingCopy(request) && authorization.canReadWorkingCopy(actor, request.getRequester().getId())
                 ? editRepository.findById(requestId).orElse(null) : null;
         return toDetailDto(request, edit, actor, pending);
     }
@@ -533,6 +533,7 @@ public class RequestService {
         var actor = authorization.currentActor(callerId);
         var request = findRequest(id);
         authorization.requireWorkingCopyRead(actor, id, request.getRequester().getId());
+        if (!hasOpenWorkingCopy(request)) throw new EntityNotFoundException("Bản nháp", id);
         var edit = editRepository.findById(id).orElseThrow(() -> new EntityNotFoundException("Bản nháp", id));
         var base = edit.getBaseRevision();
         var returned = base != null && request.getStatus() == RequestStatus.RETURNED
@@ -653,6 +654,10 @@ public class RequestService {
                 task.getCandidateGroup() == null ? null : task.getCandidateGroup().getId(),
                 task.getAssignmentState() == AssignmentState.ASSIGNED,
                 task.getAssignmentState() == AssignmentState.GROUP_OPEN, true);
+    }
+
+    private boolean hasOpenWorkingCopy(RequestJpaEntity request) {
+        return request.getStatus() == RequestStatus.DRAFT || request.getStatus() == RequestStatus.RETURNED;
     }
 
     private void requireCurrentEditBase(RequestJpaEntity request, RequestEditJpaEntity edit) {
