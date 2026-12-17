@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { getAssignedTask, getRealApiHeaders, getRealCredentials, loginWithRealApi } from '../helpers/real-auth.helper';
+import { completeRealWorkItem, getAssignedTask, getRealApiHeaders, getRealCredentials, loginWithRealApi } from '../helpers/real-auth.helper';
 
 test('@real-api V2 · đề xuất, duyệt đồng thời và hoàn thành công việc', async ({ page, request }) => {
   const actors = ['admin', 'employee', 'manager', 'finance', 'it'] as const;
@@ -128,7 +128,7 @@ test('@real-api V2 · đề xuất, duyệt đồng thời và hoàn thành côn
   await page.goto(`/inbox/${task.id}`);
   const complete = page.getByRole('button', { name: 'Hoàn thành công việc' });
   await expect(complete).toBeDisabled();
-  await page.getByLabel('Đối chiếu danh sách').check();
+  await completeRealWorkItem(page, 'Đối chiếu danh sách');
   await page.getByLabel('Đã kiểm tra').check();
   await page.getByLabel('Kết quả bàn giao').fill('Đã bàn giao cho phòng họp');
   await complete.click();
