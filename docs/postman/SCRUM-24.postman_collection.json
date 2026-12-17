@@ -1,0 +1,392 @@
+{
+  "info": {
+    "name": "FlowOps SCRUM-24 SLA Notifications",
+    "description": "Run in order on an isolated database. Set the input variables in a private environment. The collection creates a request and checks recipient scope, pagination, and idempotent read against the existing TASK_ASSIGNED notification. Run SlaNotificationIntegrationTest for overdue processing, worker concurrency, and rollback.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "",
+      "description": "Base URL of an isolated FlowOps test deployment"
+    },
+    {
+      "key": "workflowVersionId",
+      "value": "",
+      "description": "Published V1 PROCUREMENT version with the seed form schema and manager assignment"
+    },
+    {
+      "key": "employeeToken",
+      "value": "",
+      "description": "Private bearer token of an active Employee"
+    },
+    {
+      "key": "approverToken",
+      "value": "",
+      "description": "Private bearer token of the distinct active Approver assigned by the manager step"
+    }
+  ],
+  "item": [
+    {
+      "name": "Create Procurement draft",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{fixtureId}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"workflowVersionId\":\"{{workflowVersionId}}\",\"title\":\"SCRUM-24 Postman {{fixtureId}}\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set(\"fixtureId\", pm.variables.replaceIn(\"{{$guid}}\"));",
+              "pm.collectionVariables.unset(\"notificationId\");",
+              "pm.collectionVariables.unset(\"firstReadAt\");"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+              "const response = pm.response.json();",
+              "pm.collectionVariables.set(\"requestVersion\", response.requestVersion);",
+              "pm.collectionVariables.set(\"editVersion\", response.editVersion);",
+              "pm.collectionVariables.set(\"requestId\", response.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Save valid initial form",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{requestId}}/draft",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{requestVersion}},\"editVersion\":{{editVersion}},\"formData\":{\"item\":\"Equipment\",\"quantity\":1,\"amount\":\"12000000\"}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const response = pm.response.json();",
+              "pm.collectionVariables.set(\"requestVersion\", response.requestVersion);",
+              "pm.collectionVariables.set(\"editVersion\", response.editVersion);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Submit and assign the task",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{submitKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/requests/{{requestId}}/submit",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"requestVersion\":{{requestVersion}},\"editVersion\":{{editVersion}}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set(\"submitKey\", pm.variables.replaceIn(\"{{$guid}}\"));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Task was assigned\", () => pm.expect(pm.response.json().currentTask.assignmentState).to.eql(\"ASSIGNED\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "List unread as the recipient",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{approverToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/notifications?unread=true&page=0&size=100"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const page = pm.response.json();",
+              "const notice = page.items.find(item => item.type === \"TASK_ASSIGNED\" && item.requestId === pm.collectionVariables.get(\"requestId\"));",
+              "pm.test(\"Scoped unread page includes the assigned task\", () => {",
+              "    pm.expect(page).to.include({ page: 0, size: 100 });",
+              "    pm.expect(Number(page.total)).to.be.at.least(page.items.length);",
+              "    pm.expect(page.items.every(item => item.readAt === null)).to.eql(true);",
+              "    pm.expect(notice).to.be.an(\"object\");",
+              "});",
+              "if (notice) pm.collectionVariables.set(\"notificationId\", notice.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Employee cannot read another recipient's notice",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{employeeToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/notifications/{{notificationId}}/read"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Recipient marks the notice as read",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{approverToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/notifications/{{notificationId}}/read"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Record the first read timestamp",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{approverToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/notifications?unread=false&page=0&size=100"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const page = pm.response.json();",
+              "const notice = page.items.find(item => item.id === pm.collectionVariables.get(\"notificationId\"));",
+              "pm.test(\"Notice has a read timestamp\", () => pm.expect(notice && notice.readAt).to.be.a(\"string\"));",
+              "if (notice && notice.readAt) pm.collectionVariables.set(\"firstReadAt\", notice.readAt);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Repeat mark-read",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{approverToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/notifications/{{notificationId}}/read"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Verify the first read timestamp was preserved",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{approverToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/notifications?unread=false&page=0&size=100"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const page = pm.response.json();",
+              "const notice = page.items.find(item => item.id === pm.collectionVariables.get(\"notificationId\"));",
+              "pm.test(\"Read timestamp is unchanged\", () => {",
+              "    pm.expect(notice && notice.readAt).to.be.a(\"string\");",
+              "    pm.expect(notice.readAt).to.eql(pm.collectionVariables.get(\"firstReadAt\"));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Notice leaves the unread filter",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{approverToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/notifications?unread=true&page=0&size=100"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const page = pm.response.json();",
+              "const notice = page.items.find(item => item.id === pm.collectionVariables.get(\"notificationId\"));",
+              "pm.test(\"Read notice is excluded\", () => pm.expect(notice).to.be.undefined);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Page size above 100 returns 400",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{approverToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/notifications?size=101"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
