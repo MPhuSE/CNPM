@@ -2,6 +2,7 @@ package com.flowops.requests;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.flowops.bootstrap.FlowOpsApplication;
 import com.flowops.requests.api.dto.DeleteDraftDto;
@@ -31,6 +32,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -498,6 +501,406 @@ class RequestApiIntegrationTest {
                 .andExpect(jsonPath("$.effectiveApprovals[0].isInherited").value(false));
         call(get(path(legacyId, "/revisions/" + legacyRev)), MANAGER, null, null).andExpect(status().isNotFound());
         assertFalse(ids(list(MANAGER, "PROCUREMENT", "VISIBLE", 0)).contains(legacyId));
+    }
+
+    @Test
+    void resubmitValidatesCommandAndRejectsWorkingCopyFromAnOlderRevision() throws Exception {
+        var original = submit(save(draft(EMPLOYEE, 1), EMPLOYEE, PROCUREMENT), EMPLOYEE, UUID.randomUUID());
+        String id = original.path("id").asText();
+        var firstCommand = resubmitBody(returnForChanges(original));
+        var revised = resubmit(id, firstCommand, UUID.randomUUID());
+        var currentEdit = returnForChanges(revised);
+        var command = resubmitBody(currentEdit);
+
+        call(post(path(id, "/resubmit")), EMPLOYEE, command, null).andExpect(status().isBadRequest());
+        call(post(path(id, "/resubmit")), EMPLOYEE, mapper.createObjectNode(), UUID.randomUUID())
+                .andExpect(status().isBadRequest());
+        call(post(path(id, "/resubmit")), EMPLOYEE, command.deepCopy().put("editVersion", -1), UUID.randomUUID())
+                .andExpect(status().isBadRequest());
+        call(post(path(id, "/resubmit")), EMPLOYEE, command.deepCopy().put("baseRevisionId", "9223372036854775808"),
+                UUID.randomUUID()).andExpect(status().isBadRequest());
+        call(post(path(id, "/resubmit")), ADMIN, firstCommand, UUID.randomUUID()).andExpect(status().isForbidden());
+        call(post(path(id, "/resubmit")), EMPLOYEE, firstCommand, UUID.randomUUID()).andExpect(status().isConflict());
+
+        jdbc.update("update request_edits set base_revision_id=? where request_id=?",
+                original.path("currentRevisionId").asLong(), Long.valueOf(id));
+        var patchBody = versions(currentEdit);
+        patchBody.set("formData", currentEdit.path("formData"));
+        call(patch(path(id, "/edit")), EMPLOYEE, patchBody, null).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EDIT_STALE"));
+        UUID staleKey = UUID.randomUUID();
+        call(post(path(id, "/resubmit")), EMPLOYEE, command, staleKey).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EDIT_STALE"));
+        assertEquals(0, receiptCount(staleKey));
+        assertEquals(2, count("request_revisions", id));
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from audit_logs where action='AUTHORIZATION_DENIED' and entity_id=?
+                """, Integer.class, id));
+    }
+
+    @Test
+    void savesExactDecimalsAndValidatesThePersistedResubmitForm() throws Exception {
+        String original = PROCUREMENT.replace("\"quantity\":1", "\"quantity\":1.00000000000000000001");
+        var draft = draft(EMPLOYEE, 1);
+        var patchBody = versions(draft);
+        patchBody.set("formData", exactJson(original));
+        var saved = read(call(patch(path(draft.path("id").asText(), "/draft")), EMPLOYEE, patchBody, null)
+                .andExpect(status().isOk()));
+        var submitted = submit(saved, EMPLOYEE, UUID.randomUUID());
+        String id = submitted.path("id").asText();
+        var edit = returnForChanges(submitted);
+        assertEquals(new BigDecimal("1.00000000000000000001"), jdbc.queryForObject(
+                "select (form_data->>'quantity')::numeric from request_edits where request_id=?",
+                BigDecimal.class, Long.valueOf(id)));
+
+        String different = original.replace("00000000000000000001", "00000000000000000002");
+        var edited = editForm(id, edit, exactJson(different));
+        var body = versions(edited).put("baseRevisionId", edit.path("baseRevisionId").asText());
+        UUID key = UUID.randomUUID();
+        jdbc.update("update request_edits set form_data=cast(? as jsonb) where request_id=?",
+                different.replace("\"item\"", "\"unknown\""), Long.valueOf(id));
+        call(post(path(id, "/resubmit")), EMPLOYEE, body, key).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.details[?(@.field == 'formData.unknown')]").isNotEmpty());
+        assertEquals(0, receiptCount(key));
+        assertEquals(1, count("request_revisions", id));
+
+        jdbc.update("update request_edits set form_data=cast(? as jsonb) where request_id=?", different, Long.valueOf(id));
+        var result = resubmit(id, body, key);
+        assertEquals(List.of("quantity"), mapper.convertValue(
+                revision(id, result.path("currentRevisionId").asText()).path("changedFields"), List.class));
+        assertEquals(new BigDecimal("1.00000000000000000002"), jdbc.queryForObject(
+                "select (form_data->>'quantity')::numeric from request_revisions where id=?",
+                BigDecimal.class, result.path("currentRevisionId").asLong()));
+    }
+
+    @Test
+    void equivalentDiffRestartsAndSameKeyReplaysAfterNewStateWithoutDuplicatingEffects() throws Exception {
+        var initial = submit(save(draft(EMPLOYEE, 1), EMPLOYEE, PROCUREMENT), EMPLOYEE, UUID.randomUUID());
+        String id = initial.path("id").asText();
+        var edit = returnForChanges(initial);
+        var saved = editForm(id, edit, exactJson(PROCUREMENT
+                .replace("\"quantity\":1", "\"quantity\":1.00").replace("5000000", "0005000000")));
+        var command = versions(saved).put("baseRevisionId", edit.path("baseRevisionId").asText());
+        UUID key = UUID.randomUUID();
+        assertEquals(List.of(200, 200), race(
+                () -> http(post(path(id, "/resubmit")), EMPLOYEE, command, key),
+                () -> http(post(path(id, "/resubmit")), EMPLOYEE, command, key)));
+        var first = resubmit(id, command, key);
+        var next = revision(id, first.path("currentRevisionId").asText());
+        assertTrue(next.path("restartRequired").asBoolean());
+        assertEquals(mapper.createArrayNode(), next.path("changedFields"));
+        assertEquals(2, count("request_revisions", id));
+        assertEquals(2, count("tasks", id));
+        assertEquals(1, eventCount(id, "RESUBMITTED"));
+        assertEquals(2, notificationCount(id, "TASK_ASSIGNED"));
+        assertEquals(1, receiptCount(key));
+
+        cancel(id, deletion(first).put("reason", "End replay fixture"), UUID.randomUUID());
+        assertEquals(first, resubmit(id, command, key));
+        call(post(path(id, "/resubmit")), EMPLOYEE, command.deepCopy().put("editVersion", 55), key)
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"));
+        assertEquals(1, eventCount(id, "RESUBMITTED"));
+        assertEquals(2, notificationCount(id, "TASK_ASSIGNED"));
+    }
+
+    @Test
+    void materialChangeFromFinanceRestartsV1WithFreshSlaAndPreservesOldApproval() throws Exception {
+        var initial = submit(save(draft(EMPLOYEE, 1), EMPLOYEE, PROCUREMENT.replace("5000000", "12000000")),
+                EMPLOYEE, UUID.randomUUID());
+        String id = initial.path("id").asText();
+        String firstRev = initial.path("currentRevisionId").asText();
+        decide(initial, MANAGER, "APPROVE", null);
+        String financeTask = pendingTask(id, null);
+        call(post("/api/v1/tasks/" + financeTask + "/claim"), FINANCE,
+                taskVersions(taskDetail(financeTask, FINANCE)), UUID.randomUUID()).andExpect(status().isOk());
+        requestChanges(financeTask, FINANCE);
+
+        var before = revision(id, firstRev);
+        assertEquals(1, before.path("effectiveApprovals").size());
+        var saved = editForm(id, workingCopy(id), mapper.readTree(PROCUREMENT.replace("5000000", "120000000")));
+        var result = resubmit(id, versions(saved).put("baseRevisionId", firstRev), UUID.randomUUID());
+        var next = revision(id, result.path("currentRevisionId").asText());
+
+        assertEquals(initial.path("requestCode"), result.path("requestCode"));
+        assertEquals(initial.path("firstSubmittedAt"), result.path("firstSubmittedAt"));
+        assertEquals(initial.path("workflowVersionId"), result.path("workflowVersionId"));
+        assertEquals(result.path("lastSubmittedAt"), next.path("submittedAt"));
+        assertEquals("MANAGER_APPROVAL", next.path("resumeStepKey").asText());
+        assertEquals(List.of("amount"), mapper.convertValue(next.path("changedFields"), List.class));
+        assertTrue(next.path("restartRequired").asBoolean());
+        assertEquals(mapper.createArrayNode(), next.path("effectiveApprovals"));
+        assertEquals(before, revision(id, firstRev));
+        assertEquals(0, count("request_edits", id));
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from tasks where request_id=? and revision_id=? and status='PENDING'
+                  and created_at=(select last_submitted_at from requests where id=?)
+                  and due_at=created_at + interval '24 hours'
+                """, Integer.class, Long.valueOf(id), result.path("currentRevisionId").asLong(), Long.valueOf(id)));
+    }
+
+    @Test
+    void resubmitKeepsNeedsAssignmentWhenTheManagerIsNoLongerEligible() throws Exception {
+        var submitted = submit(save(draft(EMPLOYEE, 1), EMPLOYEE, PROCUREMENT), EMPLOYEE, UUID.randomUUID());
+        String id = submitted.path("id").asText();
+        var edit = returnForChanges(submitted);
+        jdbc.update("update users set is_active=false where id=4");
+        try {
+            var result = resubmit(id, resubmitBody(edit), UUID.randomUUID());
+            assertEquals("NEEDS_ASSIGNMENT", result.path("currentTask").path("assignmentState").asText());
+            assertEquals(1, jdbc.queryForObject("""
+                    select count(*) from workflow_incidents where request_id=? and revision_id=?
+                        and status='OPEN' and incident_type='ASSIGNMENT_REQUIRED'
+                    """, Integer.class, Long.valueOf(id), result.path("currentRevisionId").asLong()));
+            var cancelled = cancel(id, deletion(result).put("reason", "Withdraw unassigned request"), UUID.randomUUID());
+            assertEquals(1, closedIncidents(id, cancelled));
+            assertEquals(1, countWithStatus("tasks", id, "CANCELLED"));
+            assertEquals(1, cancellationNoticeForOwner(id));
+        } finally {
+            jdbc.update("update users set is_active=true where id=4");
+        }
+    }
+
+    @Test
+    void v2ResubmitRollsBackAndRestartsAllBranchesOnThePinnedVersion() throws Exception {
+        long definition = definition();
+        long version = publish(definition, parallelGraph());
+        var original = submit(save(draft(EMPLOYEE, version), EMPLOYEE, PROCUREMENT), EMPLOYEE, UUID.randomUUID());
+        String id = original.path("id").asText();
+        long oldRevision = original.path("currentRevisionId").asLong();
+        requestChanges(pendingTask(id, 4L), MANAGER);
+        var edit = workingCopy(id);
+        publish(definition, BASIC_GRAPH);
+        UUID key = UUID.randomUUID();
+        var body = resubmitBody(edit);
+        var beforeCounts = lifecycleCounts(id);
+
+        doAnswer(invocation -> {
+            invocation.callRealMethod();
+            throw new IllegalStateException("Injected after resubmit runtime writes");
+        }).doCallRealMethod().when(execution).start(any(), any(), any());
+        call(post(path(id, "/resubmit")), EMPLOYEE, body, key).andExpect(status().isInternalServerError());
+        assertEquals(0, receiptCount(key));
+        assertEquals(beforeCounts, lifecycleCounts(id));
+        assertEquals(edit, workingCopy(id));
+
+        var retried = resubmit(id, body, key);
+        assertEquals(Long.toString(version), retried.path("workflowVersionId").asText());
+        assertEquals(2, retried.path("activeSteps").size());
+        assertEquals(4, jdbc.queryForObject("select count(*) from tasks where revision_id=? and status='PENDING'",
+                Integer.class, retried.path("currentRevisionId").asLong()));
+        assertEquals(0, jdbc.queryForObject("select count(*) from tasks where revision_id=? and status='PENDING'",
+                Integer.class, oldRevision));
+        assertEquals(0, jdbc.queryForObject("select count(*) from workflow_activations where revision_id=? and status='ACTIVE'",
+                Integer.class, oldRevision));
+    }
+
+    @Test
+    void cancellingDraftAndReturnedKeepsPrivateWorkingCopiesAndNotifiesOnce() throws Exception {
+        var draft = save(draft(EMPLOYEE, 1), EMPLOYEE, PROCUREMENT);
+        var initial = submit(save(draft(EMPLOYEE, 1), EMPLOYEE, PROCUREMENT), EMPLOYEE, UUID.randomUUID());
+        var returned = returnForChanges(initial);
+        for (var snapshot : List.of(draft, returned)) {
+            boolean wasDraft = snapshot == draft;
+            String id = snapshot.path(wasDraft ? "id" : "requestId").asText();
+            var command = deletion(snapshot).put("reason", "Withdraw request");
+            UUID key = UUID.randomUUID();
+            call(post(path(id, "/cancel")), ADMIN, command, UUID.randomUUID()).andExpect(status().isForbidden());
+            var result = cancel(id, command, key);
+            assertEquals("CANCELLED", result.path("status").asText());
+            if (wasDraft) {
+                assertTrue(result.path("requestCode").isNull());
+                assertEquals(0, count("request_revisions", id));
+            } else {
+                assertEquals(initial.path("currentRevisionId"), result.path("currentRevisionId"));
+                assertEquals(1, count("request_revisions", id));
+            }
+            assertEquals(result, cancel(id, command, key));
+            call(post(path(id, "/cancel")), EMPLOYEE, command.deepCopy().put("reason", "Changed reason"), key)
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"));
+            call(post(path(id, "/cancel")), EMPLOYEE, deletion(result).put("reason", "Again"), UUID.randomUUID())
+                    .andExpect(status().isConflict());
+            call(get(path(id, "/edit")), EMPLOYEE, null, null).andExpect(status().isNotFound());
+            var detail = read(call(get(path(id, "")), EMPLOYEE, null, null).andExpect(status().isOk()));
+            assertTrue(detail.path("workingCopyData").isNull());
+            assertFalse(detail.has("editVersion"));
+            var patchBody = versions(snapshot);
+            patchBody.set("formData", mapper.readTree(PROCUREMENT));
+            call(patch(path(id, "/edit")), EMPLOYEE, patchBody, null).andExpect(status().isConflict());
+            assertEquals(1, count("request_edits", id));
+            assertEquals(1, eventCount(id, "CANCELLED"));
+            assertEquals(1, cancellationNoticeForOwner(id));
+        }
+    }
+
+    @Test
+    void cancelV2RollsBackNotificationFailureAndClosesParallelTasksAndIncidentsOnRetry() throws Exception {
+        long version = publish(definition(), parallelGraph());
+        var draft = save(draft(EMPLOYEE, version), EMPLOYEE, PROCUREMENT);
+        String id = draft.path("id").asText();
+        jdbc.update("update users set is_active=false where id=4");
+        JsonNode submitted;
+        try {
+            submitted = submit(draft, EMPLOYEE, UUID.randomUUID());
+        } finally {
+            jdbc.update("update users set is_active=true where id=4");
+        }
+        var beforeCounts = lifecycleCounts(id);
+        var body = deletion(submitted).put("reason", "Withdraw parallel request");
+        UUID key = UUID.randomUUID();
+        // Force a real INSERT failure for this request in the disposable test database.
+        jdbc.execute("""
+                alter table notifications add constraint test_reject_cancel_notice
+                check (notification_type <> 'REQUEST_CANCELLED' or request_id <> %d)
+                """.formatted(Long.valueOf(id)));
+        try {
+            call(post(path(id, "/cancel")), EMPLOYEE, body, key).andExpect(status().isInternalServerError());
+        } finally {
+            jdbc.execute("alter table notifications drop constraint test_reject_cancel_notice");
+        }
+        assertEquals(0, receiptCount(key));
+        assertEquals(beforeCounts, lifecycleCounts(id));
+        assertEquals("PENDING", jdbc.queryForObject("select status from requests where id=?", String.class, Long.valueOf(id)));
+        assertEquals(4, countWithStatus("tasks", id, "PENDING"));
+        assertEquals(2, countWithStatus("workflow_activations", id, "ACTIVE"));
+        assertEquals(2, countWithStatus("workflow_incidents", id, "OPEN"));
+
+        var result = cancel(id, body, key);
+        assertEquals("CANCELLED", result.path("status").asText());
+        assertEquals(0, countWithStatus("tasks", id, "PENDING"));
+        assertEquals(4, countWithStatus("tasks", id, "CANCELLED"));
+        assertEquals(0, countWithStatus("workflow_activations", id, "ACTIVE"));
+        assertEquals(2, countWithStatus("workflow_activations", id, "CANCELLED"));
+        assertEquals(2, closedIncidents(id, result));
+        assertEquals(1, cancellationNoticeForOwner(id));
+        assertEquals(result, cancel(id, body, key));
+        assertEquals(1, cancellationNoticeForOwner(id));
+    }
+
+    @Test
+    void cancellationRacesWithTerminalApproveAndWithResubmit() throws Exception {
+        var submitted = submit(save(draft(EMPLOYEE, 1), EMPLOYEE, PROCUREMENT), EMPLOYEE, UUID.randomUUID());
+        String id = submitted.path("id").asText();
+        String task = submitted.path("currentTask").path("id").asText();
+        var approve = taskVersions(taskDetail(task, MANAGER)).put("action", "APPROVE");
+        var cancellation = deletion(submitted).put("reason", "Concurrent cancellation");
+        var outcome = race(
+                () -> http(post(path(id, "/cancel")), EMPLOYEE, cancellation, UUID.randomUUID()),
+                () -> http(post("/api/v1/tasks/" + task + "/decisions"), MANAGER, approve, UUID.randomUUID()));
+        assertEquals(Set.of(200, 409), Set.copyOf(outcome));
+        assertEquals(1, eventCount(id, "CANCELLED") + eventCount(id, "APPROVED"));
+        assertEquals(outcome.getFirst() == 200 ? 1 : 0, cancellationNoticeForOwner(id));
+
+        var next = submit(save(draft(EMPLOYEE, 1), EMPLOYEE, PROCUREMENT), EMPLOYEE, UUID.randomUUID());
+        String otherId = next.path("id").asText();
+        var returned = returnForChanges(next);
+        var cancelBody = deletion(returned).put("reason", "Concurrent with resubmit");
+        var resubmitBody = resubmitBody(returned);
+        var secondOutcome = race(
+                () -> http(post(path(otherId, "/cancel")), EMPLOYEE, cancelBody, UUID.randomUUID()),
+                () -> http(post(path(otherId, "/resubmit")), EMPLOYEE, resubmitBody, UUID.randomUUID()));
+        assertEquals(Set.of(200, 409), Set.copyOf(secondOutcome));
+        assertEquals(1, eventCount(otherId, "CANCELLED") + eventCount(otherId, "RESUBMITTED"));
+        assertEquals(secondOutcome.getFirst() == 200 ? 1 : 2, count("request_revisions", otherId));
+        assertEquals(secondOutcome.getFirst() == 200 ? 1 : 0, cancellationNoticeForOwner(otherId));
+    }
+
+    private JsonNode workingCopy(String id) throws Exception {
+        return read(call(get(path(id, "/edit")), EMPLOYEE, null, null).andExpect(status().isOk()));
+    }
+
+    private JsonNode returnForChanges(JsonNode request) throws Exception {
+        decide(request, MANAGER, "REQUEST_CHANGES", "Bổ sung dữ liệu");
+        return workingCopy(request.path("id").asText());
+    }
+
+    private void requestChanges(String task, String actor) throws Exception {
+        call(post("/api/v1/tasks/" + task + "/decisions"), actor,
+                taskVersions(taskDetail(task, actor)).put("action", "REQUEST_CHANGES").put("reason", "Clarify"),
+                UUID.randomUUID()).andExpect(status().isOk());
+    }
+
+    private JsonNode editForm(String id, JsonNode snapshot, JsonNode data) throws Exception {
+        var patchBody = versions(snapshot);
+        patchBody.set("formData", data);
+        return read(call(patch(path(id, "/edit")), EMPLOYEE, patchBody, null).andExpect(status().isOk()));
+    }
+
+    private ObjectNode resubmitBody(JsonNode edit) {
+        return versions(edit).put("baseRevisionId", edit.path("baseRevisionId").asText());
+    }
+
+    private JsonNode resubmit(String id, JsonNode command, UUID key) throws Exception {
+        return read(call(post(path(id, "/resubmit")), EMPLOYEE, command, key).andExpect(status().isOk()));
+    }
+
+    private JsonNode cancel(String id, JsonNode command, UUID key) throws Exception {
+        return read(call(post(path(id, "/cancel")), EMPLOYEE, command, key).andExpect(status().isOk()));
+    }
+
+    private JsonNode revision(String id, String revisionId) throws Exception {
+        return read(call(get(path(id, "/revisions/" + revisionId)), EMPLOYEE, null, null).andExpect(status().isOk()));
+    }
+
+    private JsonNode taskDetail(String task, String actor) throws Exception {
+        return read(call(get("/api/v1/tasks/" + task), actor, null, null).andExpect(status().isOk()));
+    }
+
+    private String pendingTask(String request, Long assignee) {
+        return jdbc.queryForObject("""
+                select id::text from tasks where request_id=? and status='PENDING'
+                    and (cast(? as bigint) is null or assignee_id=?) order by id limit 1
+                """, String.class, Long.valueOf(request), assignee, assignee);
+    }
+
+    private ObjectNode taskVersions(JsonNode task) {
+        return deletion(task).put("taskVersion", task.path("taskVersion").asLong())
+                .put("revisionId", task.path("revisionId").asText());
+    }
+
+    private int receiptCount(UUID key) {
+        return jdbc.queryForObject("select count(*) from command_receipts where client_key=?", Integer.class, key);
+    }
+
+    private int countWithStatus(String table, String id, String state) {
+        return jdbc.queryForObject("select count(*) from " + table + " where request_id=? and status=?",
+                Integer.class, Long.valueOf(id), state);
+    }
+
+    private int closedIncidents(String id, JsonNode cancelled) {
+        return jdbc.queryForObject("""
+                select count(*) from workflow_incidents where request_id=?
+                  and status='CLOSED_CANCELLED' and resolution_reason=? and closed_at=?
+                """, Integer.class, Long.valueOf(id), cancelled.path("cancelReason").asText(),
+                OffsetDateTime.parse(cancelled.path("completedAt").asText()));
+    }
+
+    private List<Integer> lifecycleCounts(String id) {
+        return List.of("request_revisions", "request_edits", "tasks", "workflow_activations", "workflow_incidents",
+                        "request_events", "audit_logs", "notifications", "command_receipts").stream()
+                .map(table -> count(table, id)).toList();
+    }
+
+    private int eventCount(String id, String eventType) {
+        return jdbc.queryForObject("select count(*) from request_events where request_id=? and event_type=?",
+                Integer.class, Long.valueOf(id), eventType);
+    }
+
+    private int notificationCount(String id, String type) {
+        return jdbc.queryForObject("select count(*) from notifications where request_id=? and notification_type=?",
+                Integer.class, Long.valueOf(id), type);
+    }
+
+    private int cancellationNoticeForOwner(String id) {
+        return jdbc.queryForObject("""
+                select count(*) from notifications n
+                join requests r on n.request_id=r.id and n.user_id=r.requester_id
+                join request_events e on e.request_id=n.request_id and e.event_key=n.event_key
+                where r.id=? and n.notification_type='REQUEST_CANCELLED' and e.event_type='CANCELLED'
+                """, Integer.class, Long.valueOf(id));
+    }
+
+    private JsonNode exactJson(String data) throws Exception {
+        return mapper.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(data);
     }
 
     private JsonNode draft(String user, long version) throws Exception {
