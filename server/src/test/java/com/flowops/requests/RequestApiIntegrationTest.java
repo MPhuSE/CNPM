@@ -787,8 +787,12 @@ class RequestApiIntegrationTest {
                 () -> http(post(path(id, "/cancel")), EMPLOYEE, cancellation, UUID.randomUUID()),
                 () -> http(post("/api/v1/tasks/" + task + "/decisions"), MANAGER, approve, UUID.randomUUID()));
         assertEquals(Set.of(200, 409), Set.copyOf(outcome));
-        assertEquals(1, eventCount(id, "CANCELLED") + eventCount(id, "APPROVED"));
-        assertEquals(outcome.getFirst() == 200 ? 1 : 0, cancellationNoticeForOwner(id));
+        boolean cancelled = outcome.getFirst() == 200;
+        assertEquals(cancelled ? "CANCELLED" : "APPROVED", jdbc.queryForObject(
+                "select status from requests where id=?", String.class, Long.valueOf(id)));
+        assertEquals(cancelled ? 1 : 0, eventCount(id, "CANCELLED"));
+        assertEquals(cancelled ? 0 : 1, eventCount(id, "APPROVE"));
+        assertEquals(cancelled ? 1 : 0, cancellationNoticeForOwner(id));
 
         var next = submit(save(draft(EMPLOYEE, 1), EMPLOYEE, PROCUREMENT), EMPLOYEE, UUID.randomUUID());
         String otherId = next.path("id").asText();
