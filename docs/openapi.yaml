@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: FlowOps API
   version: 1.0.0
-  description: Authentication, organization, contextual authorization, workflow configuration and request lifecycle contracts.
+  description: Authentication, organization, contextual authorization, workflow configuration, request lifecycle and notification contracts.
 servers:
   - url: /
 components:
@@ -258,6 +258,26 @@ components:
             handoff: { $ref: '#/components/schemas/WorkflowHandoffConfig' }
             status: { $ref: '#/components/schemas/WorkflowVersionStatus' }
             publishedAt: { type: string, format: date-time, nullable: true }
+    Notification:
+      type: object
+      properties:
+        id: { type: string }
+        eventKey: { type: string, format: uuid }
+        type: { type: string, example: TASK_OVERDUE }
+        title: { type: string }
+        message: { type: string, nullable: true }
+        requestId: { type: string, nullable: true }
+        taskId: { type: string, nullable: true }
+        readAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+    NotificationPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Notification' } }
+        page: { type: integer, minimum: 0 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: string, pattern: '^[0-9]+$' }
     RequestStatus:
       type: string
       enum: [DRAFT, PENDING, RETURNED, APPROVED, REJECTED, CANCELLED]
@@ -1411,24 +1431,39 @@ paths:
   /api/v1/notifications:
     get:
       summary: List notifications for the current recipient
+      description: Recipient and unread filters apply before pagination and count. The results are ordered by createdAt and ID descending. Notification access does not grant access to the referenced request or task.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
-        - { name: size, in: query, schema: { type: integer, minimum: 1, default: 20 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
         - { name: unread, in: query, description: Omit to list both read and unread notifications., schema: { type: boolean } }
       responses:
-        '200': { description: Notification page with the total count for the selected filter }
+        '200':
+          description: Notification page with its filtered total
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationPage' }
+        '400':
+          description: Invalid page, size or unread parameter
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
   /api/v1/notifications/{id}/read:
     post:
       summary: Mark a notification belonging to the current recipient as read
+      description: A repeat call preserves the first readAt value and returns 200.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
       responses:
-        '200': { description: Marked as read }
+        '200': { description: Marked as read or already read }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '404': { description: Notification unavailable to the current recipient }
+        '404':
+          description: Notification unavailable to the current recipient
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/workflows/available:
     get:
       summary: List published templates by kind (defaults to REQUEST)

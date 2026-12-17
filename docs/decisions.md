@@ -56,6 +56,16 @@ This file records the auth, organization and contextual authorization decisions 
 - Cancellation closes the root request's pending tasks, active execution and open incidents. It writes a single `REQUEST_CANCELLED` notification for the owner with the cancellation event key in the same transaction as state, audit and receipt. Retries replay after checking current ownership and role. Request cancellation leaves the existing runtime's descendant handling in place.
 - SCRUM-22 owns task decisions and runtime integration evidence. SCRUM-25 owns FE amendment previews and notification labels. The existing CONTINUE preview for legacy fields is advisory while DEC01 is open. The optional resubmit reason sent by FE is outside the current backend contract and remains unstored.
 
+## SCRUM-24 SLA and notification delivery
+
+- FR18/FR19 and AT12 follow SAD WF08. `SlaNotificationIntegrationTest` covers deadline and recipient policy for SCRUM-112, atomic writes and recipient-scoped API for SCRUM-113, and reassign, replay and competing workers for SCRUM-114.
+- SLA starts at task creation using continuous time, including `NEEDS_ASSIGNMENT`. Claim and reassign preserve the deadline. Resubmit creates new tasks with new deadlines. Overdue means `dueAt < cutoff` for an open task of the current revision on a pending request.
+- At each tick the scheduler uses one cutoff and a bounded attempt budget. SQL looks for an eligible recipient without a reminder before choosing the next task in due-time and ID order. Each task uses its own transaction with shared policy lock, request lock with `SKIP LOCKED`, then task lock. Eligibility is checked again under those locks. Failed tasks can be retried at the next tick.
+- ASSIGNED uses the current active Approver, including active group membership for a group-origin task. GROUP_OPEN uses active Approvers in the active group. Both exclude the requester. NEEDS_ASSIGNMENT uses active Admins. Opening a deep link remains subject to the target API's current authorization.
+- Overdue delivery uses the existing partial unique constraint on task and recipient. Each successful insert shares a server event key with the timeline and audit entries. The actor is the system. Reassign uses the same writer within its transaction. Existing notice history is the checkpoint across workers and restarts.
+- Notification reads are recipient-scoped before page and count. Page size is limited to 100. Conditional mark-read retains the first timestamp under concurrent requests.
+- DEC03 remains OPEN. Report backlog size, recipient count, budget, workers and measured latency before evaluating the five-minute target. SCRUM-17 supplies the initial task contract, SCRUM-25 owns the NEEDS_ASSIGNMENT Admin deep link for `TASK_OVERDUE`, and SCRUM-28 consumes scheduler and audit evidence.
+
 ## Baseline corrections from SCRUM-75
 
 - V1 omits `lock_version` from `departments` and `approval_groups`; SCRUM-76 corrected their mapping without altering the applied migration. Hibernate validation on a fresh database no longer needs a test shim.

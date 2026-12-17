@@ -146,4 +146,10 @@ Hướng dẫn cấu hình và chạy thử ba khu Request, Workflow và BPM n�
 - User disable revokes all sessions; role/active/membership changes write append-only audit entries. Mutations needing task invalidation return `503 TASK_IMPACT_UNAVAILABLE` and roll back until the approvals owner connects the same-transaction task impact adapter. No task is automatically reassigned.
 - V9 advances M1 identity sequences after V7's explicit seed IDs; department/group mapping matches the baseline schema without `lock_version`. Existing Flyway migrations and DB volumes remain unchanged.
 
+## SCRUM-24 — SLA và thông báo in-app
+
+- `flowops.scheduler.sla-check-enabled` bật scheduler, `flowops.scheduler.cron` mặc định chạy mỗi phút. `flowops.scheduler.sla-max-attempts-per-tick` mặc định 100, chấp nhận 1–1000 và tính cả task ghi thất bại. Mỗi task xử lý trong một giao dịch riêng.
+- Scheduler nhắc người đang có quyền xử lý. Tác vụ thiếu người thì nhắc Admin điều phối. Mỗi task chỉ gửi một `TASK_OVERDUE` cho từng người nhận. Theo dõi log `SLA tick` để thấy số task đã thử, thành công, số nhắc, dedup và lỗi. Mốc 5 phút cần được đo với workload xác định theo DEC03.
+- Chạy `cd server && ./mvnw -Dapi.version=1.44 -Dtest=SlaNotificationIntegrationTest test` để kiểm backlog, khóa, dedup, rollback và notification API trên PostgreSQL Testcontainers. [Postman collection](docs/postman/SCRUM-24.postman_collection.json) kiểm API giao task, lọc và đánh dấu đã đọc bằng Employee và Approver trên DB thử nghiệm.
+
 # CNPM
