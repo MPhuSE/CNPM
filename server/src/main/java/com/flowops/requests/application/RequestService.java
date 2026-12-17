@@ -176,8 +176,11 @@ public class RequestService {
         if (!Objects.equals(dto.getEditVersion(), edit.getLockVersion())) {
             throw new ConcurrencyConflictException("EDIT_STALE", "Dữ liệu soạn thảo đã thay đổi");
         }
-        if (expectedState == RequestStatus.RETURNED && dto.getTitle() != null) {
-            throw new WorkflowValidationException(List.of(new Violation("title", "Chỉ sửa tiêu đề khi hồ sơ còn là nháp")));
+        if (expectedState == RequestStatus.RETURNED) {
+            requireCurrentEditBase(request, edit);
+            if (dto.getTitle() != null) {
+                throw new WorkflowValidationException(List.of(new Violation("title", "Chỉ sửa tiêu đề khi hồ sơ còn là nháp")));
+            }
         }
         JsonNode formData = dto.getFormData();
         validateFormData(request.getWorkflowVersion(), formData, false);
@@ -663,6 +666,14 @@ public class RequestService {
             throw new ForbiddenActionException("ACCESS_DENIED", "Bạn không có quyền thao tác trên hồ sơ của người khác");
         }
         return request;
+    }
+
+    private void requireCurrentEditBase(RequestJpaEntity request, RequestEditJpaEntity edit) {
+        var base = edit.getBaseRevision();
+        var current = request.getCurrentRevision();
+        if (base == null || current == null || !base.getId().equals(current.getId())) {
+            throw new ConcurrencyConflictException("EDIT_STALE", "Bản soạn thảo không còn khớp phiên bản đang được bổ sung");
+        }
     }
 
     private RequestJpaEntity lockOwnedRequest(Long requestId, ContextualAuthorizationPolicy.Actor actor) {
