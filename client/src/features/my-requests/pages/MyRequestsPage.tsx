@@ -281,29 +281,29 @@ export const MyRequestsPage: React.FC<{ visible?: boolean }> = ({ visible = fals
             </Button>
           </div>
         ) : !data || data.items.length === 0 ? (
-          <div data-testid="my-requests-empty" className="flex-1 flex items-center justify-center">
+          <div data-testid="my-requests-empty" className="flex-1 flex flex-col">
             <EmptyState3D
               variant={hasActiveFilters ? 'search' : 'documents'}
-              className="w-full"
+              className="flex-1 w-full flex flex-col items-center justify-center"
               title={
                 hasActiveFilters
-                  ? 'Không tìm thấy hồ sơ nào khớp với bộ lọc hiện tại.'
+                  ? 'Không tìm thấy hồ sơ phù hợp'
                   : visible
-                  ? 'Chưa có hồ sơ trong phạm vi bạn được xem.'
-                  : 'Bạn chưa có hồ sơ nào. Bấm "Tạo hồ sơ mới" để bắt đầu!'
+                  ? 'Chưa có hồ sơ trong phạm vi được xem'
+                  : 'Bạn chưa có hồ sơ nào'
+              }
+              description={
+                hasActiveFilters
+                  ? 'Thử thay đổi điều kiện lọc trạng thái, quy trình hoặc khoảng thời gian.'
+                  : visible
+                  ? 'Khi có đề xuất thuộc phạm vi phân quyền của bạn, danh sách sẽ hiển thị tại đây.'
+                  : 'Bấm "Tạo hồ sơ mới" để khởi tạo đề xuất đầu tiên theo quy trình đang phát hành.'
               }
               action={
                 hasActiveFilters ? (
                   <Button variant="outline" size="sm" onClick={handleResetFilters}>
                     Xóa bộ lọc
                   </Button>
-                ) : canCreate ? (
-                  <Link to="/my-requests/new">
-                    <Button size="sm" className="gap-1.5">
-                      <PlusCircle className="w-4 h-4" aria-hidden="true" />
-                      Tạo hồ sơ mới
-                    </Button>
-                  </Link>
                 ) : undefined
               }
             />
@@ -314,12 +314,12 @@ export const MyRequestsPage: React.FC<{ visible?: boolean }> = ({ visible = fals
               <Table>
                 <TableHead>
                   <TableRow>
-                    <TableHeaderCell>Mã hồ sơ</TableHeaderCell>
+                    <TableHeaderCell className="whitespace-nowrap">Mã hồ sơ</TableHeaderCell>
                     <TableHeaderCell>Tiêu đề</TableHeaderCell>
-                    <TableHeaderCell>Quy trình</TableHeaderCell>
-                    <TableHeaderCell>Trạng thái</TableHeaderCell>
-                    <TableHeaderCell>Thời gian gửi đầu</TableHeaderCell>
-                    <TableHeaderCell>Thao tác</TableHeaderCell>
+                    <TableHeaderCell className="whitespace-nowrap">Quy trình</TableHeaderCell>
+                    <TableHeaderCell className="whitespace-nowrap">Trạng thái</TableHeaderCell>
+                    <TableHeaderCell className="whitespace-nowrap">Thời gian gửi đầu</TableHeaderCell>
+                    <TableHeaderCell className="whitespace-nowrap">Thao tác</TableHeaderCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
@@ -341,7 +341,7 @@ export const MyRequestsPage: React.FC<{ visible?: boolean }> = ({ visible = fals
                             {req.workflowVersionNo ? ` (v${req.workflowVersionNo})` : ''}
                           </span>
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="whitespace-nowrap">
                           <Badge color={meta.color} dot>
                             {meta.label}
                           </Badge>
@@ -349,9 +349,9 @@ export const MyRequestsPage: React.FC<{ visible?: boolean }> = ({ visible = fals
                         <TableCell className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
                           {formatDateTime(req.firstSubmittedAt)}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="whitespace-nowrap">
                           <Link to={`/my-requests/${req.id}`}>
-                            <Button variant="outline" size="sm">
+                            <Button variant="outline" size="sm" className="whitespace-nowrap">
                               Chi tiết
                             </Button>
                           </Link>

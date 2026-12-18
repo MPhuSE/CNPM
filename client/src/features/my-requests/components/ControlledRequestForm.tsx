@@ -21,7 +21,7 @@ export const ControlledRequestForm: React.FC<ControlledRequestFormProps> = ({
   errors = {},
 }) => {
   if (!schema?.fields || schema.fields.length === 0) {
-    return <p className="text-sm text-gray-500 italic">Quy trình không có biểu mẫu nhập liệu.</p>;
+    return <p className="text-sm text-slate-500 dark:text-slate-400 italic">Quy trình không có biểu mẫu nhập liệu.</p>;
   }
 
   const renderField = (field: FormFieldSchema) => {
@@ -44,21 +44,21 @@ export const ControlledRequestForm: React.FC<ControlledRequestFormProps> = ({
               href={String(val)}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-indigo-600 underline hover:text-indigo-800 break-all focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded"
+              className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 underline hover:text-blue-800 dark:hover:text-blue-300 break-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded"
             >
               <span>{String(val)}</span>
               <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             </a>
-            <p className="text-[11px] text-amber-700">
+            <p className="text-[11px] text-amber-700 dark:text-amber-300">
               Lưu ý: Liên kết ngoài — kiểm tra kỹ nguồn trước khi mở.
             </p>
           </div>
         );
       }
       return (
-        <div key={field.key} className="py-2 border-b border-gray-100 last:border-b-0">
-          <span className="text-xs font-semibold text-gray-500 uppercase">{field.label}</span>
-          <div className="mt-1 text-sm font-medium text-gray-900 break-words">
+        <div key={field.key} className="py-2.5 border-b border-slate-200/80 dark:border-slate-700/70 last:border-b-0">
+          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">{field.label}</span>
+          <div className="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100 break-words">
             {displayVal !== '' && displayVal !== null && displayVal !== undefined ? displayVal : '—'}
           </div>
         </div>
