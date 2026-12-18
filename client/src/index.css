@@ -5,34 +5,22 @@
 :root {
   color-scheme: light;
   font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --flow-canvas-bg: #eef2f7;
-  --flow-surface-bg: linear-gradient(180deg, #ffffff 0%, #fafbff 100%);
-  --flow-surface-border: rgba(203, 213, 225, 0.85);
-  --flow-surface-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
-    0 1px 2px rgba(15, 23, 42, 0.05),
-    0 10px 24px -10px rgba(15, 23, 42, 0.1);
-  --flow-surface-shadow-hover:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.96),
-    0 4px 10px rgba(15, 23, 42, 0.07),
-    0 18px 34px -12px rgba(79, 70, 229, 0.16);
-  --flow-dot-color: rgba(148, 163, 184, 0.36);
+  --flow-canvas-bg: #f8fafc;
+  --flow-surface-bg: #ffffff;
+  --flow-surface-border: #e2e8f0;
+  --flow-surface-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --flow-surface-shadow-hover: 0 4px 12px -2px rgba(15, 23, 42, 0.08);
+  --flow-dot-color: rgba(148, 163, 184, 0.25);
 }
 
 .dark {
   color-scheme: dark;
-  --flow-canvas-bg: #0b101b;
-  --flow-surface-bg: linear-gradient(180deg, rgba(22, 30, 48, 0.96) 0%, rgba(16, 23, 38, 0.98) 100%);
-  --flow-surface-border: rgba(51, 65, 85, 0.72);
-  --flow-surface-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.07),
-    0 2px 4px rgba(0, 0, 0, 0.35),
-    0 14px 28px -12px rgba(0, 0, 0, 0.55);
-  --flow-surface-shadow-hover:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.12),
-    0 4px 12px rgba(0, 0, 0, 0.45),
-    0 20px 36px -12px rgba(79, 70, 229, 0.28);
-  --flow-dot-color: rgba(100, 116, 139, 0.26);
+  --flow-canvas-bg: #1e2532;
+  --flow-surface-bg: #273041;
+  --flow-surface-border: #384459;
+  --flow-surface-shadow: 0 1px 2px rgba(10, 15, 25, 0.25);
+  --flow-surface-shadow-hover: 0 4px 12px -2px rgba(10, 15, 25, 0.35);
+  --flow-dot-color: rgba(148, 163, 184, 0.18);
 }
 
 body {
@@ -66,20 +54,19 @@ pre,
     background: var(--flow-surface-bg);
     border: 1px solid var(--flow-surface-border);
     box-shadow: var(--flow-surface-shadow);
-    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease;
+    transition: box-shadow 180ms ease, border-color 180ms ease;
   }
 
   .surface-3d-interactive:hover {
-    transform: translateY(-2px);
     box-shadow: var(--flow-surface-shadow-hover);
   }
 
   .inset-recessed {
-    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 0 rgba(255, 255, 255, 0.65);
+    box-shadow: none;
   }
 
   .dark .inset-recessed {
-    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.04);
+    box-shadow: none;
   }
 
   .dot-grid-canvas {
