@@ -39,7 +39,7 @@ export const MainLayout: React.FC = () => {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#EEF2F7] dark:bg-[#0B101B]">
+      <div className="min-h-screen flex items-center justify-center bg-[#F4F6FA] dark:bg-[#1E2532]">
         <LoadingSpinner size="lg" label="Đang kiểm tra phiên làm việc..." />
       </div>
     );
@@ -50,20 +50,10 @@ export const MainLayout: React.FC = () => {
   }
 
   return (
-    <div className="h-screen flex bg-[#EEF2F7] dark:bg-[#0B101B] text-slate-900 dark:text-slate-100 overflow-hidden relative transition-colors duration-200">
-      {/* Subtle 3D Ambient Canvas Glows */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-24 right-16 w-[420px] h-[420px] rounded-full bg-indigo-500/[0.06] dark:bg-indigo-500/[0.09] blur-[100px]"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-24 left-1/3 w-[380px] h-[380px] rounded-full bg-cyan-500/[0.05] dark:bg-cyan-500/[0.07] blur-[100px]"
-      />
-
+    <div className="h-screen flex bg-[#F4F6FA] dark:bg-[#1E2532] text-slate-900 dark:text-slate-100 overflow-hidden relative transition-colors duration-200">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[120] focus:bg-indigo-600 focus:text-white focus:px-3 focus:py-2 focus:rounded-xl focus:text-xs focus:font-semibold focus:shadow-lg"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[120] focus:bg-blue-600 focus:text-white focus:px-3 focus:py-2 focus:rounded-xl focus:text-xs focus:font-semibold focus:shadow-lg"
       >
         Chuyển tới nội dung chính
       </a>
@@ -97,7 +87,7 @@ export const MainLayout: React.FC = () => {
         <main
           id="main-content"
           tabIndex={-1}
-          className="flex-1 p-3 sm:p-5 lg:p-6 overflow-y-auto min-w-0 focus:outline-none"
+          className="flex-1 flex flex-col p-3 sm:p-5 lg:p-6 overflow-y-auto min-w-0 focus:outline-none"
         >
           <Outlet />
         </main>

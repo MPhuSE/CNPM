@@ -1,8 +1,7 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Bell, ChevronRight, LogOut, Menu, Search, ShieldCheck } from 'lucide-react';
+import { ChevronRight, Menu, Search, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../providers/AuthProvider';
-import { useUnreadNotificationCount } from '@/features/notifications/hooks/useNotifications';
 import { Badge } from '@/shared/ui/Badge';
 import { SquircleIcon3D } from '@/shared/ui/SquircleIcon3D';
 import { ThemeToggle } from '@/shared/ui/ThemeToggle';
@@ -26,13 +25,12 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleMobileMenu,
   onOpenCommandPalette,
 }) => {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const location = useLocation();
-  const { data: unreadCount = 0 } = useUnreadNotificationCount();
   const breadcrumb = resolveBreadcrumb(location.pathname);
 
   return (
-    <header className="h-16 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/85 px-3 sm:px-6 flex items-center justify-between gap-2 sticky top-0 z-30 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+    <header className="h-16 bg-white dark:bg-[#232B3A] border-b border-slate-200/80 dark:border-slate-700/70 px-3 sm:px-6 flex items-center justify-between gap-2 sticky top-0 z-30">
       <div className="flex items-center gap-2 sm:gap-3 min-w-0">
         {onToggleMobileMenu && (
           <button
@@ -91,32 +89,13 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
         )}
 
-        <ThemeToggle compact className="sm:hidden" />
-        <ThemeToggle className="hidden sm:inline-flex" />
+        <ThemeToggle compact />
 
-        {/* Notification bell with principal-scoped unread badge */}
-        <Link
-          to="/notifications"
-          className="p-2 text-slate-500 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-300 hover:bg-slate-100/80 dark:hover:bg-slate-800 rounded-xl relative transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          title={unreadCount > 0 ? `Thông báo (${unreadCount} chưa đọc)` : 'Thông báo'}
-          aria-label={unreadCount > 0 ? `Thông báo, ${unreadCount} chưa đọc` : 'Thông báo'}
-        >
-          <Bell className="w-5 h-5" aria-hidden="true" />
-          {unreadCount > 0 && (
-            <span
-              data-testid="navbar-unread-badge"
-              className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center leading-none shadow-sm ring-2 ring-white dark:ring-slate-900"
-            >
-              {unreadCount > 99 ? '99+' : unreadCount}
-            </span>
-          )}
-        </Link>
-
-        {/* User profile info & logout */}
+        {/* User profile info */}
         {user && (
-          <div className="flex items-center gap-2 sm:gap-3 pl-2 sm:pl-3 border-l border-slate-200/85 dark:border-slate-700/80">
+          <div className="flex items-center gap-2 sm:gap-3 pl-2 sm:pl-3 border-l border-slate-200/85 dark:border-zinc-800">
             <div className="hidden sm:flex flex-col text-right">
-              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 max-w-[160px] truncate">
+              <span className="text-sm font-semibold text-slate-900 dark:text-zinc-100 max-w-[160px] truncate">
                 {user.fullName}
               </span>
               <div className="flex items-center gap-1 justify-end mt-0.5">
@@ -124,7 +103,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <Badge
                     key={r}
                     size="sm"
-                    color={r === 'ROLE_ADMIN' ? 'rose' : r === 'ROLE_APPROVER' ? 'indigo' : 'blue'}
+                    color={r === 'ROLE_ADMIN' ? 'rose' : r === 'ROLE_APPROVER' ? 'cyan' : 'blue'}
                   >
                     {r.replace('ROLE_', '')}
                   </Badge>
@@ -134,24 +113,14 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <div
               aria-hidden="true"
-              className="hidden sm:flex w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 via-indigo-600 to-violet-600 text-white font-heading font-bold text-xs items-center justify-center shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_10px_-2px_rgba(79,70,229,0.45)] select-none shrink-0"
+              className="hidden sm:flex w-9 h-9 rounded-xl bg-zinc-800 dark:bg-zinc-700 text-white font-heading font-bold text-xs items-center justify-center select-none shrink-0"
             >
               {getInitials(user.fullName || user.username)}
             </div>
 
-            <span className="sm:hidden text-xs font-semibold text-slate-800 dark:text-slate-200 max-w-[85px] truncate">
+            <span className="sm:hidden text-xs font-semibold text-slate-800 dark:text-zinc-200 max-w-[85px] truncate">
               {user.username}
             </span>
-
-            <button
-              type="button"
-              onClick={logout}
-              className="p-2 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
-              title="Đăng xuất"
-              aria-label="Đăng xuất khỏi hệ thống"
-            >
-              <LogOut className="w-5 h-5" aria-hidden="true" />
-            </button>
           </div>
         )}
       </div>
