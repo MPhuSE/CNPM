@@ -50,9 +50,9 @@ export const StatCard3D: React.FC<StatCard3DProps> = ({
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
             {title}
           </p>
-          <p className="mt-2 font-heading text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white tabular-nums">
+          <h3 className="mt-2 font-heading text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white tabular-nums">
             {value}
-          </p>
+          </h3>
           {subtitle && (
             <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 line-clamp-2">
               {subtitle}

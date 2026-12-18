@@ -8,14 +8,12 @@ import {
   ArrowDown,
   CheckCircle2,
   Clock,
-  FilePlus2,
   FileText,
   Flag,
   GitBranch,
   Layers,
   Play,
   ShieldAlert,
-  Sparkles,
 } from 'lucide-react';
 import { apiClient } from '@/shared/api/client';
 import { ENDPOINTS } from '@/shared/api/endpoints';
@@ -36,8 +34,6 @@ import { Button } from '@/shared/ui/Button';
 import { Alert } from '@/shared/ui/Alert';
 import { Modal } from '@/shared/ui/Modal';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
-import { PageHeader } from '@/shared/ui/PageHeader';
-import { SquircleIcon3D } from '@/shared/ui/SquircleIcon3D';
 
 const createDraftSchema = z.object({
   workflowVersionId: z.string().min(1, 'Vui lòng chọn loại quy trình ở mục 01'),
@@ -384,13 +380,12 @@ export const CreateRequestPage: React.FC = () => {
   }
 
   return (
-    <div className="max-w-6xl mx-auto space-y-5">
-      <PageHeader
-        title="Tạo Hồ Sơ Yêu Cầu Mới"
-        subtitle="Chọn quy trình, điền biểu mẫu động và xem trước lộ trình phê duyệt tự động"
-        icon={<FilePlus2 className="w-6 h-6" aria-hidden="true" />}
-        tone="indigo"
-      />
+    <div className="max-w-6xl w-full mx-auto space-y-3.5">
+      <div>
+        <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
+          Tạo Hồ Sơ Yêu Cầu Mới
+        </h1>
+      </div>
 
       {serverError && (
         <Alert variant="error">
@@ -428,7 +423,7 @@ export const CreateRequestPage: React.FC = () => {
         </div>
 
         {availableWorkflows.length === 0 ? (
-          <div className="surface-3d rounded-2xl p-5 text-sm text-slate-500 dark:text-slate-400">
+          <div className="bg-white dark:bg-[#273041] rounded-2xl border border-slate-200 dark:border-slate-700 p-4 text-sm text-slate-500 dark:text-slate-400">
             Hiện chưa có quy trình nào ở trạng thái đã xuất bản (PUBLISHED).
           </div>
         ) : (
@@ -443,20 +438,25 @@ export const CreateRequestPage: React.FC = () => {
                   type="button"
                   onClick={() => handleSelectWorkflow(w.activeVersionId!)}
                   className={cn(
-                    'text-left p-4 rounded-2xl transition-all flex flex-col justify-between gap-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500',
+                    'text-left p-3 rounded-xl border transition-all bg-white dark:bg-[#273041] flex flex-col justify-between gap-2',
                     isSelected
-                      ? 'surface-3d ring-2 ring-indigo-500 border-indigo-400/80 dark:ring-indigo-400'
-                      : 'surface-3d-interactive opacity-90 hover:opacity-100'
+                      ? 'border-blue-600 dark:border-blue-500 ring-2 ring-blue-100 dark:ring-blue-500/25 shadow-sm'
+                      : 'border-slate-200 dark:border-slate-700/80 hover:border-blue-300 dark:hover:border-blue-500/60 hover:shadow-sm'
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <SquircleIcon3D
-                        icon={<Layers className="w-4 h-4" aria-hidden="true" />}
-                        tone={isSelected ? 'indigo' : 'slate'}
-                        size="sm"
-                      />
-                      <span className="font-heading font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div
+                        className={cn(
+                          'w-7 h-7 rounded-lg flex items-center justify-center shrink-0',
+                          isSelected
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-slate-100 dark:bg-slate-700/80 text-slate-600 dark:text-slate-300'
+                        )}
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                      </div>
+                      <span className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
                         {w.name}
                       </span>
                     </div>
@@ -474,8 +474,8 @@ export const CreateRequestPage: React.FC = () => {
                     </p>
                   )}
 
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 dark:border-slate-700/60 text-[11px]">
-                    <span className="font-mono text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md">
+                  <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 dark:border-slate-700/70 text-[11px]">
+                    <span className="font-mono text-slate-500 dark:text-slate-300 bg-slate-100 dark:bg-slate-700/80 px-1.5 py-0.5 rounded">
                       v{w.activeVersionNo || 1}
                     </span>
                     {totalSla > 0 && (
@@ -498,29 +498,25 @@ export const CreateRequestPage: React.FC = () => {
       {/* Main 2-column grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
         {/* 02 / Thông tin biểu mẫu động */}
-        <section className="lg:col-span-2 surface-3d rounded-2xl overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200/75 dark:border-slate-700/70 bg-white/50 dark:bg-slate-900/40 flex flex-wrap items-center justify-between gap-2">
+        <section className="lg:col-span-2 bg-white dark:bg-[#273041] rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-sm overflow-hidden">
+          <div className="px-5 py-3 border-b border-slate-100 dark:border-slate-700/70 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-baseline gap-2.5">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">
                 02 / BIỂU MẪU ĐỘNG
               </span>
-              <h2 className="font-heading text-base font-bold text-slate-900 dark:text-white">
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
                 {selectedWorkflow
                   ? `Chi tiết đề xuất: ${selectedWorkflow.name}`
                   : 'Thông tin khởi tạo hồ sơ'}
               </h2>
             </div>
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60">
-              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-              FR05 · Biểu mẫu động
-            </span>
           </div>
 
           <div className="p-5 space-y-4">
             <div>
               <label
                 htmlFor="create-request-title"
-                className="block text-[13px] font-semibold text-slate-800 dark:text-slate-200 mb-1.5"
+                className="block text-[13px] font-semibold text-slate-800 dark:text-slate-200 mb-1"
               >
                 Tiêu đề hồ sơ <span className="text-rose-500">*</span>
               </label>
@@ -537,22 +533,22 @@ export const CreateRequestPage: React.FC = () => {
                     onChange={field.onChange}
                     onBlur={field.onBlur}
                     className={cn(
-                      'w-full px-3.5 py-2 border rounded-xl text-sm text-slate-900 dark:text-slate-100 bg-white/95 dark:bg-slate-900/90 inset-recessed transition-all',
-                      'placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-4',
+                      'w-full px-3 py-1.5 border rounded-xl text-sm text-slate-900 dark:text-slate-100 bg-slate-50/70 dark:bg-slate-900/70 transition-all',
+                      'placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2',
                       errors.title
                         ? 'border-rose-300 dark:border-rose-500/70 focus:ring-rose-500/20 focus:border-rose-500'
-                        : 'border-slate-300/90 dark:border-slate-700 focus:ring-indigo-500/15 focus:border-indigo-500'
+                        : 'border-slate-200 dark:border-slate-700 focus:ring-blue-500/20 focus:border-blue-600'
                     )}
                   />
                 )}
               />
               {errors.title?.message && (
-                <p className="mt-1.5 text-xs font-medium text-rose-600 dark:text-rose-400">{errors.title.message}</p>
+                <p className="mt-1 text-xs font-medium text-rose-600 dark:text-rose-400">{errors.title.message}</p>
               )}
             </div>
 
             {hasInlineSchema && selectedWorkflow?.formSchema ? (
-              <div className="pt-3 border-t border-slate-200/75 dark:border-slate-700/70">
+              <div className="pt-2.5 border-t border-slate-100 dark:border-slate-700/70">
                 <DynamicFormRenderer
                   ref={dynamicFormRef}
                   schema={{ ...selectedWorkflow.formSchema,
@@ -565,8 +561,8 @@ export const CreateRequestPage: React.FC = () => {
                 {hasAttachments && <p className="mt-2 text-sm text-slate-600">Lưu nháp để tải chứng từ lên.</p>}
               </div>
             ) : (
-              <div className="rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70 p-4 flex items-start gap-3">
-                <FileText className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 p-4 flex items-start gap-3">
+                <FileText className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
                 <div className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed space-y-1">
                   <p className="font-semibold text-slate-800 dark:text-slate-100">
                     {selectedWorkflow
@@ -582,7 +578,7 @@ export const CreateRequestPage: React.FC = () => {
               </div>
             )}
 
-            <div className="pt-3.5 border-t border-slate-200/75 dark:border-slate-700/70 flex flex-wrap items-center justify-end gap-2.5">
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-700/70 flex flex-wrap items-center justify-end gap-2.5">
               <Button
                 type="button"
                 variant="ghost"
@@ -601,6 +597,7 @@ export const CreateRequestPage: React.FC = () => {
               {hasInlineSchema && !hasAttachments && (
                 <Button
                   type="button"
+                  variant="primary"
                   className="flex items-center gap-1.5"
                   isLoading={createDraftMutation.isPending}
                   onClick={handleAction(true)}
@@ -613,20 +610,20 @@ export const CreateRequestPage: React.FC = () => {
           </div>
         </section>
 
-        {/* 03 / Định tuyến tự động (Sticky 3D Stepper) */}
-        <aside className="surface-3d rounded-2xl overflow-hidden lg:sticky lg:top-4">
-          <div className="px-4 py-3.5 border-b border-slate-200/75 dark:border-slate-700/70 bg-white/50 dark:bg-slate-900/40 flex items-center justify-between gap-2">
+        {/* 03 / Định tuyến tự động */}
+        <aside className="bg-white dark:bg-[#273041] rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-sm overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-700/70 flex items-center justify-between gap-2">
             <div>
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 03 / ĐỊNH TUYẾN TỰ ĐỘNG
               </span>
-              <h3 className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                 Sơ đồ lộ trình phê duyệt
               </h3>
             </div>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800/70">
-              <ShieldAlert className="w-3 h-3" aria-hidden="true" />
-              BR01: Cấm tự duyệt
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/70">
+              <ShieldAlert className="w-3 h-3" />
+              Cấm tự duyệt
             </span>
           </div>
 
@@ -670,8 +667,8 @@ export const CreateRequestPage: React.FC = () => {
                               className={cn(
                                 'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border text-center transition-colors duration-200',
                                 cond.matched
-                                  ? 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/70 dark:text-indigo-300 dark:border-indigo-700'
-                                  : 'bg-slate-50 text-slate-500 border-slate-200 dark:bg-slate-800/70 dark:text-slate-400 dark:border-slate-700'
+                                  ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800/70'
+                                  : 'bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'
                               )}
                             >
                               <GitBranch className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -715,10 +712,10 @@ export const CreateRequestPage: React.FC = () => {
                       <div
                         style={{ animationDelay: `${idx * 65}ms` }}
                         className={cn(
-                          'p-3 rounded-xl border transition-all duration-200 space-y-1.5 animate-flow-step-in hover:-translate-y-0.5',
+                          'p-3 rounded-xl border transition-all duration-200 space-y-1.5 animate-flow-step-in',
                           item.active
-                            ? 'border-indigo-400/80 bg-gradient-to-b from-indigo-50/90 to-white dark:from-indigo-950/55 dark:to-slate-900/90 ring-2 ring-indigo-500/20 shadow-sm'
-                            : 'border-slate-200/80 dark:border-slate-700/70 bg-slate-50/70 dark:bg-slate-800/40 opacity-65'
+                            ? 'border-blue-600 dark:border-blue-500 bg-blue-50/40 dark:bg-blue-950/35 ring-2 ring-blue-100 dark:ring-blue-500/20 shadow-sm'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/50 opacity-70'
                         )}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -727,7 +724,7 @@ export const CreateRequestPage: React.FC = () => {
                               className={cn(
                                 'w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 transition-transform duration-200',
                                 item.active
-                                  ? 'bg-indigo-600 text-white animate-flow-pulse shadow-sm'
+                                  ? 'bg-blue-600 text-white animate-flow-pulse'
                                   : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
                               )}
                             >
@@ -743,7 +740,7 @@ export const CreateRequestPage: React.FC = () => {
                             </div>
                           </div>
                           {item.step.slaHours && (
-                            <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/70 px-2 py-0.5 rounded-md border border-indigo-100 dark:border-indigo-800/70 shrink-0">
+                            <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 rounded-md border border-blue-100 dark:border-blue-800/70 shrink-0">
                               SLA {item.step.slaHours}h
                             </span>
                           )}
@@ -754,8 +751,8 @@ export const CreateRequestPage: React.FC = () => {
                             className={cn(
                               'text-[10px] font-semibold px-2 py-0.5 rounded-full',
                               item.active
-                                ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/70 dark:text-indigo-200'
-                                : 'bg-slate-200/70 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                                ? 'bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-200'
+                                : 'bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
                             )}
                           >
                             {item.statusLabel}
@@ -769,24 +766,24 @@ export const CreateRequestPage: React.FC = () => {
                     <ArrowDown className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600" aria-hidden="true" />
                   </div>
 
-                  <div className="p-3 rounded-xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/35 flex items-center justify-between">
+                  <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <span className="w-6 h-6 rounded-full bg-emerald-100 dark:bg-emerald-900/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
-                        <Flag className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span className="w-6 h-6 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                        <Flag className="w-3.5 h-3.5" />
                       </span>
-                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                         Đã duyệt & Kết thúc
                       </span>
                     </div>
-                    <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 bg-white/90 dark:bg-slate-900/70 px-2 py-0.5 rounded border border-emerald-200/80 dark:border-emerald-800/60">
+                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-300 bg-white dark:bg-slate-700 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-600">
                       Hoàn tất
                     </span>
                   </div>
                 </div>
               ) : (
                 <div className="space-y-2.5 text-xs text-slate-600 dark:text-slate-300">
-                  <div className="p-3.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-800/60 space-y-1">
-                    <div className="font-semibold text-indigo-900 dark:text-indigo-200">{selectedWorkflow.name}</div>
+                  <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-slate-800/70 border border-blue-100 dark:border-slate-700 space-y-1">
+                    <div className="font-semibold text-blue-900 dark:text-blue-300">{selectedWorkflow.name}</div>
                     {selectedWorkflow.description && (
                       <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
                         {selectedWorkflow.description}

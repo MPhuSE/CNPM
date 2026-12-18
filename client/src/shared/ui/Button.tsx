@@ -14,7 +14,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 
     const variants = {
       primary:
-        'bg-gradient-to-b from-indigo-500 to-indigo-600 text-white border border-indigo-600/80 shadow-btn-3d-primary hover:from-indigo-500 hover:to-indigo-700 hover:brightness-105 active:shadow-sm focus-visible:ring-indigo-500 dark:from-indigo-500 dark:to-indigo-600 dark:border-indigo-400/30',
+        'bg-gradient-to-b from-blue-600 to-blue-700 text-white border border-blue-700/90 shadow-btn-3d-primary hover:from-blue-500 hover:to-blue-600 active:shadow-sm focus-visible:ring-blue-500 dark:from-blue-600 dark:to-blue-700 dark:border-blue-500/40',
       secondary:
         'bg-gradient-to-b from-slate-50 to-slate-100 text-slate-700 border border-slate-200/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.06)] hover:from-slate-100 hover:to-slate-200/90 focus-visible:ring-slate-400 dark:from-slate-800 dark:to-slate-800/90 dark:text-slate-200 dark:border-slate-700 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_2px_4px_rgba(0,0,0,0.3)] dark:hover:from-slate-700 dark:hover:to-slate-800',
       danger:

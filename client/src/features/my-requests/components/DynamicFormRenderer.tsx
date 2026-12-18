@@ -80,24 +80,25 @@ const AffectsApprovalBadge: React.FC<{
   return impacts ? (
     <span
       data-affects-approval="true"
-      title="Thay đổi trường này khi bổ sung sẽ yêu cầu duyệt lại từ bước đầu (SRS 2.0)"
+      title="Thay đổi trường này khi bổ sung sẽ yêu cầu duyệt lại từ bước đầu"
       className={cn(
-        'inline-flex items-center gap-0.5 rounded-full font-medium bg-indigo-50 text-indigo-700 border border-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800/70 whitespace-nowrap',
-        compact ? 'px-1.5 py-0.5 text-[10px] leading-none' : 'px-2 py-0.5 text-[11px] leading-tight'
+        'inline-flex items-center gap-1 font-normal text-slate-400 dark:text-slate-500 whitespace-nowrap',
+        compact ? 'text-[10px] leading-none' : 'text-[11px] leading-tight'
       )}
     >
-      <Zap className="w-2.5 h-2.5 shrink-0" />
+      <span className="w-1.5 h-1.5 rounded-full bg-indigo-400/80 shrink-0" aria-hidden="true" />
       Ảnh hưởng phê duyệt
     </span>
   ) : (
     <span
       data-affects-approval="false"
-      title="Chỉ sửa trường này khi bổ sung sẽ kế thừa bước đã duyệt và tiếp tục tại bước trả (SRS 2.0)"
+      title="Chỉ sửa trường này khi bổ sung sẽ tiếp tục tại bước đã trả"
       className={cn(
-        'inline-flex items-center rounded-full font-medium bg-slate-100 text-slate-600 border border-slate-200/80 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 whitespace-nowrap',
-        compact ? 'px-1.5 py-0.5 text-[10px] leading-none' : 'px-2 py-0.5 text-[11px] leading-tight'
+        'inline-flex items-center gap-1 font-normal text-slate-400 dark:text-slate-500 whitespace-nowrap',
+        compact ? 'text-[10px] leading-none' : 'text-[11px] leading-tight'
       )}
     >
+      <span className="w-1.5 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600 shrink-0" aria-hidden="true" />
       Không ảnh hưởng duyệt
     </span>
   );

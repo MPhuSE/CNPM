@@ -48,7 +48,7 @@ export function HandoffEditor({
     >
       {targets.error && <Alert variant="error">{targets.error.message}</Alert>}
       <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
-        {targetKind === 'WORKFLOW' ? 'Mẫu Workflow nhận nhiệm vụ' : 'Mẫu Request nhận đề xuất'}
+        {targetKind === 'WORKFLOW' ? 'Mẫu Workflow nhận nhiệm vụ' : 'Mẫu Request đích'}
         <select
           className="mt-1.5 block w-full rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white/95 dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 inset-recessed px-3.5 py-2 text-sm focus:outline-none focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500"
           value={handoff?.targetVersionId ?? ''}
@@ -135,7 +135,7 @@ export function HandoffHistoryPage() {
     onSuccess: () => history.refetch(),
   });
   return (
-    <div className="space-y-5">
+    <div className="flex flex-col flex-1 min-h-full gap-5">
       <PageHeader
         title="Lịch sử bàn giao BPM"
         subtitle="Theo dõi trạng thái chuyển tiếp tự động từ Request đã duyệt sang Workflow thực thi"
@@ -151,19 +151,26 @@ export function HandoffHistoryPage() {
         }
       />
 
-      <Card>
+      <Card className="flex-1 flex flex-col">
         {(history.error || retry.error) && (
           <Alert variant="error" className="mb-4">
             {(history.error ?? retry.error)?.message}
           </Alert>
         )}
-        {history.isLoading && <LoadingSpinner label="Đang tải lịch sử bàn giao..." />}
+        {history.isLoading && (
+          <div className="flex-1 flex items-center justify-center">
+            <LoadingSpinner label="Đang tải lịch sử bàn giao..." />
+          </div>
+        )}
         {!history.isLoading && history.data?.items.length === 0 && (
-          <EmptyState3D
-            variant="workflow"
-            title="Chưa có lượt bàn giao"
-            description="Các lượt bàn giao tự động giữa Request và Workflow sẽ được ghi nhận tại đây."
-          />
+          <div className="flex-1 flex flex-col justify-center">
+            <EmptyState3D
+              variant="workflow"
+              title="Chưa có lượt bàn giao"
+              description="Các lượt bàn giao tự động giữa Request và Workflow sẽ được ghi nhận tại đây."
+              className="flex-1 flex flex-col items-center justify-center"
+            />
+          </div>
         )}
         {!!history.data?.items.length && (
           <ul className="space-y-3">

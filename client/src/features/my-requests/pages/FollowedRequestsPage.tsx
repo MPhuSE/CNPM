@@ -26,7 +26,7 @@ export function FollowedRequestsPage() {
   });
 
   return (
-    <div className="space-y-5">
+    <div className="flex flex-col flex-1 min-h-full gap-5">
       <PageHeader
         title="Hồ sơ đang theo dõi"
         subtitle="Theo dõi tiến độ các hồ sơ đã được chia sẻ hoặc gắn quyền theo dõi với tài khoản của bạn"
@@ -34,15 +34,22 @@ export function FollowedRequestsPage() {
         tone="indigo"
       />
 
-      <Card>
+      <Card className="flex-1 flex flex-col">
         {followed.error && <Alert variant="error">{followed.error.message}</Alert>}
-        {followed.isLoading && <LoadingSpinner label="Đang tải hồ sơ đang theo dõi..." />}
+        {followed.isLoading && (
+          <div className="flex-1 flex items-center justify-center">
+            <LoadingSpinner label="Đang tải hồ sơ đang theo dõi..." />
+          </div>
+        )}
         {!followed.isLoading && followed.data?.length === 0 && (
-          <EmptyState3D
-            variant="documents"
-            title="Chưa có hồ sơ được chia sẻ với bạn"
-            description="Khi có hồ sơ bạn được thêm làm người theo dõi, danh sách sẽ hiển thị tại đây."
-          />
+          <div className="flex-1 flex flex-col justify-center">
+            <EmptyState3D
+              variant="documents"
+              title="Chưa có hồ sơ được chia sẻ với bạn"
+              description="Khi có hồ sơ bạn được thêm làm người theo dõi, danh sách sẽ hiển thị tại đây."
+              className="flex-1 flex flex-col items-center justify-center"
+            />
+          </div>
         )}
 
         {!!followed.data?.length && (

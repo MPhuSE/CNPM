@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, GitBranch, History, Plus, Save, UploadCloud, Wrench } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, GitBranch, History, Plus, Save, SlidersHorizontal, UploadCloud } from 'lucide-react';
 import { useAuth } from '@/app/providers/AuthProvider';
 import { ApiError, apiClient } from '@/shared/api/client';
 import type { FormSchema, TransitionRuleCondition, WorkflowHandoffConfig, WorkflowKind, WorkflowStep, WorkflowVersionDetail } from '@/shared/types/workflow';
@@ -9,11 +9,9 @@ import { Alert } from '@/shared/ui/Alert';
 import { Badge } from '@/shared/ui/Badge';
 import { Button } from '@/shared/ui/Button';
 import { Card } from '@/shared/ui/Card';
-import { EmptyState3D } from '@/shared/ui/EmptyState3D';
 import { Input } from '@/shared/ui/Input';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
 import { PageHeader } from '@/shared/ui/PageHeader';
-import { SquircleIcon3D } from '@/shared/ui/SquircleIcon3D';
 import { cn } from '@/shared/utils/cn';
 import { HandoffEditor } from './HandoffPanel';
 import { ConditionEditor, FormSchemaEditor } from './ProcessFields';
@@ -143,85 +141,69 @@ export function ExecutionDesignerPage() {
     queryFn: () => apiClient<{ id: string; name: string }[]>('/api/v1/workflows/stage-access'),
     enabled: !id,
   });
-  if (!id) return <div className="space-y-5">
-    <PageHeader
-      title="BPM — Thiết kế Quy trình"
-      subtitle="Thiết kế lưu đồ thực thi, điều kiện rẽ nhánh và bàn giao giữa Request & Workflow"
-      icon={<GitBranch className="w-6 h-6" aria-hidden="true" />}
-      tone="cyan"
-      actions={
-        isAdmin && (
-          <div className="flex flex-wrap gap-2">
-            <Link to="/bpm/handoffs">
-              <Button variant="outline" size="sm" className="gap-1.5">
-                <History className="w-4 h-4" aria-hidden="true" />
-                Lịch sử bàn giao
-              </Button>
-            </Link>
-            <Link to="/bpm/delegations"><Button variant="outline" size="sm">Ủy quyền phê duyệt</Button></Link>
-            <Link to="/bpm/webhooks"><Button variant="outline" size="sm">Webhook</Button></Link>
-            <Link to="/workflows">
-              <Button variant="secondary" size="sm" className="gap-1.5">
-                <Wrench className="w-4 h-4" aria-hidden="true" />
-                Cấu hình V1
-              </Button>
-            </Link>
-          </div>
-        )
-      }
-    />
-    {isAdmin && <CreateProcessTemplate />}
-    <Card title="Mẫu quy trình" subtitle="Chọn mẫu quy trình để thiết kế đồ thị hoặc xem giai đoạn được giao">
-    {list.error && <Alert variant="error">{list.error.message}</Alert>}
-    {list.isLoading && <LoadingSpinner label="Đang tải quy trình..." />}
-    {!list.isLoading && list.data?.length === 0 && stages.data?.length === 0 && (
-      <EmptyState3D variant="workflow" title="Bạn chưa được giao quản trị quy trình." />
-    )}
-    {!!list.data?.length && (
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {list.data.map((workflow) => (
-          <Link
-            key={workflow.id}
-            to={`/bpm/${workflow.id}`}
-            className="surface-3d-interactive rounded-2xl p-4 flex items-center justify-between gap-3"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <SquircleIcon3D
-                icon={<GitBranch className="w-4 h-4" aria-hidden="true" />}
-                tone={workflow.kind === 'WORKFLOW' ? 'blue' : 'indigo'}
-                size="md"
-              />
-              <div className="min-w-0">
-                <span className="font-heading font-semibold text-sm text-slate-900 dark:text-slate-100 block truncate">
-                  {workflow.name}
-                </span>
-                <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
-                  {workflow.code}
-                </span>
-              </div>
+  if (!id) return (
+    <div className="space-y-5">
+      <PageHeader
+        title="BPM"
+        subtitle="Thiết kế, cấu hình và quản lý các mẫu quy trình Request và Workflow"
+        icon={<GitBranch className="w-6 h-6" aria-hidden="true" />}
+        tone="cyan"
+        actions={
+          isAdmin ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Link to="/bpm/handoffs">
+                <Button variant="outline" size="sm" className="gap-1.5">
+                  <History className="w-4 h-4" aria-hidden="true" />
+                  Lịch sử bàn giao
+                </Button>
+              </Link>
+              <Link to="/bpm/delegations"><Button variant="outline" size="sm">Ủy quyền phê duyệt</Button></Link>
+              <Link to="/bpm/webhooks"><Button variant="outline" size="sm">Webhook</Button></Link>
+              <Link to="/workflows">
+                <Button variant="outline" size="sm" className="gap-1.5">
+                  <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+                  Cấu hình V1
+                </Button>
+              </Link>
             </div>
-            <Badge color={workflow.kind === 'WORKFLOW' ? 'blue' : 'indigo'} size="sm">
-              {workflow.kind === 'WORKFLOW' ? 'Workflow' : 'Request'}
-            </Badge>
-          </Link>
-        ))}
-      </div>
-    )}
-    {!!stages.data?.length && (
-      <div className="mt-4 pt-4 border-t border-slate-200/75 dark:border-slate-700/70 space-y-2">
-        {stages.data.map((workflow) => (
+          ) : undefined
+        }
+      />
+      {isAdmin && <CreateProcessTemplate />}
+      <Card title="Mẫu quy trình">
+        {list.error && <Alert variant="error">{list.error.message}</Alert>}
+        {list.isLoading && <LoadingSpinner label="Đang tải quy trình..." />}
+        {list.data?.length === 0 && stages.data?.length === 0 && (
+          <p className="text-sm text-slate-500 dark:text-slate-400">Bạn chưa được giao quản trị quy trình.</p>
+        )}
+        <ul className="divide-y divide-slate-200/80 dark:divide-slate-700/70">
+          {list.data?.map((workflow) => (
+            <li key={workflow.id} className="py-3 flex items-center justify-between gap-3">
+              <Link
+                className="font-medium text-sm text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1.5"
+                to={`/bpm/${workflow.id}`}
+              >
+                <span>{workflow.name}</span>
+                <ArrowUpRight className="w-3.5 h-3.5 opacity-75" aria-hidden="true" />
+              </Link>
+              <Badge color={workflow.kind === 'WORKFLOW' ? 'cyan' : 'blue'} size="sm">
+                {workflow.kind === 'WORKFLOW' ? 'Workflow' : 'Request'}
+              </Badge>
+            </li>
+          ))}
+        </ul>
+        {stages.data?.map((workflow) => (
           <Link
             key={workflow.id}
-            className="surface-3d-interactive block rounded-xl px-4 py-3 text-sm font-semibold text-indigo-700 dark:text-indigo-300"
+            className="block py-3 font-medium text-sm text-blue-600 dark:text-blue-400 hover:underline border-t border-slate-200/80 dark:border-slate-700/70"
             to={`/workflow-stages/${workflow.id}`}
           >
             {workflow.name} · Giai đoạn được giao
           </Link>
         ))}
-      </div>
-    )}
-    </Card>
-  </div>;
+      </Card>
+    </div>
+  );
   if (!definition.data) return definition.error
     ? <Alert variant="error">{definition.error.message}</Alert> : <LoadingSpinner label="Đang tải quy trình..." />;
   return <WorkflowEditor key={id} definition={definition.data} reload={async () => { await definition.refetch(); }} />;
@@ -238,13 +220,16 @@ function CreateProcessTemplate() {
     }),
     onSuccess: ({ id }) => navigate(`/bpm/${id}`),
   });
-  return <Card title="Tạo mẫu" subtitle="Khởi tạo nhanh mẫu Request phê duyệt hoặc mẫu Workflow thực thi">
+  return <Card title="Tạo mẫu">
     {create.error && <Alert variant="error" className="mb-3">{create.error.message}</Alert>}
     <form className="grid gap-3 md:grid-cols-[1fr_1fr_2fr_auto] md:items-end"
       onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
       <label className="text-sm font-medium text-slate-700 dark:text-slate-200">Loại mẫu
-        <select className="mt-1.5 block w-full rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white/95 dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 inset-recessed px-3 py-2 text-sm focus:outline-none focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500" value={kind}
-          onChange={(event) => setKind(event.target.value as WorkflowKind)}>
+        <select
+          className="mt-1.5 block w-full rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+          value={kind}
+          onChange={(event) => setKind(event.target.value as WorkflowKind)}
+        >
           <option value="REQUEST">Request</option><option value="WORKFLOW">Workflow</option>
         </select>
       </label>
@@ -265,21 +250,12 @@ function WorkflowEditor({ definition, reload }: { definition: Definition; reload
     }),
     onSuccess: reload,
   });
-  return <div className="space-y-5">
-    <PageHeader
-      title={definition.name}
-      subtitle={`Mã: ${definition.code} · Phân hệ ${definition.kind === 'WORKFLOW' ? 'Workflow' : 'Request'}`}
-      icon={<GitBranch className="w-6 h-6" aria-hidden="true" />}
-      tone="cyan"
-      actions={
-        <Link to="/bpm">
-          <Button variant="outline" size="sm" className="gap-1.5">
-            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            Về danh sách BPM
-          </Button>
-        </Link>
-      }
-    />
+  return <div className="space-y-4">
+    <Link to="/bpm" className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline">
+      <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+      Về danh sách BPM
+    </Link>
+    <h1 className="text-2xl font-semibold">{definition.name}</h1>
     <StageBoard id={definition.id} />
     {hasRole('ROLE_ADMIN') && <WorkflowAccess workflowId={definition.id} />}
     {!draft && <Card title="Phiên bản">

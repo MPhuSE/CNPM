@@ -78,18 +78,9 @@ export const LoginPage: React.FC = () => {
           aria-hidden="true"
           className="absolute inset-0 pointer-events-none"
           style={{
-            backgroundImage: 'radial-gradient(rgba(99, 102, 241, 0.16) 1px, transparent 1px)',
+            backgroundImage: 'radial-gradient(rgba(148, 163, 184, 0.12) 1px, transparent 1px)',
             backgroundSize: '24px 24px',
           }}
-        />
-        {/* Ambient glows */}
-        <div
-          aria-hidden="true"
-          className="absolute -top-28 -left-24 w-96 h-96 rounded-full bg-indigo-600/20 blur-[120px] pointer-events-none"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute -bottom-32 -right-20 w-96 h-96 rounded-full bg-cyan-500/15 blur-[120px] pointer-events-none"
         />
 
         {/* Top Header */}
@@ -102,9 +93,6 @@ export const LoginPage: React.FC = () => {
             />
             <div className="flex items-center gap-2.5">
               <span className="font-heading text-xl font-bold tracking-tight text-white">FlowOps</span>
-              <span className="font-mono text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-white/10 text-indigo-200 border border-white/15 shadow-inner">
-                SRS 2.0 • Enterprise
-              </span>
             </div>
           </div>
         </div>

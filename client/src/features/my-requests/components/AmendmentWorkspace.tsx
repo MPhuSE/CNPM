@@ -82,12 +82,12 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
             Bạn đang chỉnh sửa trên <strong>Working copy</strong> tách biệt với <strong>{baseRevisionLabel}</strong> (revision cũ luôn giữ nguyên trạng thái chỉ đọc).
           </div>
           {returnReason ? (
-            <div className="bg-white/70 border border-amber-200 rounded-lg px-3 py-2 text-amber-950">
+            <div className="bg-white/70 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-700/60 rounded-lg px-3 py-2 text-amber-950 dark:text-amber-100">
               <span className="font-semibold">Lý do người duyệt yêu cầu bổ sung: </span>
               <span>{returnReason}</span>
             </div>
           ) : (
-            <div className="text-amber-800 italic">
+            <div className="text-amber-800 dark:text-amber-300 italic">
               Xem chi tiết lý do yêu cầu bổ sung trong Timeline bên dưới.
             </div>
           )}
@@ -102,7 +102,7 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
           data-testid="material-restart-warning"
         >
           <div className="space-y-1.5 text-xs">
-            <p className="font-semibold text-amber-950">{impact.headline}</p>
+            <p className="font-semibold text-amber-950 dark:text-amber-100">{impact.headline}</p>
             <p>{impact.reasonSummary}</p>
             <p>{impact.workflowImpact}</p>
             <div className="flex flex-wrap gap-1.5 pt-1">
@@ -139,11 +139,11 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
       >
         {/* Field classification legend */}
         {request.formSchema?.fields?.length > 0 && (
-          <div className="mb-4 p-3 rounded-lg bg-gray-50 border border-gray-200 text-xs text-gray-600 flex flex-wrap items-center justify-between gap-2">
+          <div className="mb-4 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Info className="w-4 h-4 text-indigo-500 shrink-0" />
+              <Info className="w-4 h-4 text-blue-500 dark:text-blue-400 shrink-0" />
               <span>
-                Trường gắn nhãn <strong className="text-amber-700">Material</strong> khi thay đổi sẽ kích hoạt cảnh báo duyệt lại từ đầu (<code>restart</code>).
+                Trường gắn nhãn <strong className="text-amber-700 dark:text-amber-300">Material</strong> khi thay đổi sẽ kích hoạt cảnh báo duyệt lại từ đầu (<code>restart</code>).
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -169,12 +169,12 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
         />
 
         {/* Amendment Reason Input */}
-        <div className="mt-6 pt-5 border-t border-gray-100">
+        <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-700/70">
           <label
             htmlFor="amendment-reason"
-            className="block text-sm font-medium text-gray-700 mb-1"
+            className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1"
           >
-            Lý do bổ sung / giải trình thay đổi <span className="text-xs font-normal text-gray-400">(Khuyến nghị nhập rõ khi gửi lại)</span>
+            Lý do bổ sung / giải trình thay đổi <span className="text-xs font-normal text-slate-400 dark:text-slate-500">(Khuyến nghị nhập rõ khi gửi lại)</span>
           </label>
           <textarea
             id="amendment-reason"
@@ -183,16 +183,16 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
             value={amendmentReason}
             onChange={(e) => onReasonChange(e.target.value)}
             placeholder="VD: Cập nhật lại tổng tiền theo báo giá mới hoặc bổ sung link chứng từ hợp lệ..."
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 placeholder:text-gray-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:bg-gray-50"
+            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900/80 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:bg-slate-50 dark:disabled:bg-slate-800/60"
           />
-          <p className="text-xs text-gray-500 mt-1">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
             Lý do này được ghi nhận vào sự kiện timeline (<code>request_events.reason</code>) và được giữ nguyên nếu xảy ra xung đột 409.
           </p>
         </div>
 
         {/* Actions */}
         {(canEdit || canResubmit) && (
-          <div className="mt-6 pt-4 border-t border-gray-100 flex flex-wrap items-center justify-end gap-3">
+          <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-700/70 flex flex-wrap items-center justify-end gap-3">
             {canEdit && (
               <Button
                 type="button"
@@ -230,7 +230,7 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setShowOnlyChanged((prev) => !prev)}
-            className="text-xs font-medium text-indigo-600 hover:text-indigo-800 inline-flex items-center gap-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded px-1 py-0.5"
+            className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 inline-flex items-center gap-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded px-1 py-0.5"
           >
             <FileDiff className="w-3.5 h-3.5" />
             {showOnlyChanged ? 'Hiện tất cả trường' : 'Chỉ hiện trường thay đổi'}
@@ -238,7 +238,7 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
         }
       >
         {visibleDiffs.length === 0 ? (
-          <p className="text-sm text-gray-500 italic">
+          <p className="text-sm text-slate-500 dark:text-slate-400 italic">
             Chưa có trường nào thay đổi so với {baseRevisionLabel}.
           </p>
         ) : (
@@ -251,15 +251,15 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
                   className={`p-3 rounded-xl border text-xs space-y-1.5 ${
                     item.changed
                       ? item.affectsApproval
-                        ? 'bg-amber-50/70 border-amber-200'
-                        : 'bg-blue-50/60 border-blue-200'
-                      : 'bg-gray-50/50 border-gray-200'
+                        ? 'bg-amber-50/70 dark:bg-amber-950/35 border-amber-200 dark:border-amber-800/60'
+                        : 'bg-blue-50/60 dark:bg-blue-950/35 border-blue-200 dark:border-blue-800/60'
+                      : 'bg-slate-50/50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="font-semibold text-gray-900">{item.label}</div>
-                      <div className="text-[11px] font-mono text-gray-400">{item.key}</div>
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">{item.label}</div>
+                      <div className="text-[11px] font-mono text-slate-400">{item.key}</div>
                     </div>
                     {item.affectsApproval ? (
                       <Badge color="amber" size="sm">
@@ -271,26 +271,26 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
                       </Badge>
                     )}
                   </div>
-                  <div className="text-gray-600 break-words">
+                  <div className="text-slate-600 dark:text-slate-300 break-words">
                     <span className="font-medium">Gốc ({baseRevisionLabel}): </span>
                     {formatFieldValueForDiff(item.fieldSchema, item.baseValue)}
                   </div>
-                  <div className="text-gray-900 font-medium break-words">
-                    <span className="text-gray-600 font-normal">Working copy: </span>
+                  <div className="text-slate-900 dark:text-slate-100 font-medium break-words">
+                    <span className="text-slate-600 dark:text-slate-400 font-normal">Working copy: </span>
                     {formatFieldValueForDiff(item.fieldSchema, item.workingValue)}
                   </div>
                   <div className="pt-0.5 font-semibold">
                     {item.changed ? (
                       item.affectsApproval ? (
-                        <span className="text-amber-700 inline-flex items-center gap-1">
+                        <span className="text-amber-700 dark:text-amber-300 inline-flex items-center gap-1">
                           <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
                           Đổi (Dự kiến duyệt lại)
                         </span>
                       ) : (
-                        <span className="text-blue-700">Đổi (Nhẹ · [TBD-OPEN])</span>
+                        <span className="text-blue-700 dark:text-blue-300">Đổi (Nhẹ · [TBD-OPEN])</span>
                       )
                     ) : (
-                      <span className="text-gray-400 font-normal">Không đổi</span>
+                      <span className="text-slate-400 font-normal">Không đổi</span>
                     )}
                   </div>
                 </div>
@@ -299,31 +299,31 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
 
             {/* Desktop Diff Table (>= md / 1366px) */}
             <div className="hidden md:block overflow-x-auto">
-              <table className="min-w-full divide-y divide-gray-200 text-xs">
-                <thead className="bg-gray-50">
+              <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-700 text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/80">
                   <tr>
-                    <th className="px-3 py-2 text-left font-semibold text-gray-600">Trường dữ liệu</th>
-                    <th className="px-3 py-2 text-left font-semibold text-gray-600">Phân loại policy</th>
-                    <th className="px-3 py-2 text-left font-semibold text-gray-600">Giá trị gốc ({baseRevisionLabel})</th>
-                    <th className="px-3 py-2 text-left font-semibold text-gray-600">Working copy mới</th>
-                    <th className="px-3 py-2 text-left font-semibold text-gray-600">Trạng thái</th>
+                    <th className="px-3 py-2 text-left font-semibold text-slate-600 dark:text-slate-300">Trường dữ liệu</th>
+                    <th className="px-3 py-2 text-left font-semibold text-slate-600 dark:text-slate-300">Phân loại policy</th>
+                    <th className="px-3 py-2 text-left font-semibold text-slate-600 dark:text-slate-300">Giá trị gốc ({baseRevisionLabel})</th>
+                    <th className="px-3 py-2 text-left font-semibold text-slate-600 dark:text-slate-300">Working copy mới</th>
+                    <th className="px-3 py-2 text-left font-semibold text-slate-600 dark:text-slate-300">Trạng thái</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-100 bg-white">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-700/70 bg-white dark:bg-slate-900/40">
                   {visibleDiffs.map((item) => (
                     <tr
                       key={item.key}
                       className={
                         item.changed
                           ? item.affectsApproval
-                            ? 'bg-amber-50/60'
-                            : 'bg-blue-50/50'
+                            ? 'bg-amber-50/60 dark:bg-amber-950/30'
+                            : 'bg-blue-50/50 dark:bg-blue-950/30'
                           : ''
                       }
                     >
-                      <td className="px-3 py-2.5 font-medium text-gray-900">
+                      <td className="px-3 py-2.5 font-medium text-slate-900 dark:text-slate-100">
                         <div>{item.label}</div>
-                        <div className="text-[11px] font-mono text-gray-400">{item.key}</div>
+                        <div className="text-[11px] font-mono text-slate-400">{item.key}</div>
                       </td>
                       <td className="px-3 py-2.5">
                         {item.affectsApproval ? (
@@ -336,27 +336,27 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
                           </Badge>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 text-gray-600 break-all">
+                      <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300 break-all">
                         {formatFieldValueForDiff(item.fieldSchema, item.baseValue)}
                       </td>
-                      <td className="px-3 py-2.5 text-gray-900 font-medium break-all">
+                      <td className="px-3 py-2.5 text-slate-900 dark:text-slate-100 font-medium break-all">
                         <span className="inline-flex items-center gap-1">
-                          {item.changed && <ArrowRight className="w-3 h-3 text-indigo-500 shrink-0" />}
+                          {item.changed && <ArrowRight className="w-3 h-3 text-blue-500 dark:text-blue-400 shrink-0" />}
                           {formatFieldValueForDiff(item.fieldSchema, item.workingValue)}
                         </span>
                       </td>
                       <td className="px-3 py-2.5">
                         {item.changed ? (
                           item.affectsApproval ? (
-                            <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
+                            <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-300">
                               <AlertTriangle className="w-3.5 h-3.5" />
                               Đổi (Duyệt lại)
                             </span>
                           ) : (
-                            <span className="font-semibold text-blue-700">Đổi (Nhẹ)</span>
+                            <span className="font-semibold text-blue-700 dark:text-blue-300">Đổi (Nhẹ)</span>
                           )
                         ) : (
-                          <span className="text-gray-400">Không đổi</span>
+                          <span className="text-slate-400">Không đổi</span>
                         )}
                       </td>
                     </tr>
@@ -368,16 +368,16 @@ export const AmendmentWorkspace: React.FC<AmendmentWorkspaceProps> = ({
         )}
 
         {/* Restart / Continue Policy Decision Card */}
-        <div className="mt-4 p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+        <div className="mt-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-semibold text-slate-900">
+            <span className="font-semibold text-slate-900 dark:text-slate-100">
               Giải thích quyết định Restart / Continue (Server là nguồn quyết định chính thức)
             </span>
             <Badge color={impact.expectedDecision === 'RESTART' ? 'amber' : 'blue'} size="sm">
               {impact.expectedDecision === 'RESTART' ? 'Dự kiến duyệt lại' : 'Dự kiến tiếp tục'}
             </Badge>
           </div>
-          <p className="text-slate-700">{impact.workflowImpact}</p>
+          <p className="text-slate-700 dark:text-slate-300">{impact.workflowImpact}</p>
         </div>
       </Card>
     </div>

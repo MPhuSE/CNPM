@@ -53,7 +53,7 @@ export function formatDateTime(isoString: string | null | undefined): string {
 export function getRequestStatusMeta(status: string) {
   switch (status) {
     case "DRAFT":
-      return { label: "Bản nháp", color: "gray" as const };
+      return { label: "Bản nháp", color: "slate" as const };
     case "PENDING":
       return { label: "Đang chờ duyệt", color: "blue" as const };
     case "RETURNED":
@@ -63,7 +63,7 @@ export function getRequestStatusMeta(status: string) {
     case "REJECTED":
       return { label: "Từ chối", color: "rose" as const };
     case "CANCELLED":
-      return { label: "Đã hủy", color: "slate" as const };
+      return { label: "Đã hủy", color: "orange" as const };
     default:
       return { label: status, color: "gray" as const };
   }
@@ -74,13 +74,13 @@ export function getRequestStatusMeta(status: string) {
  */
 export function getTaskStatusMeta(status: string, assignmentState?: string) {
   if (status === "COMPLETED") return { label: "Hoàn tất", color: "emerald" as const };
-  if (status === "CANCELLED") return { label: "Đã đóng", color: "slate" as const };
+  if (status === "CANCELLED") return { label: "Đã đóng", color: "orange" as const };
 
   switch (assignmentState) {
     case "GROUP_OPEN":
-      return { label: "Chờ nhận việc", color: "indigo" as const };
+      return { label: "Chờ nhận việc", color: "cyan" as const };
     case "NEEDS_ASSIGNMENT":
-      return { label: "Cần phân công", color: "rose" as const };
+      return { label: "Cần phân công", color: "amber" as const };
     case "ASSIGNED":
     default:
       return { label: "Đang xử lý", color: "blue" as const };

@@ -48,7 +48,7 @@ export const Card: React.FC<CardProps> = ({
           {action && <div className="shrink-0">{action}</div>}
         </div>
       )}
-      <div className={noPadding ? '' : 'p-4 sm:p-6'}>{children}</div>
+      <div className={cn('flex-1 flex flex-col', noPadding ? '' : 'p-4 sm:p-6')}>{children}</div>
     </div>
   );
 };

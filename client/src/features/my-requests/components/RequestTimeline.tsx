@@ -65,7 +65,7 @@ function getEventMeta(eventType: string) {
     case 'CHANGES_REQUESTED':
       return { label: 'Yêu cầu bổ sung', color: 'amber' as const, icon: <RotateCcw className="w-3.5 h-3.5" /> };
     case 'CANCELLED':
-      return { label: 'Hủy hồ sơ', color: 'slate' as const, icon: <Ban className="w-3.5 h-3.5" /> };
+      return { label: 'Hủy hồ sơ', color: 'orange' as const, icon: <Ban className="w-3.5 h-3.5" /> };
     case 'REASSIGN':
     case 'REASSIGNED':
       return { label: 'Phân công lại', color: 'indigo' as const, icon: <UserCheck className="w-3.5 h-3.5" /> };
@@ -182,7 +182,7 @@ export const RequestTimeline: React.FC<RequestTimelineProps> = ({
         </div>
       ) : (
         <div className="space-y-4">
-          <ol className="relative border-l-2 border-indigo-200/80 dark:border-indigo-900/80 ml-3.5 space-y-5">
+          <ol className="relative border-l-2 border-blue-200/80 dark:border-blue-800/70 ml-3.5 space-y-5">
             {scopedEvents.map((event) => {
               const meta = getEventMeta(event.eventType);
               const stepName = event.stepName ?? (typeof event.details?.stepKey === 'string' ? event.details.stepKey : null);
@@ -196,7 +196,7 @@ export const RequestTimeline: React.FC<RequestTimelineProps> = ({
 
               return (
                 <li key={event.id || event.eventKey} className="ml-6">
-                  <span className="absolute -left-[13px] flex items-center justify-center w-6 h-6 rounded-full bg-white dark:bg-slate-900 border-2 border-indigo-400/80 dark:border-indigo-500/70 text-indigo-600 dark:text-indigo-300 shadow-[0_2px_8px_rgba(79,70,229,0.22)]">
+                  <span className="absolute -left-[13px] flex items-center justify-center w-6 h-6 rounded-full bg-white dark:bg-[#273041] border-2 border-blue-400/80 dark:border-blue-500/80 text-blue-600 dark:text-blue-300 shadow-sm">
                     {meta.icon}
                   </span>
 

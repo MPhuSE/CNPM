@@ -156,7 +156,7 @@ export const NotificationsPage: React.FC = () => {
         icon={<Bell className="w-6 h-6" aria-hidden="true" />}
         tone="amber"
         badge={
-          <Badge color={unreadCount > 0 ? 'indigo' : 'gray'} data-testid="notification-unread-badge">
+          <Badge color={unreadCount > 0 ? 'blue' : 'gray'} data-testid="notification-unread-badge">
             {unreadCount} chưa đọc
           </Badge>
         }
@@ -170,7 +170,7 @@ export const NotificationsPage: React.FC = () => {
               }}
               className={`px-3.5 py-1.5 text-xs font-semibold rounded-xl transition-all ${
                 filterTab === 'ALL'
-                  ? 'bg-gradient-to-b from-indigo-500 to-indigo-600 text-white shadow-btn-3d-primary'
+                  ? 'bg-gradient-to-b from-blue-600 to-blue-700 text-white shadow-btn-3d-primary'
                   : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/70'
               }`}
             >
@@ -184,7 +184,7 @@ export const NotificationsPage: React.FC = () => {
               }}
               className={`px-3.5 py-1.5 text-xs font-semibold rounded-xl transition-all ${
                 filterTab === 'UNREAD'
-                  ? 'bg-gradient-to-b from-indigo-500 to-indigo-600 text-white shadow-btn-3d-primary'
+                  ? 'bg-gradient-to-b from-blue-600 to-blue-700 text-white shadow-btn-3d-primary'
                   : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/70'
               }`}
             >
@@ -257,7 +257,7 @@ export const NotificationsPage: React.FC = () => {
                     key={item.id}
                     className={`rounded-2xl p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4 transition-all border ${
                       isUnread
-                        ? 'bg-indigo-50/75 dark:bg-indigo-950/40 border-indigo-200/80 dark:border-indigo-800/70 shadow-sm'
+                        ? 'bg-blue-50/70 dark:bg-blue-950/35 border-blue-200/80 dark:border-blue-800/60 shadow-sm'
                         : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200/75 dark:border-slate-700/70'
                     }`}
                   >
@@ -265,7 +265,7 @@ export const NotificationsPage: React.FC = () => {
                       <div className="flex flex-wrap items-center gap-2">
                         {isUnread && (
                           <span
-                            className="w-2 h-2 rounded-full bg-indigo-600 dark:bg-indigo-400 shrink-0"
+                            className="w-2 h-2 rounded-full bg-blue-600 dark:bg-blue-400 shrink-0"
                             title="Chưa đọc"
                           />
                         )}
@@ -308,12 +308,12 @@ export const NotificationsPage: React.FC = () => {
                         <Button
                           variant="ghost"
                           size="sm"
-                          className="text-xs text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300"
+                          className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300"
                           onClick={() => handleMarkRead(item.id)}
                           isLoading={markingId === item.id}
                         >
                           <Check className="w-4 h-4 mr-1" aria-hidden="true" />
-                          Đã đọc
+                          Đánh dấu đã đọc
                         </Button>
                       ) : (
                         <span className="text-[11px] text-slate-400 dark:text-slate-500 px-2">Đã đọc</span>

@@ -47,57 +47,65 @@ export function WorkflowBoardPage() {
   const current = boards.data?.find((board) => board.id === id);
 
   return (
-    <div className="space-y-5">
+    <div className="flex flex-col flex-1 min-h-full gap-5">
       <PageHeader
         title="Workflow"
-        subtitle="Theo dõi tiến độ giai đoạn và điều phối công việc theo luồng thực thi"
+        subtitle="Theo dõi và xử lý các nhiệm vụ theo từng giai đoạn công việc được phân công"
         icon={<ListChecks className="w-6 h-6" aria-hidden="true" />}
         tone="blue"
         actions={
-          isAdmin && (
+          isAdmin ? (
             <Link to="/workflow-board/new">
               <Button size="sm" className="gap-1.5">
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 Tạo nhiệm vụ
               </Button>
             </Link>
-          )
+          ) : undefined
         }
       />
 
       {boards.error && <Alert variant="error">{boards.error.message}</Alert>}
-      {boards.isLoading && <LoadingSpinner label="Đang tải bảng giai đoạn..." />}
+
+      {boards.isLoading && (
+        <Card className="flex-1 flex flex-col">
+          <div className="flex-1 flex items-center justify-center">
+            <LoadingSpinner label="Đang tải bảng giai đoạn..." />
+          </div>
+        </Card>
+      )}
+
       {!boards.isLoading && boards.data?.length === 0 && (
-        <EmptyState3D
-          variant="workflow"
-          title="Bạn chưa có nhiệm vụ hoặc giai đoạn được giao"
-          description="Khi có công việc thuộc mẫu Workflow được gán cho bạn hoặc nhóm của bạn, bảng giai đoạn sẽ xuất hiện tại đây."
-        />
+        <Card className="flex-1 flex flex-col">
+          <div className="flex-1 flex flex-col justify-center">
+            <EmptyState3D
+              variant="workflow"
+              title="Chưa có nhiệm vụ hoặc giai đoạn được giao"
+              description="Khi bạn được phân công xử lý công việc trong quy trình, bảng giai đoạn sẽ hiển thị tại đây."
+              className="flex-1 flex flex-col items-center justify-center"
+            />
+          </div>
+        </Card>
       )}
 
       {!!boards.data?.length && (
         <nav aria-label="Danh sách Workflow" className="flex flex-wrap gap-2">
-          {boards.data.map((board) => {
-            const isActive = board.id === id;
-            return (
-              <Link
-                key={board.id}
-                aria-current={isActive ? 'page' : undefined}
-                to={`/workflow-board/${board.id}`}
-                className={cn(
-                  'rounded-xl px-4 py-2 text-sm font-semibold transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500',
-                  isActive
-                    ? 'bg-gradient-to-b from-indigo-500 to-indigo-600 text-white shadow-btn-3d-primary'
-                    : 'surface-3d-interactive text-slate-700 dark:text-slate-200'
-                )}
-              >
-                {board.name}
-              </Link>
-            );
-          })}
+          {boards.data.map((board) => (
+            <Link
+              key={board.id}
+              aria-current={board.id === id ? 'page' : undefined}
+              to={`/workflow-board/${board.id}`}
+              className={`rounded-xl border px-3.5 py-2 text-sm font-medium transition-colors ${
+                board.id === id
+                  ? 'border-blue-500 bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-600'
+                  : 'bg-white dark:bg-[#273041] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-400'
+              }`}
+            >
+              {board.name}
+            </Link>
+          ))}
         </nav>
       )}
-
       {current && <WorkflowStages key={current.id} board={current} />}
       {id && boards.data && !current && (
         <Alert variant="warning">Bạn chưa được cấp quyền xem bảng này.</Alert>
@@ -154,10 +162,10 @@ function WorkflowStages({ board }: { board: Board }) {
               type="button"
               aria-pressed={isSelected}
               className={cn(
-                'rounded-2xl p-4 text-left text-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 relative overflow-hidden',
+                'rounded-xl border p-4 text-left text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 relative overflow-hidden',
                 isSelected
-                  ? 'surface-3d ring-2 ring-indigo-500 border-indigo-400/80 dark:ring-indigo-400'
-                  : 'surface-3d-interactive opacity-90 hover:opacity-100'
+                  ? 'border-blue-500 bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:border-blue-600'
+                  : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-[#273041] hover:border-blue-400'
               )}
               onClick={() => {
                 setSelected(item.key);
@@ -327,10 +335,10 @@ export function CreateWorkflowTaskPage() {
   });
 
   return (
-    <div className="max-w-3xl mx-auto space-y-5">
+    <div className="space-y-5">
       <PageHeader
         title="Tạo nhiệm vụ Workflow"
-        subtitle="Khởi tạo công việc trực tiếp từ mẫu Workflow đã xuất bản"
+        subtitle="Khởi tạo công việc mới từ mẫu Workflow đang phát hành"
         icon={<Plus className="w-6 h-6" aria-hidden="true" />}
         tone="blue"
         actions={
@@ -362,7 +370,7 @@ export function CreateWorkflowTaskPage() {
           <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
             Mẫu Workflow
             <select
-              className="mt-1.5 block w-full rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white/95 dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 inset-recessed px-3.5 py-2 text-sm focus:outline-none focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500"
+              className="mt-1.5 block w-full rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
               required
               value={versionId}
               onChange={(event) => {

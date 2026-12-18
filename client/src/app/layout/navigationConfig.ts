@@ -77,6 +77,7 @@ export const WORKSPACE_MODULES: WorkspaceModuleMeta[] = [
     description: 'Thiết kế quy trình & bàn giao',
     tone: 'cyan',
     icon: GitBranch,
+    requiredRole: 'ROLE_ADMIN',
     defaultPath: () => '/bpm',
   },
   {
@@ -166,6 +167,7 @@ export const WORKSPACE_NAV_ITEMS: WorkspaceNavItem[] = [
     tone: 'cyan',
     icon: GitBranch,
     exact: true,
+    allowedRoles: ['ROLE_ADMIN'],
     keywords: ['bpm', 'thiet ke', 'designer', 'quy trinh'],
   },
   {

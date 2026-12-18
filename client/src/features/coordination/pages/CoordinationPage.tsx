@@ -29,13 +29,13 @@ import {
   Wrench,
 } from 'lucide-react';
 
-const REQUEST_STATUS_COLORS: Record<RequestStatus, 'amber' | 'indigo' | 'emerald' | 'rose' | 'gray'> = {
-  DRAFT: 'gray',
-  PENDING: 'indigo',
+const REQUEST_STATUS_COLORS: Record<RequestStatus, 'slate' | 'blue' | 'amber' | 'emerald' | 'rose' | 'orange'> = {
+  DRAFT: 'slate',
+  PENDING: 'blue',
   RETURNED: 'amber',
   APPROVED: 'emerald',
   REJECTED: 'rose',
-  CANCELLED: 'gray',
+  CANCELLED: 'orange',
 };
 
 export const CoordinationPage: React.FC = () => {

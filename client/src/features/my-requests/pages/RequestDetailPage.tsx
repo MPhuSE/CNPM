@@ -530,15 +530,15 @@ export const RequestDetailPage: React.FC = () => {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <h1 className="text-xl sm:text-2xl font-bold text-gray-900 break-words">{request.title}</h1>
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 break-words">{request.title}</h1>
             <Badge color={meta.color} role="status" aria-label="Trạng thái hồ sơ">{meta.label}</Badge>
             {request.currentRevisionNo ? (
-              <Badge color="indigo" size="sm">
+              <Badge color="blue" size="sm">
                 Revision #{request.currentRevisionNo}
               </Badge>
             ) : null}
           </div>
-          <p className="text-xs text-gray-500 mt-1 font-mono break-words">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-mono break-words">
             Mã: {request.requestCode || 'CHƯA_CẤP'} · Quy trình: {request.workflowName} · Người tạo:{' '}
             {request.requesterName} · v{request.requestVersion}
           </p>
@@ -707,8 +707,8 @@ export const RequestDetailPage: React.FC = () => {
           <Card title="Thông tin quy trình">
             <div className="space-y-3 text-sm">
               <div>
-                <span className="text-xs text-gray-500">Trạng thái:</span>
-                <div className="font-semibold text-gray-900">{meta.label}</div>
+                <span className="text-xs text-slate-500 dark:text-slate-400">Trạng thái:</span>
+                <div className="font-semibold text-slate-900 dark:text-slate-100">{meta.label}</div>
               </div>
               {request.amendmentOutcome && (
                 <div className="rounded-lg bg-indigo-50 p-3 text-sm text-indigo-900" role="status">
@@ -729,12 +729,12 @@ export const RequestDetailPage: React.FC = () => {
               )}
               {request.modelVersion === 2 && !!request.activeSteps?.length && (
                 <div className="space-y-1">
-                  <span className="text-gray-500">Bước đang xử lý</span>
-                  <ul className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">Bước đang xử lý</span>
+                  <ul className="space-y-1 text-slate-800 dark:text-slate-200">
                     {request.activeSteps.map((step) => <li key={step.id}>
                       {step.name}
-                      {step.dueAt && <span className="ml-2 text-gray-500">{formatDateTime(step.dueAt)}</span>}
-                      {step.childRequestId && <Link className="ml-2 text-blue-700 underline"
+                      {step.dueAt && <span className="ml-2 text-slate-500 dark:text-slate-400">{formatDateTime(step.dueAt)}</span>}
+                      {step.childRequestId && <Link className="ml-2 text-blue-600 dark:text-blue-400 underline"
                         to={`/my-requests/${step.childRequestId}`}>Hồ sơ con #{step.childRequestId}</Link>}
                     </li>)}
                   </ul>
@@ -742,27 +742,27 @@ export const RequestDetailPage: React.FC = () => {
               )}
               {request.modelVersion !== 2 && request.currentStepName && (
                 <div>
-                  <span className="text-xs text-gray-500">Bước hiện tại:</span>
-                  <div className="font-medium text-gray-800">{request.currentStepName}</div>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">Bước hiện tại:</span>
+                  <div className="font-medium text-slate-800 dark:text-slate-200">{request.currentStepName}</div>
                 </div>
               )}
               <div>
-                <span className="text-xs text-gray-500">Gửi lần đầu:</span>
-                <div className="text-gray-800">{formatDateTime(request.firstSubmittedAt)}</div>
+                <span className="text-xs text-slate-500 dark:text-slate-400">Gửi lần đầu:</span>
+                <div className="text-slate-800 dark:text-slate-200">{formatDateTime(request.firstSubmittedAt)}</div>
               </div>
               <div>
-                <span className="text-xs text-gray-500">Gửi lại / cập nhật gần nhất:</span>
-                <div className="text-gray-800">{formatDateTime(request.lastSubmittedAt)}</div>
+                <span className="text-xs text-slate-500 dark:text-slate-400">Gửi lại / cập nhật gần nhất:</span>
+                <div className="text-slate-800 dark:text-slate-200">{formatDateTime(request.lastSubmittedAt)}</div>
               </div>
               {request.completedAt && (
                 <div>
-                  <span className="text-xs text-gray-500">Hoàn tất lúc:</span>
-                  <div className="text-gray-800">{formatDateTime(request.completedAt)}</div>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">Hoàn tất lúc:</span>
+                  <div className="text-slate-800 dark:text-slate-200">{formatDateTime(request.completedAt)}</div>
                 </div>
               )}
               {request.flags && request.flags.length > 0 && (
                 <div>
-                  <span className="text-xs text-gray-500">Cờ vận hành:</span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">Cờ vận hành:</span>
                   <div className="flex flex-wrap gap-1 mt-1">
                     {request.flags.map((flag) => (
                       <Badge key={flag} color="rose" size="sm">
@@ -774,8 +774,8 @@ export const RequestDetailPage: React.FC = () => {
               )}
               {request.cancelReason && (
                 <div>
-                  <span className="text-xs text-rose-500 font-semibold">Lý do hủy:</span>
-                  <div className="text-rose-700 bg-rose-50 p-2 rounded text-xs mt-1 break-words">
+                  <span className="text-xs text-rose-500 dark:text-rose-400 font-semibold">Lý do hủy:</span>
+                  <div className="text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-200/70 dark:border-rose-800/60 p-2 rounded text-xs mt-1 break-words">
                     {request.cancelReason}
                   </div>
                 </div>
@@ -784,12 +784,12 @@ export const RequestDetailPage: React.FC = () => {
           </Card>
 
           <Card title="Chú thích chính sách">
-            <div className="space-y-2 text-xs text-gray-600">
+            <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
               <p>
-                • Các revision đã gửi được lưu bất biến và luôn ở chế độ <strong>readonly</strong>.
+                • Các revision đã gửi được lưu bất biến và luôn ở chế độ <strong className="text-slate-800 dark:text-slate-100">readonly</strong>.
               </p>
               <p>
-                • Khi server trả xung đột <strong>409</strong> hoặc mất kết nối mạng, hệ thống giữ nguyên dữ liệu bạn đang nhập và yêu cầu xác nhận/thử lại.
+                • Khi server trả xung đột <strong className="text-slate-800 dark:text-slate-100">409</strong> hoặc mất kết nối mạng, hệ thống giữ nguyên dữ liệu bạn đang nhập và yêu cầu xác nhận/thử lại.
               </p>
               <p>
                 • Quyền thao tác (<code>allowedActions</code>) và quyết định <code>restart / continue</code> được tính toán ở server.

@@ -19,7 +19,7 @@ const IsometricIllustration: React.FC<{ variant: EmptyStateVariant }> = ({ varia
       ? '#0ea5e9'
       : variant === 'search'
       ? '#f59e0b'
-      : '#6366f1';
+      : '#2563eb';
 
   return (
     <svg
