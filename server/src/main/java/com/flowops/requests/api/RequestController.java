@@ -3,10 +3,9 @@ package com.flowops.requests.api;
 import com.flowops.requests.api.dto.*;
 import com.flowops.reporting.api.TableExport;
 import com.flowops.requests.application.RequestService;
-import com.flowops.requests.domain.RequestStatus;
 import com.flowops.requests.domain.RequestListMode;
+import com.flowops.requests.domain.RequestStatus;
 import com.flowops.workflowconfig.domain.WorkflowKind;
-import com.flowops.shared.application.dto.PageResponse;
 import com.flowops.shared.infrastructure.SecurityUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -17,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.UUID;
 import java.time.LocalDate;
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/requests")
@@ -72,24 +72,42 @@ public class RequestController {
         return ResponseEntity.status(HttpStatus.CREATED).body(requestService.createDraft(request, requesterId, key));
     }
 
-    @PatchMapping({"/{id}/draft", "/{id}/edit"})
+    @PatchMapping("/{id}/draft")
     @Operation(summary = "Cập nhật bản nháp hồ sơ")
     public ResponseEntity<RequestDetailDto> updateDraft(
             @PathVariable Long id,
-            @RequestBody UpdateDraftDto dto
+            @Valid @RequestBody UpdateDraftDto dto
     ) {
         Long requesterId = SecurityUtils.getRequiredCurrentUserId();
         return ResponseEntity.ok(requestService.updateDraft(id, dto, requesterId));
     }
 
+    @PatchMapping("/{id}/edit")
+    @Operation(summary = "Lưu bản bổ sung của hồ sơ bị trả lại")
+    public RequestDetailDto updateReturned(@PathVariable Long id, @Valid @RequestBody UpdateDraftDto dto) {
+        return requestService.updateReturned(id, dto, SecurityUtils.getRequiredCurrentUserId());
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Xóa nháp chưa từng gửi")
+    public void deleteDraft(@PathVariable Long id, @Valid @RequestBody DeleteDraftDto dto) {
+        requestService.deleteDraft(id, dto, SecurityUtils.getRequiredCurrentUserId());
+    }
+
     @GetMapping("/{id}/edit")
-    public Object getWorkingCopy(@PathVariable Long id) {
+    public RequestWorkingCopyDto getWorkingCopy(@PathVariable Long id) {
         return requestService.getWorkingCopy(id, SecurityUtils.getRequiredCurrentUserId());
     }
 
-    @GetMapping({"/{id}/revisions", "/{id}/revisions/{revisionId}"})
-    public Object getRevisions(@PathVariable Long id, @PathVariable(required = false) Long revisionId) {
-        return requestService.getRevisions(id, revisionId, SecurityUtils.getRequiredCurrentUserId());
+    @GetMapping("/{id}/revisions")
+    public List<RequestRevisionDto.Summary> getRevisions(@PathVariable Long id) {
+        return requestService.getRevisions(id, SecurityUtils.getRequiredCurrentUserId());
+    }
+
+    @GetMapping("/{id}/revisions/{revisionId}")
+    public RequestRevisionDto.Detail getRevisionDetail(@PathVariable Long id, @PathVariable Long revisionId) {
+        return requestService.getRevisionDetail(id, revisionId, SecurityUtils.getRequiredCurrentUserId());
     }
 
     @GetMapping("/{id}/timeline")
@@ -120,7 +138,7 @@ public class RequestController {
     public ResponseEntity<RequestDetailDto> resubmitRequest(
             @PathVariable Long id,
             @RequestHeader("Idempotency-Key") UUID key,
-            @RequestBody ResubmitRequestDto dto
+            @Valid @RequestBody ResubmitRequestDto dto
     ) {
         Long requesterId = SecurityUtils.getRequiredCurrentUserId();
         return ResponseEntity.ok(requestService.resubmitRequest(id, dto, requesterId, key));

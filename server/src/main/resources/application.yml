@@ -61,6 +61,7 @@ flowops:
   scheduler:
     sla-check-enabled: true
     cron: "0 * * * * *" # Every minute
+    sla-max-attempts-per-tick: 100
 
 management:
   endpoints:

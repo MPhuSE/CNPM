@@ -79,7 +79,7 @@ export function HandoffEditor({
           </legend>
           {target.formSchema.fields.map((field) => {
             const available = schema.fields.filter(
-              (item) => field.type !== 'attachment' && item.type === field.type && (!field.required || item.required)
+              (item) => item.type === field.type && (!field.required || item.required)
             );
             const label = field.required ? `${field.label} (bắt buộc)` : field.label;
             return (

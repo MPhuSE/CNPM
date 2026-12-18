@@ -172,15 +172,15 @@ public class ExecutionRuntime {
 
     private record PendingAmendment(boolean returning, long stepId, int slot, long activation, String key) {}
 
-    public List<Map<String, Object>> inheritedDecisions(long revisionId) {
+    public List<com.flowops.requests.api.dto.RequestRevisionDto.EffectiveApproval> inheritedDecisions(long revisionId) {
         return jdbc.query("""
                 SELECT t.id, s.id, s.step_key, s.step_name, t.completed_at, t.approval_slot
                 FROM workflow_inherited_decisions d JOIN tasks t ON t.id = d.source_task_id
                 JOIN workflow_steps s ON s.id = t.workflow_step_id
                 WHERE d.revision_id = ? ORDER BY s.display_order, t.approval_slot
-                """, (rs, row) -> Map.of("sourceTaskId", rs.getString(1), "workflowStepId", rs.getString(2),
-                "stepKey", rs.getString(3), "stepName", rs.getString(4), "createdAt", rs.getTimestamp(5).toInstant(),
-                "approvalSlot", rs.getInt(6), "isInherited", true), revisionId);
+                """, (rs, row) -> new com.flowops.requests.api.dto.RequestRevisionDto.EffectiveApproval(
+                rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(1), true,
+                rs.getTimestamp(5).toInstant(), rs.getInt(6)), revisionId);
     }
 
     public TaskJpaEntity resumeAmendment(RequestJpaEntity request, RequestRevisionJpaEntity revision,

@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { getAssignedTask, getRealApiHeaders, getRealCredentials, loginWithRealApi } from '../helpers/real-auth.helper';
+import { completeRealWorkItem, getAssignedTask, getRealApiHeaders, getRealCredentials, loginWithRealApi } from '../helpers/real-auth.helper';
 
 type Headers = Record<string, string>;
 
@@ -139,7 +139,7 @@ test('@real-api BPM bàn giao đề xuất sang Workflow và hiển thị kết 
   const row = page.getByRole('listitem').filter({ hasText: title });
   await row.getByRole('link', { name: 'Mở nhiệm vụ' }).click();
   await expect(page.getByRole('button', { name: 'Hoàn thành giai đoạn' })).toBeDisabled();
-  await page.getByLabel('Giao thiết bị').check();
+  await completeRealWorkItem(page, 'Giao thiết bị');
   await page.getByLabel('Đã kiểm tra').check();
   await page.getByLabel('Kết quả bàn giao').fill('Đã giao cho người yêu cầu');
   await page.getByRole('button', { name: 'Hoàn thành giai đoạn' }).click();

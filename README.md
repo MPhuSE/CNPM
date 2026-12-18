@@ -6,7 +6,7 @@ Bản này dùng React 18, TypeScript, Vite, Java 21, Spring Boot 3.3.5 và Post
 
 ## Chạy trên máy phát triển
 
-Cài JDK 21, Node.js 22 và PostgreSQL 16 trở lên. Nếu đã có PostgreSQL, bỏ qua lệnh Docker Compose và điền thông tin máy chủ đó trong `infra/.env`. Compose trong repo khởi động PostgreSQL. Backend và frontend chạy bằng các lệnh bên dưới.
+Cài JDK 21, Node.js 22 và PostgreSQL 16 trở lên. Nếu đã có PostgreSQL, bỏ qua lệnh Docker Compose và điền thông tin máy chủ đó trong `infra/.env`. Các lệnh bên dưới chạy PostgreSQL bằng Compose. Xem [runbook Docker](docs/FlowOps_Docker_Runbook.md) để chạy cả ba dịch vụ bằng container.
 
 ```powershell
 if (-not (Test-Path infra/.env)) {
@@ -32,6 +32,6 @@ Mở terminal thứ hai ở thư mục `client`, chạy `npm ci` và `npm run de
 | Backend | Trong `server`, chạy `.\mvnw.cmd verify` hoặc `./mvnw verify`. Test tích hợp dùng Docker/Testcontainers hoặc PostgreSQL riêng qua `FLOWOPS_TEST_POSTGRES_URL`, `FLOWOPS_TEST_POSTGRES_USER` và `FLOWOPS_TEST_POSTGRES_PASSWORD`. Tài khoản kiểm thử cần quyền tạo cơ sở dữ liệu. |
 | Frontend | Trong `client`, chạy `npm ci` và `npm run build`. |
 | Smoke và API thật | Chạy `npx playwright install chromium`, rồi `npm run test:smoke` hoặc `npm run test:e2e`. Chuẩn bị backend, cơ sở dữ liệu và tài khoản riêng trước khi chạy ca API thật. [Cấu hình E2E](docs/FlowOps_E2E_Evidence_Convention.md) |
-| Chạy trên PR | GitHub Actions build backend, chạy kiểm thử trên PostgreSQL, chạy E2E API thật với bộ giả lập S3, rồi kiểm tra build và smoke frontend. [Workflow CI](.github/workflows/flowops-pr.yml) |
+| Chạy trên PR | GitHub Actions build backend, chạy kiểm thử trên PostgreSQL, chạy E2E API thật với bộ giả lập S3, rồi kiểm tra build và smoke frontend. [Workflow API](.github/workflows/flowops-pr.yml) · [CI](.github/workflows/ci.yml) |
 
 Kiểm thử nâng cấp, cấu hình staging và quy trình sao lưu/khôi phục nằm trong [runbook](docs/Admin_Runbook.md) và [ma trận nghiệm thu V21](docs/Approved_Plan_Acceptance.md).

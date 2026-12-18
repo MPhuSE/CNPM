@@ -1,4 +1,4 @@
-# Sprint 4 — Ma trận Kiểm thử Nghiệm thu Toàn hệ thống (AT01–14 & NFR)
+# Sprint 4 — Ma trận kiểm thử nghiệm thu FlowOps
 
 > Hồ sơ lịch sử của nhánh Trinh. Trạng thái V21 nằm trong [báo cáo nghiệm thu hiện hành](release_acceptance_report.md).
 
@@ -6,37 +6,45 @@
 - **Nhánh kiểm thử:** `Trinh`
 - **Ngày cập nhật:** 2026-12-08
 - **Nguyên tắc trung thực dữ liệu test:** Chỉ đánh dấu `PASS` đối với các ca kiểm thử đã thực thi trực tiếp và đạt kết quả; các ca cần Docker/PostgreSQL hoặc môi trường live chưa có sẵn trong phiên chạy được ghi rõ `BLOCKED` kèm nguyên nhân.
+- Baseline `0f6582d7a3c4b711ac0c4d76b84c77357fef8fa9`. Phiên QA kiểm working tree Phase B trên nhánh `chore/flowops-deployment-qa`.
+- Maven chạy với Java 21 và PostgreSQL 16 Testcontainers. Real-API, API Smoke, restore và k6 dùng Docker Desktop trên macOS arm64, PostgreSQL 16 và API `prod` trong project `flowops-qa-86ddd17f`. DB nguồn `flowops_qa_source`, DB khôi phục `flowops_qa_restore_drill`.
+- Các số liệu của PR #5/#6 thuộc những lần chạy trước. Bảng dưới ghi nhận lần chạy trên baseline này.
 
----
+## 1. Lệnh và kết quả
 
-## 1. Tổng hợp kết quả thực thi tự động trong phiên
+| Kiểm tra | Lệnh thực thi | Pass / fail / skip và artifact |
+|---|---|---|
+| Backend | `./mvnw clean verify -Dapi.version=1.44 -Dflowops.scheduler.cron=- -Dflowops.workflow.worker-delay-ms=3600000 -Dflowops.workflow.handoff-worker-enabled=false` | **119 / 0 / 0**, gồm 26 unit và 93 integration. `verify.log` và Surefire XML. Các test gọi scheduler/worker trực tiếp. |
+| Frontend | `npm ci`, `npm run lint`, `npm run build` | **3 / 0 / 0** lệnh. `frontend-build.log`. |
+| Playwright Smoke | `CI=1 npm run test:smoke -- --output <scratch>/smoke-results` | **21 / 0 / 0**, 14 ảnh trong `smoke-screenshots/`. Vite riêng, mock/fixture API. `playwright-smoke.log`. |
+| Compose và API Smoke | `docker compose ... up -d --wait`, `bash scripts/smoke.sh` | 3 container healthy, **5 / 0 / 0** bước smoke trên API thật. `compose-ps.log`, `api-smoke.log`, `nginx-preflight.log`. |
+| Playwright Real-API | `FLOWOPS_E2E_BASE_URL=http://localhost:15173 npx --no-install playwright test e2e/real-api` | **17 / 0 / 0** trong 8 file, 33,7 giây và 13 ảnh QA. `real-api.log`, `real-api-report/`, `real-api-screenshots/`. |
+| Backup/restore | `scripts/backup.sh <project> <env> flowops_qa_source <archive>` rồi `scripts/restore.sh <project> <env> <archive> flowops_qa_restore_drill` | **1 / 0 / 0** drill. Đối soát count và fingerprint **8/8** bảng. `backup-restore.log`, `restore-source.tsv`, `restore-target.tsv`. |
+| k6 | `grafana/k6:1.0.0 run --summary-export=... scripts/load-test.js` vào API trong mạng QA | **5 / 0 / 0** ngưỡng, 5.430/5.430 checks, 0/5.429 HTTP lỗi. `k6.log`, `k6-summary.json`, `k6-residue.log`. |
+| CI | `actionlint` với `.github/workflows/ci.yml` | **1 / 0 / 0** kiểm tra tĩnh. GitHub-hosted job **NOT RUN** khi nhánh ở local. |
 
-| Bộ kiểm thử | Lệnh chạy | Kết quả thực tế | Ghi chú |
+Artifact Maven nằm tại `/private/tmp/flowops-devops-audit.V93IoZ/` trên máy QA. Build frontend và Smoke lưu tại `/private/tmp/flowops-deployment-qa.rMlrwg/evidence/`. Artifact Compose, Real-API, restore và k6 của lượt cuối nằm tại `/private/tmp/flowops-deployment-qa.rMlrwg/final/evidence/`. Report/trace và ảnh QA được giữ ngoài Git. Khi chuyển evidence sang máy khác, chỉ chia sẻ bản đã rà dữ liệu và thông tin xác thực.
+
+## 2. Truy vết AT01–AT14
+
+Mỗi hàng dùng baseline và môi trường ở trên. Cột bằng chứng chỉ tới lệnh, kết quả và artifact tương ứng trong mục 1.
+
+| AT | Phạm vi | Trạng thái | Bằng chứng |
 |---|---|---|---|
-| Backend Unit Tests | `cd server && ./mvnw test -Dtest='!AuthSessionIntegrationTest,!TaskVerticalSliceIntegrationTest'` | **23/23 PASS** | `LoginRateLimiterTest` (4), `AuthSecurityUnitTest` (3), `RuleEvaluatorTest` (4), `TaskServiceUnitTest` (5), `CoordinationAndIncidentUnitTest` (5), `DashboardServiceUnitTest` (2) |
-| Backend DB Integration Tests | `./mvnw test -Dtest=TaskVerticalSliceIntegrationTest` | **BLOCKED** | Lỗi môi trường: `Could not find a valid Docker environment` (Testcontainers không khởi tạo được PostgreSQL container) |
-| Frontend Typecheck & Build | `cd client && npm run lint && npm run build` | **PASS** | `tsc --noEmit` (0 lỗi) và `vite build` (1696 modules, 0 lỗi) |
-
----
-
-## 2. Ma trận Kiểm thử Nghiệm thu `AT01–14` & `NFR`
-
-| Mã AT | Nhóm / Nội dung kiểm thử | SRS / FR | Trạng thái | Bằng chứng / Ghi chú thực tế |
-|---|---|---|---|---|
-| **AT01** | Auth, Session JWT, Rate Limit, Thu hồi phiên, Password policy | FR01, FR03, NFR04 | **PARTIAL / BLOCKED (DB)** | Unit tests `AuthSecurityUnitTest` (3/3) & `LoginRateLimiterTest` (4/4) **PASS**. Phần tích hợp PostgreSQL `AuthSessionIntegrationTest` **BLOCKED** do thiếu Docker daemon. |
-| **AT02** | Phân quyền 3 roles (`EMPLOYEE`, `APPROVER`, `ADMIN`), IDOR, Admin cuối, Group revoked | FR02–03 | **PARTIAL / BLOCKED (DB)** | Guard `@PreAuthorize` & `RequireRole` đã kiểm tra trên code (`CoordinationController`, `IncidentController`, `DashboardController`, `TaskController`). Kiểm thử DB/HTTP đa role end-to-end **BLOCKED** do thiếu PostgreSQL live. |
-| **AT03** | Workflow `PROCUREMENT`: 3 biên tiền (`9.999.999` / `10.000.000` / `10.000.001`) | FR05–06, FR08 | **PARTIAL / BLOCKED (E2E)** | `RuleEvaluatorTest` (4/4) **PASS** cho logic điều kiện số/VND/AND/OR. Luồng E2E trên PostgreSQL **BLOCKED** do thiếu DB live. |
-| **AT04** | Idempotency-Key khi submit/claim/reassign/recover (timeout retry, conflict khác payload) | FR17 | **PARTIAL / BLOCKED (DB)** | Unit test `TaskServiceUnitTest` & `CoordinationAndIncidentUnitTest` kiểm tra logic hash/replay **PASS**. Test DB constraint `command_receipts` **BLOCKED** do thiếu Docker/PostgreSQL. |
-| **AT05** | Workflow `EXPENSE_REIMBURSEMENT`: Validate ngày chi tương lai & URL chứng từ | FR05, FR09 | **BLOCKED (E2E)** | Cần môi trường Backend + PostgreSQL live để chạy kịch bản submit/validate E2E. |
-| **AT06** | Concurrency Claim: Hai Approver cùng claim 1 task `GROUP_OPEN` | FR13–14 | **PARTIAL / BLOCKED (DB)** | `TaskServiceUnitTest` **PASS** (khóa & kiểm state `TASK_ALREADY_CLAIMED` 409). Test đa luồng PostgreSQL (`TaskVerticalSliceIntegrationTest`) **BLOCKED** do thiếu Docker. |
-| **AT07** | Concurrency Decision: 100 quyết định cùng lúc trên 1 task `ASSIGNED` (1 thắng, 99 conflict) | FR14, BR08 | **BLOCKED (DB)** | Yêu cầu PostgreSQL thật để kiểm tra row lock & `lock_version`. |
-| **AT08** | Revision & Snapshot: `REQUEST_CHANGES` -> edit working copy -> `RESUBMIT`, publish v2 giữ hồ sơ cũ | FR07, FR11–12 | **BLOCKED (E2E)** | Yêu cầu PostgreSQL + API live để đối chiếu `request_revisions` và `revision_approvals`. |
-| **AT09** | Cạnh tranh `Cancel-vs-Approve` & `Reassign-vs-Decision` (`409 Conflict`) | FR14–15 | **PARTIAL / BLOCKED (DB)** | `CoordinationAndIncidentUnitTest` **PASS** (kiểm `TASK_VERSION_CONFLICT` 409 khi `taskVersion` cũ). Test race 2 transaction trên DB thật **BLOCKED** do thiếu Docker. |
-| **AT10** | Ngoại lệ phân công: Nhóm rỗng, người gửi là manager (`ACCESS_REQUEST`), mất quyền, DEC02 | FR13, FR15 | **PASS (Unit) / BLOCKED (E2E)** | `CoordinationAndIncidentUnitTest` **PASS**: `GROUP` lọc active + `ROLE_APPROVER` + loại requester; `USER`/`MANAGER` giữ `DEC02 OPEN` (`422`); giữ nguyên `dueAt`. |
-| **AT11** | Lỗi định tuyến (`ROUTING_ERROR`) & Khôi phục (`Recover`) không duyệt thay, giữ `workflow_version_id` | FR16 | **PASS (Unit) / BLOCKED (E2E)** | `CoordinationAndIncidentUnitTest` **PASS**: `safeTrace` ẩn stack trace; `recoverIncident` đóng incident `RESOLVED`, giữ `PENDING` và `pinned workflow_version_id`. |
-| **AT12** | Scheduler SLA quá hạn, restart/multi-worker không trùng thông báo, reassign khi quá hạn | FR18–19 | **BLOCKED (DB)** | Cần PostgreSQL thật để kiểm tra unique constraint `notifications(task_id, user_id)` và scheduler checkpoint. |
-| **AT13** | Timeline, Audit Log & Admin Dashboard (`UTC+7`, đếm 1 lần `first_submitted_at`, drill-down khớp) | FR20–21 | **PASS (Unit) / BLOCKED (E2E)** | `DashboardServiceUnitTest` (2/2) **PASS**: chuẩn `UTC+7`, loại `DRAFT`, không đếm trùng resubmit, `dueSoon` 0–4h, tổng drill-down khớp tuyệt đối thẻ metric. |
-| **AT14** | NFR01 (Hiệu năng / tải), Backup & Restore PostgreSQL (DEC04), UI responsive/bàn phím | NFR01, DEC03–04 | **BLOCKED** | Chưa có môi trường Docker/PostgreSQL & công cụ load test (`k6`/`JMeter`) trong phiên này; `DEC03` và `DEC04` đang `OPEN`. |
+| AT01 | Đăng nhập, session, JWT, thu hồi, rate limit, password | **PASS** | Backend `AuthSessionIntegrationTest` 13/13 và unit auth. Nginx kiểm login, Secure/HttpOnly, refresh rotation và Origin sai trả 403. |
+| AT02 | Ba role, Admin cuối, IDOR, quyền nhóm | **PASS** | Backend `OrganizationIntegrationTest` 17/17 và `ContextualAuthorizationIntegrationTest` 5/5. Real-API kiểm tự duyệt, Dashboard ngoài quyền và REG-04. |
+| AT03 | Ba biên tiền và định tuyến PROCUREMENT | **PASS** | Backend `runsThreeSeedWorkflowsAndProcurementBoundaries`; Real-API REG-01 chạy hồ sơ sát ngưỡng 10 triệu. |
+| AT04 | Idempotency, replay và xung đột input | **PASS** | Backend `concurrentSubmitAndHttpReplayHaveOneSetOfEffects`, `oneHundredDecisionsCommitOnceThenRetryReplaysOnlyTheWinner` và replay trong Request API. |
+| AT05 | Ngày tương lai và URL chứng từ | **PASS** | Real-API REG-02 trên PostgreSQL QA. |
+| AT06 | Hai Approver cùng claim task nhóm | **PASS** | Backend `TaskVerticalSliceIntegrationTest` 3/3 và `twoClaimsAndReassignVersusDecisionUseSameSnapshotSafely`. |
+| AT07 | 100 quyết định cùng snapshot | **PASS** | Backend `oneHundredDecisionsCommitOnceThenRetryReplaysOnlyTheWinner` và Real-API race harness kiểm một quyết định thành công. |
+| AT08 | Revision, snapshot cũ, version pin và restart | **PASS** | Backend `RequestApiIntegrationTest` 21/21; Real-API REG-03 và Workflow V2 giữ hồ sơ V1 sau khi publish V2. DEC01 vẫn OPEN. |
+| AT09 | Cancel-vs-Approve và Reassign-vs-Decision | **PASS (DB)** | Backend `cancelAndTerminalApproveHaveMutuallyExclusiveResults` và `twoClaimsAndReassignVersusDecisionUseSameSnapshotSafely`. |
+| AT10 | Nhóm rỗng, requester là manager, mất eligibility và điều phối | **PASS (DB)** | Backend `missingManagerOrEmptyGroupCreatesIncidentWithoutAssigningAnAdmin` và các ca reassign/revoke. Real-API REG-03 và Coordination xác nhận hồ sơ và màn hình liên quan. DEC02 vẫn OPEN. |
+| AT11 | Routing error, recovery giữ workflow version | **PASS (DB)** | Backend `routingFailureRollsBackDecisionAndRecordsIncidentInSeparateTransaction` và `recoveryOnlyReopensTheSameDecisionContextAndCanBeReplayed`. |
+| AT12 | SLA quá hạn, restart, multiworker và dedup khi reassign | **PARTIAL** | `SlaNotificationIntegrationTest` 10/10 trên PostgreSQL, gồm worker cạnh tranh và restart. Stack QA có một instance API. Lượt deploy nhiều instance và đo toàn chu kỳ cron còn BLOCKED. |
+| AT13 | Timeline, audit và Dashboard | **PASS** | Backend `DashboardIntegrationTest` 3/3 kiểm UTC+7, drill-down và đếm resubmit. Real-API kiểm lịch sử, audit UI/API, dashboard và quyền Employee. |
+| AT14 | Hiệu năng, restore, responsive và bàn phím | **PARTIAL** | k6 QA 20 VU đỉnh, p95 đọc 12,04 ms, p95 ghi 25,64 ms và throughput 88,23 req/s. Restore 8/8 bảng khớp. Real-API UI-NFR-01 kiểm 360px, 1366px và Tab/Enter/Escape. Môi trường tham chiếu, chính sách backup production và kiểm accessibility diện rộng còn OPEN. |
 
 ---
 

@@ -2,7 +2,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 declare const process: { env: Record<string, string | undefined> };
 
-const baseURL = process.env.FLOWOPS_E2E_BASE_URL || 'http://localhost:5173';
+const localUrl = 'http://localhost:5173';
+const qaUrl = process.env.FLOWOPS_E2E_BASE_URL;
 
 /**
  * Playwright Test Configuration for FlowOps E2E Test Harness
@@ -23,7 +24,7 @@ export default defineConfig({
     ['list'],
   ],
   use: {
-    baseURL,
+    baseURL: qaUrl ?? localUrl,
     trace: 'retain-on-failure',
     screenshot: 'on',
     video: process.env.FLOWOPS_E2E_VIDEO === 'off' ? 'off' : 'retain-on-failure',
@@ -39,9 +40,9 @@ export default defineConfig({
       },
     },
   ],
-  webServer: process.env.FLOWOPS_E2E_BASE_URL ? undefined : {
+  webServer: qaUrl ? undefined : {
     command: 'npm run dev',
-    url: baseURL,
+    url: localUrl,
     reuseExistingServer: true,
     timeout: 120 * 1000,
   },

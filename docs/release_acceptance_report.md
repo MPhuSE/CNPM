@@ -24,3 +24,5 @@ Bản V21 đã đạt kiểm thử local cho demo và pilot nội bộ. Các ph�
 5. Chốt bản mã dùng để triển khai và lưu bằng chứng với bản phát hành. [Quy ước bằng chứng](FlowOps_E2E_Evidence_Convention.md)
 
 Kết quả V11 và các đợt Sprint trước được lưu trong lịch sử Git, [ma trận Sprint 4](sprint4_acceptance_test_matrix.md) và [báo cáo giao diện Sprint 4](TV2_Sprint4_UI_Bug_Closure_Report.md). Xem [nhật ký quyết định](decisions.md) cho các mục phụ thuộc môi trường.
+
+[Lượt QA Docker ngày 17/12/2026](sprint4_acceptance_test_matrix.md) kiểm tra một baseline trước lần hợp nhất V21.

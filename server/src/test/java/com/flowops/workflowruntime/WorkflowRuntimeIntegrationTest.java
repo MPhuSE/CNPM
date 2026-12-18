@@ -589,7 +589,7 @@ class WorkflowRuntimeIntegrationTest {
         edit.setFormData(mapper.readTree(data));
         edit.setRequestVersion(detail.getRequestVersion());
         edit.setEditVersion(detail.getEditVersion());
-        var edited = requests.updateDraft(id, edit, EMPLOYEE);
+        var edited = requests.updateReturned(id, edit, EMPLOYEE);
         var command = new com.flowops.requests.api.dto.ResubmitRequestDto();
         command.setRequestVersion(edited.getRequestVersion());
         command.setEditVersion(edited.getEditVersion());

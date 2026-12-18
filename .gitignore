@@ -20,6 +20,9 @@ server/target/
 .env.local
 .env.*.local
 *.log
+*.dump
+*.dump.partial.*
+/backups/
 
 # IDE & Editors
 .idea/

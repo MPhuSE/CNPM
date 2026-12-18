@@ -1,0 +1,15 @@
+**
+!.mvn/
+!.mvn/**
+!mvnw
+!pom.xml
+!src/
+!src/main/
+!src/main/**
+src/main/resources/application-dev.yml
+**/.env*
+**/secrets/
+**/*.pem
+**/*.key
+**/*.p12
+**/*.jks

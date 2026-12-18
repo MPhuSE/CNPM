@@ -213,7 +213,7 @@ class DashboardIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray());
 
-        JsonNode updatedDraft = mapper.readTree(mvc.perform(patch("/api/v1/requests/{id}/draft", requestId)
+        JsonNode updatedDraft = mapper.readTree(mvc.perform(patch("/api/v1/requests/{id}/edit", requestId)
                         .header("Authorization", "Bearer " + employeeToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(Map.of(

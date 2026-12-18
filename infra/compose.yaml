@@ -1,22 +1,79 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: flowops-postgres
     restart: unless-stopped
+    labels:
+      com.flowops.environment: ${FLOWOPS_ENVIRONMENT:-dev}
     environment:
       POSTGRES_DB: ${FLOWOPS_DB_NAME:?Set FLOWOPS_DB_NAME in infra/.env}
       POSTGRES_USER: ${SPRING_DATASOURCE_USERNAME:?Set SPRING_DATASOURCE_USERNAME in infra/.env}
       POSTGRES_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?Set SPRING_DATASOURCE_PASSWORD in infra/.env}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${FLOWOPS_DB_HOST_PORT:-5432}:5432"
     volumes:
       - flowops_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U flowops -d flowops"]
-      interval: 10s
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" -Atqc 'SELECT 1' >/dev/null"]
+      interval: 3s
       timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  server:
+    build: ../server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8080
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${FLOWOPS_DB_NAME}
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD}
+      FLOWOPS_JWT_SECRET: ${FLOWOPS_JWT_SECRET:-}
+      FLOWOPS_CORS_ORIGINS: ${FLOWOPS_CORS_ORIGINS:-http://localhost:5173}
+      FLOWOPS_COOKIE_SECURE: "true"
+      FLOWOPS_LOGIN_IP_LIMIT: ${FLOWOPS_LOGIN_IP_LIMIT:-30}
+      FLOWOPS_ATTACHMENTS_BUCKET: ${FLOWOPS_ATTACHMENTS_BUCKET:-}
+      FLOWOPS_ATTACHMENTS_ENDPOINT: ${FLOWOPS_ATTACHMENTS_ENDPOINT:-}
+      FLOWOPS_ATTACHMENTS_REGION: ${FLOWOPS_ATTACHMENTS_REGION:-ap-southeast-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      FLOWOPS_EMAIL_ENABLED: ${FLOWOPS_EMAIL_ENABLED:-false}
+      FLOWOPS_EMAIL_ENDPOINT: ${FLOWOPS_EMAIL_ENDPOINT:-}
+      FLOWOPS_EMAIL_TOKEN: ${FLOWOPS_EMAIL_TOKEN:-}
+      FLOWOPS_EMAIL_FROM: ${FLOWOPS_EMAIL_FROM:-}
+      FLOWOPS_WEBHOOK_ENABLED: ${FLOWOPS_WEBHOOK_ENABLED:-false}
+      FLOWOPS_WEBHOOK_ALLOWED_HOSTS: ${FLOWOPS_WEBHOOK_ALLOWED_HOSTS:-}
+    ports:
+      - "127.0.0.1:${FLOWOPS_API_HOST_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/actuator/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+
+  client:
+    build: ../client
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${FLOWOPS_WEB_HOST_PORT:-5173}:80"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--output-document=/dev/null", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 3s
       retries: 5
 
 volumes:
   flowops_pgdata:
     driver: local
+
+networks:
+  default:
+    driver: bridge
