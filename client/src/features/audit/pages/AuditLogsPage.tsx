@@ -1,10 +1,14 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { History } from 'lucide-react';
 import { apiClient } from '@/shared/api/client';
 import { ENDPOINTS } from '@/shared/api/endpoints';
 import { Table, TableHead, TableBody, TableRow, TableHeaderCell, TableCell } from '@/shared/ui/Table';
+import { Badge } from '@/shared/ui/Badge';
 import { Card } from '@/shared/ui/Card';
+import { EmptyState3D } from '@/shared/ui/EmptyState3D';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
+import { PageHeader } from '@/shared/ui/PageHeader';
 import { formatDateTime } from '@/shared/utils/formatters';
 
 export const AuditLogsPage: React.FC = () => {
@@ -15,18 +19,22 @@ export const AuditLogsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900">Nhật ký kiểm toán (Audit Logs)</h1>
-        <p className="text-sm text-gray-500 mt-1">
-          Lưu vết bất biến (Append-only) mọi thay đổi trạng thái, quyền hạn và thao tác hệ thống
-        </p>
-      </div>
+      <PageHeader
+        title="Nhật ký kiểm toán (Audit Logs)"
+        subtitle="Lưu vết bất biến (Append-only) mọi thay đổi trạng thái, quyền hạn và thao tác hệ thống"
+        icon={<History className="w-6 h-6" aria-hidden="true" />}
+        tone="slate"
+      />
 
       <Card>
         {isLoading ? (
           <LoadingSpinner label="Đang tải nhật ký kiểm toán..." />
         ) : !logs || logs.items?.length === 0 ? (
-          <div className="text-center py-12 text-gray-500">Chưa có nhật ký nào được ghi lại.</div>
+          <EmptyState3D
+            variant="documents"
+            title="Chưa có nhật ký nào được ghi lại"
+            description="Mọi thay đổi phân quyền, trạng thái và sự kiện vận hành sẽ hiển thị tại đây."
+          />
         ) : (
           <Table>
             <TableHead>
@@ -41,21 +49,21 @@ export const AuditLogsPage: React.FC = () => {
             <TableBody>
               {logs.items.map((log: any) => (
                 <TableRow key={log.id}>
-                  <TableCell className="text-xs text-gray-500 font-mono">
+                  <TableCell className="text-xs text-slate-500 dark:text-slate-400 font-mono whitespace-nowrap">
                     {formatDateTime(log.createdAt)}
                   </TableCell>
-                  <TableCell className="font-medium text-gray-900 text-xs">
+                  <TableCell className="font-semibold text-slate-900 dark:text-slate-100 text-xs">
                     {log.actorName || 'Hệ thống'}
                   </TableCell>
                   <TableCell>
-                    <span className="text-xs font-semibold bg-gray-100 text-gray-800 px-2 py-0.5 rounded">
+                    <Badge color="indigo" size="sm">
                       {log.action}
-                    </span>
+                    </Badge>
                   </TableCell>
-                  <TableCell className="text-xs font-mono">
+                  <TableCell className="text-xs font-mono text-slate-700 dark:text-slate-300">
                     {log.entityType}:{log.entityId}
                   </TableCell>
-                  <TableCell className="text-xs text-gray-600 max-w-xs truncate font-mono">
+                  <TableCell className="text-xs text-slate-600 dark:text-slate-400 max-w-xs truncate font-mono">
                     {JSON.stringify(log.details)}
                   </TableCell>
                 </TableRow>

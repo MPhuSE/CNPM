@@ -62,12 +62,12 @@ function formatVndHelper(field: FormFieldSchema, val: unknown): string {
 
 function getInputClassName(hasError: boolean, extra?: string, compact = false) {
   return cn(
-    'w-full border text-sm text-slate-900 bg-slate-50/70 transition-all',
+    'w-full border text-sm text-slate-900 dark:text-slate-100 bg-white/95 dark:bg-slate-900/90 inset-recessed transition-all',
     compact ? 'px-3 py-1.5 rounded-xl' : 'px-3.5 py-2.5 rounded-xl',
-    'placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2',
+    'placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-4',
     hasError
-      ? 'border-rose-300 focus:ring-rose-500/20 focus:border-rose-500'
-      : 'border-slate-200 focus:ring-blue-500/20 focus:border-blue-600',
+      ? 'border-rose-300 dark:border-rose-500/70 focus:ring-rose-500/20 focus:border-rose-500'
+      : 'border-slate-300/90 dark:border-slate-700 focus:ring-indigo-500/15 focus:border-indigo-500',
     extra
   );
 }
@@ -82,7 +82,7 @@ const AffectsApprovalBadge: React.FC<{
       data-affects-approval="true"
       title="Thay đổi trường này khi bổ sung sẽ yêu cầu duyệt lại từ bước đầu (SRS 2.0)"
       className={cn(
-        'inline-flex items-center gap-0.5 rounded-full font-medium bg-indigo-50 text-indigo-700 border border-indigo-100 whitespace-nowrap',
+        'inline-flex items-center gap-0.5 rounded-full font-medium bg-indigo-50 text-indigo-700 border border-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800/70 whitespace-nowrap',
         compact ? 'px-1.5 py-0.5 text-[10px] leading-none' : 'px-2 py-0.5 text-[11px] leading-tight'
       )}
     >
@@ -94,7 +94,7 @@ const AffectsApprovalBadge: React.FC<{
       data-affects-approval="false"
       title="Chỉ sửa trường này khi bổ sung sẽ kế thừa bước đã duyệt và tiếp tục tại bước trả (SRS 2.0)"
       className={cn(
-        'inline-flex items-center rounded-full font-medium bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap',
+        'inline-flex items-center rounded-full font-medium bg-slate-100 text-slate-600 border border-slate-200/80 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 whitespace-nowrap',
         compact ? 'px-1.5 py-0.5 text-[10px] leading-none' : 'px-2 py-0.5 text-[11px] leading-tight'
       )}
     >
@@ -112,7 +112,7 @@ const FieldHeader: React.FC<{
   return (
     <div className={cn('flex flex-wrap items-center justify-between gap-1.5', compact ? 'mb-1' : 'mb-1.5')}>
       <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-        <label htmlFor={htmlFor} className={cn('font-semibold text-slate-800', compact ? 'text-[13px]' : 'text-sm')}>
+        <label htmlFor={htmlFor} className={cn('font-semibold text-slate-800 dark:text-slate-200', compact ? 'text-[13px]' : 'text-sm')}>
           {field.label}
           {field.type === 'vnd' ? ' (VNĐ)' : ''}
           {field.required && <span className="text-rose-500 ml-1">*</span>}
@@ -258,7 +258,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormHandle, DynamicFormRend
         case 'vnd':
           if (raw !== undefined && raw !== null && raw !== '') {
             displayNode = (
-              <span className="font-mono font-semibold text-blue-700">
+              <span className="font-mono font-semibold text-indigo-700 dark:text-indigo-300">
                 {formatVND(String(raw))}
               </span>
             );
@@ -266,7 +266,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormHandle, DynamicFormRend
           break;
         case 'number':
           if (raw !== undefined && raw !== null && raw !== '') {
-            displayNode = <span className="font-mono font-semibold text-slate-900">{String(raw)}</span>;
+            displayNode = <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">{String(raw)}</span>;
           }
           break;
         case 'date':
@@ -278,7 +278,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormHandle, DynamicFormRend
           if (typeof raw === 'string' && raw !== '') {
             const matchedOption = field.options?.find((opt) => opt.value === raw);
             displayNode = (
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-slate-100 text-slate-800 text-xs font-medium">
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-medium">
                 {matchedOption ? matchedOption.label : raw}
               </span>
             );
@@ -293,13 +293,13 @@ export const DynamicFormRenderer = forwardRef<DynamicFormHandle, DynamicFormRend
                 href={trimmed}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-blue-700 hover:text-blue-900 underline break-all"
+                className="inline-flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300 hover:text-indigo-900 dark:hover:text-indigo-200 underline break-all"
               >
                 <span>{trimmed}</span>
                 <ExternalLink className="w-3.5 h-3.5 shrink-0" />
               </a>
             ) : (
-              <span className="break-all text-slate-900">{trimmed}</span>
+              <span className="break-all text-slate-900 dark:text-slate-100">{trimmed}</span>
             );
           }
           break;
@@ -316,21 +316,21 @@ export const DynamicFormRenderer = forwardRef<DynamicFormHandle, DynamicFormRend
           key={field.key}
           data-field-key={field.key}
           data-field-type={field.type}
-          className="py-3 border-b border-slate-100 last:border-b-0 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2"
+          className="py-3 border-b border-slate-100 dark:border-slate-800 last:border-b-0 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2"
         >
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide">
               {field.label}
             </span>
             <AffectsApprovalBadge affectsApproval={field.affectsApproval} compact />
           </div>
-          <div className="text-sm font-medium text-slate-900 sm:text-right">{displayNode}</div>
+          <div className="text-sm font-medium text-slate-900 dark:text-slate-100 sm:text-right">{displayNode}</div>
         </div>
       );
     };
 
     if (readOnly) {
-      return <div className="divide-y divide-slate-100">{fields.map(renderReadOnlyField)}</div>;
+      return <div className="divide-y divide-slate-100 dark:divide-slate-800">{fields.map(renderReadOnlyField)}</div>;
     }
 
     const handleFormSubmit = async (e: React.FormEvent) => {
@@ -432,7 +432,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormHandle, DynamicFormRend
                                 tabIndex={-1}
                                 onClick={() => stepBy(-1)}
                                 className={cn(
-                                  'px-3 border border-r-0 border-slate-200 bg-slate-100/80 text-slate-600 hover:bg-slate-200/70 transition-colors',
+                                  'px-3 border border-r-0 border-slate-300/90 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-colors',
                                   compact ? 'py-1.5 rounded-l-xl' : 'py-2.5 rounded-l-xl'
                                 )}
                                 aria-label={`Giảm ${field.label}`}
@@ -462,7 +462,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormHandle, DynamicFormRend
                                 tabIndex={-1}
                                 onClick={() => stepBy(1)}
                                 className={cn(
-                                  'px-3 border border-l-0 border-slate-200 bg-slate-100/80 text-slate-600 hover:bg-slate-200/70 transition-colors',
+                                  'px-3 border border-l-0 border-slate-300/90 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-colors',
                                   compact ? 'py-1.5 rounded-r-xl' : 'py-2.5 rounded-r-xl'
                                 )}
                                 aria-label={`Tăng ${field.label}`}

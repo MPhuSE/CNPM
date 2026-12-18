@@ -8,7 +8,9 @@ import { Button } from '@/shared/ui/Button';
 import { Input } from '@/shared/ui/Input';
 import { Select } from '@/shared/ui/Select';
 import { Alert } from '@/shared/ui/Alert';
+import { EmptyState3D } from '@/shared/ui/EmptyState3D';
 import { LoadingSpinner } from '@/shared/ui/LoadingSpinner';
+import { PageHeader } from '@/shared/ui/PageHeader';
 import { RoleCode } from '@/shared/types/auth';
 import { extractApiErrorMessage, loadOrganizationOptions, organizationApi } from '../api/organizationApi';
 import {
@@ -367,56 +369,55 @@ export const OrganizationPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Quản trị Tài khoản &amp; Tổ chức</h1>
-          <p className="text-sm text-gray-500 mt-1">
-            Quản lý người dùng, phân quyền vai trò, phòng ban và nhóm phê duyệt (Finance, Accounting, IT)
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {tab === 'users' && (
-            <Button
-              onClick={() => {
-                setEditingUser(null);
-                setUserFormError(null);
-                setUserModalOpen(true);
-              }}
-              className="gap-1.5"
-            >
-              <Plus className="w-4 h-4" />
-              Tạo tài khoản
-            </Button>
-          )}
-          {tab === 'departments' && (
-            <Button
-              onClick={() => {
-                setEditingDept(null);
-                setDeptFormError(null);
-                setDeptModalOpen(true);
-              }}
-              className="gap-1.5"
-            >
-              <Plus className="w-4 h-4" />
-              Tạo phòng ban
-            </Button>
-          )}
-          {tab === 'groups' && (
-            <Button
-              onClick={() => {
-                setEditingGroup(null);
-                setGroupFormError(null);
-                setGroupModalOpen(true);
-              }}
-              className="gap-1.5"
-            >
-              <Plus className="w-4 h-4" />
-              Tạo nhóm phê duyệt
-            </Button>
-          )}
-        </div>
-      </div>
+      <PageHeader
+        title="Quản trị Tài khoản & Tổ chức"
+        subtitle="Quản lý người dùng, phân quyền vai trò, phòng ban và nhóm phê duyệt (Finance, Accounting, IT)"
+        icon={<Users className="w-6 h-6" aria-hidden="true" />}
+        tone="violet"
+        actions={
+          <>
+            {tab === 'users' && (
+              <Button
+                onClick={() => {
+                  setEditingUser(null);
+                  setUserFormError(null);
+                  setUserModalOpen(true);
+                }}
+                className="gap-1.5"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                Tạo tài khoản
+              </Button>
+            )}
+            {tab === 'departments' && (
+              <Button
+                onClick={() => {
+                  setEditingDept(null);
+                  setDeptFormError(null);
+                  setDeptModalOpen(true);
+                }}
+                className="gap-1.5"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                Tạo phòng ban
+              </Button>
+            )}
+            {tab === 'groups' && (
+              <Button
+                onClick={() => {
+                  setEditingGroup(null);
+                  setGroupFormError(null);
+                  setGroupModalOpen(true);
+                }}
+                className="gap-1.5"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                Tạo nhóm phê duyệt
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {toast && (
         <Alert variant={toast.type} className="flex items-center justify-between">
@@ -424,44 +425,44 @@ export const OrganizationPage: React.FC = () => {
         </Alert>
       )}
 
-      {/* Tabs */}
-      <div className="flex overflow-x-auto border-b border-gray-200">
+      {/* 3D Segmented Tabs */}
+      <div className="inline-flex flex-wrap gap-1.5 p-1.5 rounded-2xl surface-3d">
         <button
           type="button"
           onClick={() => setTab('users')}
-          className={`flex items-center gap-2 py-3 px-5 text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
+          className={`flex items-center gap-2 py-2 px-4 text-sm font-semibold rounded-xl whitespace-nowrap transition-all ${
             tab === 'users'
-              ? 'border-indigo-600 text-indigo-600'
-              : 'border-transparent text-gray-500 hover:text-gray-700'
+              ? 'bg-gradient-to-b from-indigo-500 to-indigo-600 text-white shadow-btn-3d-primary'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/70'
           }`}
         >
-          <Users className="w-4 h-4" />
+          <Users className="w-4 h-4" aria-hidden="true" />
           Người dùng &amp; Vai trò
         </button>
 
         <button
           type="button"
           onClick={() => setTab('departments')}
-          className={`flex items-center gap-2 py-3 px-5 text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
+          className={`flex items-center gap-2 py-2 px-4 text-sm font-semibold rounded-xl whitespace-nowrap transition-all ${
             tab === 'departments'
-              ? 'border-indigo-600 text-indigo-600'
-              : 'border-transparent text-gray-500 hover:text-gray-700'
+              ? 'bg-gradient-to-b from-indigo-500 to-indigo-600 text-white shadow-btn-3d-primary'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/70'
           }`}
         >
-          <Building className="w-4 h-4" />
+          <Building className="w-4 h-4" aria-hidden="true" />
           Phòng ban
         </button>
 
         <button
           type="button"
           onClick={() => setTab('groups')}
-          className={`flex items-center gap-2 py-3 px-5 text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
+          className={`flex items-center gap-2 py-2 px-4 text-sm font-semibold rounded-xl whitespace-nowrap transition-all ${
             tab === 'groups'
-              ? 'border-indigo-600 text-indigo-600'
-              : 'border-transparent text-gray-500 hover:text-gray-700'
+              ? 'bg-gradient-to-b from-indigo-500 to-indigo-600 text-white shadow-btn-3d-primary'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/70'
           }`}
         >
-          <Shield className="w-4 h-4" />
+          <Shield className="w-4 h-4" aria-hidden="true" />
           Nhóm phê duyệt
         </button>
       </div>
@@ -535,10 +536,7 @@ export const OrganizationPage: React.FC = () => {
               </div>
             </Alert>
           ) : !usersQuery.data || usersQuery.data.items.length === 0 ? (
-            <div className="py-12 text-center text-gray-500">
-              <Users className="w-8 h-8 text-gray-300 mx-auto mb-2" />
-              <p className="text-sm font-medium">Không tìm thấy tài khoản nào phù hợp.</p>
-            </div>
+            <EmptyState3D variant="search" title="Không tìm thấy tài khoản nào phù hợp." />
           ) : (
             <>
               <UserTable
@@ -605,10 +603,7 @@ export const OrganizationPage: React.FC = () => {
               </div>
             </Alert>
           ) : !deptsQuery.data || deptsQuery.data.items.length === 0 ? (
-            <div className="py-12 text-center text-gray-500">
-              <Building className="w-8 h-8 text-gray-300 mx-auto mb-2" />
-              <p className="text-sm font-medium">Chưa có phòng ban nào phù hợp.</p>
-            </div>
+            <EmptyState3D variant="search" title="Chưa có phòng ban nào phù hợp." />
           ) : (
             <>
               <DepartmentTable
@@ -675,10 +670,7 @@ export const OrganizationPage: React.FC = () => {
               </div>
             </Alert>
           ) : !groupsQuery.data || groupsQuery.data.items.length === 0 ? (
-            <div className="py-12 text-center text-gray-500">
-              <Shield className="w-8 h-8 text-gray-300 mx-auto mb-2" />
-              <p className="text-sm font-medium">Chưa có nhóm phê duyệt nào phù hợp.</p>
-            </div>
+            <EmptyState3D variant="search" title="Chưa có nhóm phê duyệt nào phù hợp." />
           ) : (
             <>
               <ApprovalGroupTable

@@ -29,7 +29,7 @@ This file records the auth, organization and contextual authorization decisions 
 
 ## SCRUM-76 remaining dependencies
 
-- FE owner must send mandatory user `lockVersion` on PATCH and per-changed-user `memberVersions` on group membership PATCH. The current FE adapter omits the latter; its user editor trims initial passwords and validates only six characters, conflicting with SCRUM-75 password policy.
+- The frontend sends user `lockVersion` on PATCH and `memberVersions` for changed group members. Initial passwords use the SCRUM-75 length policy and are sent as entered.
 - V7 demo BCrypt hashes do not match README demo passwords. The production migration does not rewrite seed credentials; Owner/Leader must resolve demo fixture credentials separately.
 
 ## SCRUM-77 approved contextual authorization policy

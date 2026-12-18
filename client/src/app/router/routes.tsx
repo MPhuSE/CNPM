@@ -52,6 +52,10 @@ export const router = createBrowserRouter([
         ],
       },
       {
+        element: <ProtectedRoute allowedRoles={['ROLE_ADMIN', 'ROLE_APPROVER']} />,
+        children: [{ path: 'request-register', element: <MyRequestsPage key="visible" visible /> }],
+      },
+      {
         element: <ProtectedRoute allowedRoles={['ROLE_APPROVER']} />,
         children: [
           { path: 'inbox', element: <TaskInboxPage /> },

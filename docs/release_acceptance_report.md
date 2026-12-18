@@ -39,3 +39,11 @@ Lượt Real-API đầu ghi nhận HTTP 429 khi nhiều tài khoản dùng chung
 | CI trên GitHub Actions | **NOT RUN**, phần local xác minh các lệnh và cú pháp workflow. |
 
 Cách tái lập môi trường và vận hành nằm trong [README](../README.md#3-khởi-chạy-hệ-thống). Đường dẫn log và ảnh của lượt chạy ở [ma trận nghiệm thu](sprint4_acceptance_test_matrix.md#1-lệnh-và-kết-quả).
+
+## Kết quả nghiệm thu trên `dev` ngày 16/12/2026
+
+- **Backend và frontend:** Maven đạt **85/85** test, gồm kiểm thử tích hợp với PostgreSQL 17.6 trên database riêng theo lớp. TypeScript và build frontend thành công.
+- **Giao diện:** Playwright đạt **39/39** ca smoke và API thật. Ca bổ sung xác nhận Admin xem hồ sơ đã gửi, người duyệt chỉ thấy hồ sơ khi còn tác vụ hợp lệ, hồ sơ nháp thuộc về chủ hồ sơ và tổng số bản ghi tuân theo cùng bộ lọc quyền.
+- **AT14 — tải:** k6 1.8.3 chạy `scripts/load-test.js` trên môi trường local riêng, tối đa 20 người dùng ảo trong khoảng 60 giây. Có 4.370 HTTP request, tỷ lệ lỗi 0%. P95 đọc **85 ms** dưới ngưỡng **500 ms** và p95 ghi **101,75 ms** dưới ngưỡng **800 ms**.
+- **AT14 — sao lưu và khôi phục:** `pg_dump` và `pg_restore` trên dữ liệu kiểm thử hoàn tất trong **0,88 giây**. Đối chiếu số hàng khớp ở hồ sơ, phiên bản hồ sơ, quyết định duyệt, bàn giao, audit, sự kiện và thông báo.
+- **Phạm vi:** SRS 2.0 và MVP nội bộ Request → BPM → Workflow, với migration đến V11. Số đo tải và khôi phục thuộc môi trường local, dùng cho nghiệm thu chức năng và hồi quy. Ngưỡng trên hạ tầng triển khai, lịch sao lưu và RPO/RTO vận hành vẫn theo DEC03–DEC04.

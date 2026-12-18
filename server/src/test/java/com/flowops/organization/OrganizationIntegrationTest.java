@@ -22,12 +22,12 @@ import org.springframework.http.MediaType;
 import jakarta.servlet.http.Cookie;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
+import com.flowops.testsupport.PostgresFixture;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import com.flowops.organization.application.TaskImpactPort;
 
 import java.util.List;
@@ -44,22 +44,19 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 
-@Testcontainers
 @SpringBootTest(classes = FlowOpsApplication.class, properties = {
         "spring.jpa.hibernate.ddl-auto=validate", "flowops.auth.bcrypt-strength=4",
         "flowops.auth.cookie.secure=false", "flowops.auth.rate-limit.account-failures=100",
         "flowops.auth.rate-limit.ip-attempts=100"})
 @AutoConfigureMockMvc
+@DirtiesContext
 class OrganizationIntegrationTest {
-    @Container
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
-            .withDatabaseName("flowops_org_test").withUsername("flowops").withPassword("flowops");
+    @RegisterExtension
+    static final PostgresFixture postgres = new PostgresFixture();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
+        postgres.register(registry);
     }
 
     @Autowired ObjectMapper mapper;

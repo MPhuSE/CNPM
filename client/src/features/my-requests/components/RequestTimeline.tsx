@@ -127,7 +127,7 @@ export const RequestTimeline: React.FC<RequestTimelineProps> = ({
         revisions.length > 0 && (
           <select
             aria-label="Lọc timeline theo revision"
-            className="text-xs border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white text-gray-700"
+            className="text-xs border border-slate-300/90 dark:border-slate-700 rounded-xl px-3 py-1.5 bg-white/95 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 inset-recessed focus:outline-none focus:ring-2 focus:ring-indigo-500"
             value={revisionFilter}
             onChange={(e) => {
               setRevisionFilter(e.target.value);
@@ -176,7 +176,7 @@ export const RequestTimeline: React.FC<RequestTimelineProps> = ({
         </div>
       ) : (
         <div className="space-y-4">
-          <ol className="relative border-l border-gray-200 ml-3 space-y-5">
+          <ol className="relative border-l-2 border-indigo-200/80 dark:border-indigo-900/80 ml-3.5 space-y-5">
             {scopedEvents.map((event) => {
               const meta = getEventMeta(event.eventType);
               const stepName = event.stepName ?? (typeof event.details?.stepKey === 'string' ? event.details.stepKey : null);
@@ -189,15 +189,15 @@ export const RequestTimeline: React.FC<RequestTimelineProps> = ({
                 : [];
 
               return (
-                <li key={event.id || event.eventKey} className="ml-5">
-                  <span className="absolute -left-2.5 flex items-center justify-center w-5 h-5 rounded-full bg-white border border-gray-300 text-gray-600 shadow-sm">
+                <li key={event.id || event.eventKey} className="ml-6">
+                  <span className="absolute -left-[13px] flex items-center justify-center w-6 h-6 rounded-full bg-white dark:bg-slate-900 border-2 border-indigo-400/80 dark:border-indigo-500/70 text-indigo-600 dark:text-indigo-300 shadow-[0_2px_8px_rgba(79,70,229,0.22)]">
                     {meta.icon}
                   </span>
 
-                  <div className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/50 space-y-2">
+                  <div className="surface-3d p-4 rounded-2xl space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Badge color={meta.color} size="sm">
+                        <Badge color={meta.color} size="sm" dot>
                           {meta.label}
                         </Badge>
 
@@ -216,45 +216,45 @@ export const RequestTimeline: React.FC<RequestTimelineProps> = ({
                         )}
 
                         {stepName && (
-                          <span className="text-xs font-medium text-gray-700">
+                          <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                             · Bước: {stepName}
                           </span>
                         )}
                       </div>
 
-                      <span className="text-[11px] text-gray-400">
+                      <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500">
                         {formatDateTime(event.createdAt)}
                       </span>
                     </div>
 
-                    <div className="text-xs text-gray-700 flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <div className="text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-x-3 gap-y-1">
                       <span>
                         Thực hiện:{' '}
-                        <strong className="text-gray-900">{event.actorName || 'Hệ thống FlowOps'}</strong>
+                        <strong className="text-slate-900 dark:text-slate-100">{event.actorName || 'Hệ thống FlowOps'}</strong>
                       </span>
                       {event.taskId && (
-                        <span className="font-mono text-gray-500">Task #{event.taskId}</span>
+                        <span className="font-mono text-slate-500 dark:text-slate-400">Task #{event.taskId}</span>
                       )}
                     </div>
 
                     {(event.oldAssigneeName || event.newAssigneeName) && (
-                      <div className="text-xs text-indigo-800 bg-indigo-50/70 border border-indigo-100 rounded px-2.5 py-1.5">
+                      <div className="text-xs text-indigo-800 dark:text-indigo-200 bg-indigo-50/80 dark:bg-indigo-950/50 border border-indigo-200/70 dark:border-indigo-800/60 rounded-xl px-3 py-2">
                         Điều phối: <strong>{event.oldAssigneeName || 'Chưa gán'}</strong> →{' '}
                         <strong>{event.newAssigneeName || 'Chưa gán'}</strong>
                       </div>
                     )}
 
                     {event.reason && (
-                      <div className="text-xs text-gray-800 bg-white border border-gray-200 rounded px-2.5 py-1.5">
+                      <div className="text-xs text-slate-800 dark:text-slate-200 bg-slate-50/90 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 rounded-xl px-3 py-2">
                         <span className="font-semibold">Lý do: </span>
                         {event.reason}
                       </div>
                     )}
 
                     {changedFields.length > 0 && (
-                      <div className="text-[11px] text-gray-600">
+                      <div className="text-[11px] text-slate-600 dark:text-slate-400">
                         Trường thay đổi:{' '}
-                        <span className="font-mono text-gray-800">{changedFields.join(', ')}</span>
+                        <span className="font-mono text-slate-800 dark:text-slate-200">{changedFields.join(', ')}</span>
                         {typeof event.details?.restartRequired === 'boolean' && (
                           <span className="ml-2 font-semibold">
                             ({event.details.restartRequired ? 'Restart từ bước đầu' : 'Continue bước trả'})
@@ -269,7 +269,7 @@ export const RequestTimeline: React.FC<RequestTimelineProps> = ({
           </ol>
 
           {totalPages > 1 && (
-            <div className="flex items-center justify-between pt-3 border-t border-gray-100 text-xs text-gray-600">
+            <div className="flex items-center justify-between pt-3 border-t border-slate-200/75 dark:border-slate-700/70 text-xs text-slate-600 dark:text-slate-400">
               <span>
                 Trang {page + 1} / {totalPages} (Tổng {total} sự kiện)
               </span>

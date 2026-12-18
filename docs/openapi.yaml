@@ -918,7 +918,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       summary: Create an Employee-owned draft
-      description: Creates a draft and empty working copy. The request code, submitted revision and task are assigned during submission.
+      description: An active Employee creates a draft and empty working copy. The request code, submitted revision and task are assigned during submission.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: Idempotency-Key, in: header, schema: { type: string, format: uuid } }
@@ -981,7 +981,7 @@ paths:
   /api/v1/requests/{id}/draft:
     patch:
       summary: Update the Employee owner's draft
-      description: Checks both versions. Missing required form fields are allowed until submit. Every successful save increments the request and edit versions.
+      description: Requires active Employee ownership and checks both versions. Missing required form fields are allowed until submit. Every successful save increments the request and edit versions.
       security: [{ bearerAuth: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
       requestBody:

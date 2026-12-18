@@ -13,11 +13,13 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.containers.PostgreSQLContainer;
+import com.flowops.testsupport.PostgresFixture;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.util.List;
 import java.util.UUID;
@@ -43,29 +45,22 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         }
 )
 @AutoConfigureMockMvc
+@DirtiesContext
 class TaskVerticalSliceIntegrationTest {
 
-    static PostgreSQLContainer<?> postgres;
+    @RegisterExtension
+    static final PostgresFixture postgres = new PostgresFixture();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
-        String url = System.getenv("FLOWOPS_VERTICAL_TEST_DB_URL");
-        if (url != null) {
-            registry.add("spring.datasource.url", () -> url);
+        String override = System.getenv("FLOWOPS_VERTICAL_TEST_DB_URL");
+        if (override != null && !override.isBlank()) {
+            registry.add("spring.datasource.url", () -> override);
             registry.add("spring.datasource.username", () -> System.getenv("FLOWOPS_RUNTIME_TEST_DB_USER"));
             registry.add("spring.datasource.password", () -> System.getenv("FLOWOPS_RUNTIME_TEST_DB_PASSWORD"));
             return;
         }
-        postgres = new PostgreSQLContainer<>("postgres:16-alpine");
-        postgres.start();
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-    }
-
-    @org.junit.jupiter.api.AfterAll
-    static void stopPostgres() {
-        if (postgres != null) postgres.stop();
+        postgres.register(registry);
     }
 
     @Autowired MockMvc mvc;

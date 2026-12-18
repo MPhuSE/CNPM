@@ -27,7 +27,7 @@ export default defineConfig({
     baseURL: qaUrl ?? localUrl,
     trace: 'retain-on-failure',
     screenshot: 'on',
-    video: 'retain-on-failure',
+    video: process.env.FLOWOPS_E2E_VIDEO === 'off' ? 'off' : 'retain-on-failure',
   },
   outputDir: 'test-results',
   projects: [
@@ -35,6 +35,7 @@ export default defineConfig({
       name: 'chromium',
       use: {
         ...devices['Desktop Chrome'],
+        channel: process.env.FLOWOPS_E2E_BROWSER_CHANNEL || undefined,
         viewport: { width: 1366, height: 768 },
       },
     },

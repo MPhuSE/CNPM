@@ -1,5 +1,9 @@
 # Quy ước Bằng chứng Nghiệm thu Kiểm thử E2E (E2E Test Evidence Convention)
 
+Trong bản hiện hành, ảnh chạy tự động lưu mặc định dưới `client/test-results/evidence/`. Đặt `FLOWOPS_E2E_EVIDENCE_DIR` khi cần xuất ảnh sang nơi khác. Bộ test hiện có hai thư mục `client/e2e/smoke/` và `client/e2e/real-api/`. Xem [cách chạy](../README.md#kiểm-thử) và [kết quả gần nhất](release_acceptance_report.md).
+
+## Quy ước Sprint 1 lưu để truy vết
+
 ## 1. Mục đích và Quy chuẩn Evidence
 
 Quy ước này định nghĩa cấu trúc lưu trữ và cách thức thu thập các bằng chứng kiểm thử (Evidence Artifacts) nhằm phục vụ việc nghiệm thu Pull Request (PR) và cập nhật tiến độ Jira cho Sprint 1 (Ticket `SCRUM-15` & `SCRUM-84`).
@@ -73,3 +77,4 @@ npm run test:e2e
 
 # 3. Mở giao diện xem Báo cáo HTML trực quan trên trình duyệt
 npm run test:report
+```

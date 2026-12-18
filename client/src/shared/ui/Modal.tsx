@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { motion } from 'framer-motion';
 import { X } from 'lucide-react';
 import { cn } from '../utils/cn';
 
@@ -101,30 +102,36 @@ export const Modal: React.FC<ModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/50 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-slate-950/55 backdrop-blur-md perspective-1000"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div
+      <motion.div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descId : undefined}
         tabIndex={-1}
+        initial={{ opacity: 0, y: 12, scale: 0.96, rotateX: 3 }}
+        animate={{ opacity: 1, y: 0, scale: 1, rotateX: 0 }}
+        transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
         className={cn(
-          'w-full max-h-[90vh] flex flex-col bg-white rounded-2xl shadow-2xl border border-gray-100 overflow-hidden transform transition-all focus:outline-none',
+          'w-full max-h-[90vh] flex flex-col surface-3d rounded-2xl shadow-2xl overflow-hidden focus:outline-none',
           maxWidths[maxWidth]
         )}
       >
-        <div className="flex items-start justify-between gap-3 px-4 sm:px-6 py-4 border-b border-gray-100">
+        <div className="flex items-start justify-between gap-3 px-4 sm:px-6 py-4 border-b border-slate-200/75 dark:border-slate-700/70 bg-white/60 dark:bg-slate-900/50">
           <div className="min-w-0">
-            <h3 id={titleId} className="text-base sm:text-lg font-semibold text-gray-900">
+            <h3
+              id={titleId}
+              className="font-heading text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100"
+            >
               {title}
             </h3>
             {description && (
-              <p id={descId} className="text-xs text-gray-500 mt-0.5">
+              <p id={descId} className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 {description}
               </p>
             )}
@@ -133,13 +140,13 @@ export const Modal: React.FC<ModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Đóng hộp thoại"
-            className="text-gray-400 hover:text-gray-600 p-1.5 rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 shrink-0"
+            className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 p-1.5 rounded-xl transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
         <div className="p-4 sm:p-6 overflow-y-auto">{children}</div>
-      </div>
+      </motion.div>
     </div>,
     document.body
   );
