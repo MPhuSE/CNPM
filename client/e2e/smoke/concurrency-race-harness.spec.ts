@@ -20,8 +20,8 @@ test.describe('@smoke Race harness và nghiệm thu luồng ngoại lệ', () =>
   test('[TC-01] 100 decision keys riêng chạy đồng thời -> đúng 1 kết quả hợp lệ (200) và 99 bị chặn 409', async ({
     page,
   }) => {
-    const seenKeys = new Set<string>();
-    let winnerKey: string | null = null;
+    const seenKeys = new Set<string>();   // lưu lại toàn bộ các idempotency-key đã từng gửi tới POST /api/v1/tasks/t-race-100/decisions
+    let winnerKey: string | null = null;  // Lưu idempotency-key của duy nhất 1 request đến đầu tiên giành được quyền xử lý
 
     await page.route('**/api/v1/**', async (route) => {
       const url = route.request().url();
@@ -75,7 +75,7 @@ test.describe('@smoke Race harness và nghiệm thu luồng ngoại lệ', () =>
               requestVersion: 1,
               revisionId: 'rev-1',
             }),
-          }).then((r) => r.status)
+          }).then((r) => r.status)  // rút gọn kết quả của fetch(...) xuống còn mã HTTP status code
         );
         return Promise.all(requests);
       });
@@ -88,7 +88,7 @@ test.describe('@smoke Race harness và nghiệm thu luồng ngoại lệ', () =>
 
     await test.step('Bước 2: Xác minh replay cùng 1 key trả về idempotent 200 (không nhầm với 409 concurrency)', async () => {
       const replayKey = winnerKey!;
-      const replayStatus = await page.evaluate(async (key) => {
+      const replayStatus = await page.evaluate(async (key) => {  // Thực thi hàm bên trong tab trình duyệt hiện tại (/inbox)
         const res = await fetch('/api/v1/tasks/t-race-100/decisions', {
           method: 'POST',
           headers: {
@@ -114,7 +114,7 @@ test.describe('@smoke Race harness và nghiệm thu luồng ngoại lệ', () =>
     page,
   }) => {
     let claimed = false;
-    let cancelledOrReassigned = false;
+    let cancelledOrReassigned = false;  // hủy hồ sơ
 
     await page.route('**/api/v1/**', async (route) => {
       const url = route.request().url();

@@ -1,38 +1,47 @@
 import { ApiError } from '@/shared/api/client';
 import { FormFieldSchema, FormSchema } from '@/shared/types/workflow';
 
+/**
+ * Các nhóm lỗi chuẩn hóa khi gửi yêu cầu API, giúp giao diện quyết định cách xử lý phù hợp.
+ */
 export type RequestErrorKind =
   | 'TIMEOUT_OR_NETWORK'
-  | 'VERSION_CLOSED'
-  | 'CONFLICT_409'
-  | 'VALIDATION_422'
-  | 'BAD_REQUEST_400'
-  | 'OTHER';
+  | 'VERSION_CLOSED' 
+  | 'CONFLICT_409' 
+  | 'VALIDATION_422' 
+  | 'BAD_REQUEST_400'  
+  | 'OTHER';            
 
+/**
+ * Kết quả lỗi sau khi đã được phân loại bởi classifyRequestApiError.
+ */
 export interface ClassifiedRequestError {
-  kind: RequestErrorKind;
-  status?: number;
-  code: string;
+  kind: RequestErrorKind;       // Nhóm lỗi đã phân loại
+  status?: number;              // Mã HTTP status (có thể không có nếu rớt mạng)
+  code: string;                 // Mã lỗi nghiệp vụ từ backend (mặc định 'UNKNOWN_ERROR')
   message: string;
-  canRetryWithSameKey: boolean;
-  targetVersionId?: string;
+  canRetryWithSameKey: boolean; // Có an toàn để thử lại bằng đúng Idempotency-Key cũ hay không
+  targetVersionId?: string;     // ID phiên bản workflow thay thế (chỉ có khi kind là 'VERSION_CLOSED')
 }
 
+// Tập hợp các mã lỗi xung đột từ backend (cần tải lại dữ liệu hoặc xoay key thay vì retry cùng key cũ).
 const CONFLICT_CODES = new Set([
-  'CONCURRENCY_CONFLICT',
-  'TASK_STALE',
-  'REVISION_STALE',
-  'REQUEST_STATE_CONFLICT',
-  'IDEMPOTENCY_KEY_REUSED',
+  'CONCURRENCY_CONFLICT',   // Xung đột cập nhật đồng thời
+  'TASK_STALE',             // Dữ liệu tác vụ đã cũ
+  'REVISION_STALE',         // Phiên bản bản ghi đã cũ
+  'REQUEST_STATE_CONFLICT', // Trạng thái yêu cầu không còn phù hợp để thực hiện lệnh
+  'IDEMPOTENCY_KEY_REUSED', // Idempotency-Key đã bị dùng lại cho payload khác
 ]);
 
 const RETRYABLE_CODES = new Set(['REQUEST_TIMEOUT', 'NETWORK_ERROR', 'SERVICE_UNAVAILABLE']);
 
 /**
- * Compute a deterministic canonical signature for an API command payload so
- * identical retries reuse the same Idempotency-Key while modified payloads rotate.
+ * Tạo "chữ ký" dạng chuỗi JSON gồm tên các trường (đã sắp xếp A -> Z) kèm giá trị của chúng.
+ * để so sánh nhanh 2 payload có giống hệt nhau không để giữ nguyên Idempotency-Key khi retry,
+ * hoặc đổi sang key mới nếu dữ liệu đã thay đổi.
  */
 export function canonicalJsonSignature(value: unknown): string {
+  // gom cả null và undefined về 'null' để tránh lệch chữ ký giữa các payload tương đương.
   if (value === null || value === undefined) return 'null';
   if (typeof value !== 'object') return JSON.stringify(value);
   if (Array.isArray(value)) {
@@ -40,19 +49,20 @@ export function canonicalJsonSignature(value: unknown): string {
   }
   const obj = value as Record<string, unknown>;
   const keys = Object.keys(obj).sort();
-  return `{${keys
-    .map((k) => `${JSON.stringify(k)}:${canonicalJsonSignature(obj[k])}`)
-    .join(',')}}`;
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJsonSignature(obj[k])}`).join(',')}}`;
 }
 
 /**
- * Manages per-command Idempotency-Key UUIDs:
- * - Same (command, payloadSignature) keeps the same UUID across timeouts / transient retries.
- * - Different payloadSignature or post-success clear rotates to a new UUID.
+ * Quản lý Idempotency-Key (dạng UUID) theo từng phạm vi lệnh
+ * - Cùng (commandScope, payloadSignature) sẽ giữ nguyên UUID khi retry do timeout / lỗi mạng.
+ * - Khác payloadSignature hoặc sau khi gọi clear() sẽ cấp UUID mới.
  */
 export class CommandKeyManager {
   private entries = new Map<string, { signature: string; key: string }>();
 
+  /**
+   * Lấy lại Idempotency-Key cũ nếu payload không đổi, hoặc tạo UUID mới nếu là lệnh mới / đã sửa payload.
+   */
   getOrCreateKey(commandScope: string, payloadSignature: string): string {
     const existing = this.entries.get(commandScope);
     if (existing && existing.signature === payloadSignature) {
@@ -63,12 +73,19 @@ export class CommandKeyManager {
     return nextKey;
   }
 
+  /**
+   * Ép buộc sinh Idempotency-Key mới cho commandScope (bỏ qua key cũ dù payload không đổi).
+   */
   rotateKey(commandScope: string, payloadSignature: string): string {
     const nextKey = crypto.randomUUID();
     this.entries.set(commandScope, { signature: payloadSignature, key: nextKey });
     return nextKey;
   }
 
+  /**
+   * Xóa key đã lưu sau khi lệnh hoàn tất.
+   * nếu không truyền commandScope sẽ xóa toàn bộ key của tất cả các lệnh.
+   */
   clear(commandScope?: string): void {
     if (!commandScope) {
       this.entries.clear();
@@ -78,6 +95,10 @@ export class CommandKeyManager {
   }
 }
 
+/**
+ * Phân loại lỗi thô trả về từ API thành nhóm lỗi chuẩn hóa
+ * để giao diện quyết định hiển thị thông báo, cho phép retry hay mở luồng khôi phục phù hợp.
+ */
 export function classifyRequestApiError(error: unknown, fallbackMessage: string): ClassifiedRequestError {
   const apiErr = error as Partial<ApiError> | undefined;
   const status = typeof apiErr?.status === 'number' ? apiErr.status : undefined;
@@ -87,10 +108,12 @@ export function classifyRequestApiError(error: unknown, fallbackMessage: string)
       ? apiErr.message
       : fallbackMessage;
 
+  // khi phiên bản workflow đã đóng, backend trả ID phiên bản thay thế trong details (field = 'targetVersionId').
   const targetVersionDetail = Array.isArray(apiErr?.details)
     ? apiErr.details.find((d) => d.field === 'targetVersionId' && d.reason)?.reason
     : undefined;
 
+  // ưu tiên kiểm tra WORKFLOW_VERSION_CLOSED trước các mã HTTP chung (như 409/422).
   if (code === 'WORKFLOW_VERSION_CLOSED') {
     return {
       kind: 'VERSION_CLOSED',
@@ -102,6 +125,7 @@ export function classifyRequestApiError(error: unknown, fallbackMessage: string)
     };
   }
 
+  // đây là nhóm lỗi duy nhất đặt canRetryWithSameKey = true để tránh tạo trùng dữ liệu khi mạng chập chờn.
   if (
     status === 0 ||
     status === 408 ||
@@ -158,19 +182,29 @@ export function classifyRequestApiError(error: unknown, fallbackMessage: string)
   };
 }
 
+/**
+ * Mô tả một trường trong bản nháp cũ không còn tương thích khi chuyển sang phiên bản workflow mới.
+ */
 export interface IncompatibleMigrationField {
-  key: string;
-  label: string;
-  oldValue: unknown;
-  reason: string;
+  key: string;       // Mã định danh của trường (vd: 'department')
+  label: string;     // Nhãn hiển thị của trường trên giao diện (vd: 'Phòng ban')
+  oldValue: unknown; // Giá trị người dùng đã nhập ở phiên bản cũ
+  reason: string;    // Lý do không tương thích (bị xóa, đổi kiểu, vượt giới hạn...)
 }
 
+/**
+ * Kết quả phân tích khi chuyển đổi bản nháp từ phiên bản workflow cũ sang phiên bản mới.
+ */
 export interface DraftVersionMigrationAnalysis {
-  compatibleValues: Record<string, unknown>;
-  incompatibleFields: IncompatibleMigrationField[];
-  addedRequiredFields: FormFieldSchema[];
+  compatibleValues: Record<string, unknown>;          // Các cặp key: value còn hợp lệ và được giữ lại sang bản mới
+  incompatibleFields: IncompatibleMigrationField[];   // Danh sách trường bị xóa hoặc không tương thích cần cảnh báo người dùng
+  addedRequiredFields: FormFieldSchema[];             // Danh sách trường bắt buộc mới xuất hiện ở phiên bản mới cần điền thêm
 }
 
+/**
+ * Kiểm tra xem giá trị của 1 trường trong bản nháp cũ có tương thích với cấu hình
+ * của trường đó ở phiên bản workflow mới hay không (kiểu dữ liệu, options, maxLength, min/max, số nguyên).
+ */
 function isValueCompatibleWithTargetField(
   oldField: FormFieldSchema | undefined,
   targetField: FormFieldSchema,
@@ -183,6 +217,7 @@ function isValueCompatibleWithTargetField(
     };
   }
 
+  // giá trị rỗng luôn coi là tương thích vì chưa có dữ liệu cũ nào bị sai lệch.
   if (value === undefined || value === null || value === '') {
     return { compatible: true };
   }
@@ -220,13 +255,15 @@ function isValueCompatibleWithTargetField(
       return { compatible: true };
     }
     default:
+      // các kiểu trường khác mặc định tương thích nếu không đổi type.
       return { compatible: true };
   }
 }
 
 /**
- * Inspect how an existing draft's values map onto a target workflow version's schema so
- * incompatible or removed fields are surfaced explicitly rather than silently dropped.
+ * Phân tích khả năng chuyển đổi dữ liệu bản nháp từ phiên bản workflow cũ sang phiên bản mới.
+ * Trả về các giá trị giữ lại được, các trường bị xóa/không tương thích (để cảnh báo rõ thay vì âm thầm bỏ qua),
+ * và danh sách các trường bắt buộc mới được thêm vào.
  */
 export function analyzeDraftVersionMigration(
   currentSchema: FormSchema | null | undefined,
@@ -242,6 +279,7 @@ export function analyzeDraftVersionMigration(
   const addedRequiredFields: FormFieldSchema[] = [];
 
   for (const [key, val] of Object.entries(sourceValues)) {
+    // chỉ cảnh báo không tương thích nếu người dùng thực sự đã nhập dữ liệu vào trường này.
     const hasMeaningfulValue = val !== undefined && val !== null && val !== '';
     const targetField = targetFieldMap.get(key);
     const oldField = oldFieldMap.get(key);

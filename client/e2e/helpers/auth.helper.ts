@@ -1,6 +1,8 @@
 import { Page } from '@playwright/test';
 import { TEST_USERS } from '../fixtures/test-seed';
 
+declare const process: { env: Record<string, string | undefined> };
+
 /**
  * Helper đăng nhập nhanh theo Role cho Playwright
  * @param page Playwright Page

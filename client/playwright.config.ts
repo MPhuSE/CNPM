@@ -7,7 +7,6 @@ const qaUrl = process.env.FLOWOPS_E2E_BASE_URL;
 
 /**
  * Playwright Test Configuration for FlowOps E2E Test Harness
- * Tiêu chuẩn truy vết: FR13-FR17, AT01-AT14 (SCRUM-15)
  */
 export default defineConfig({
   testDir: './e2e',

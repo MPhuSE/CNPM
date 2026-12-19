@@ -12,7 +12,7 @@ test.describe('@smoke Danh sách, chi tiết hồ sơ và lịch sử phiên b�
     ],
   };
 
-  test('List hỗ trợ pagination/filters theo server, empty và no access (403)', async ({ page }) => {
+  test('List hỗ trợ phân trạng/lọc theo server, empty và no access (403)', async ({ page }) => {
     const requestedUrls: string[] = [];
     let force403 = false;
 
@@ -74,11 +74,7 @@ test.describe('@smoke Danh sách, chi tiết hồ sơ và lịch sử phiên b�
         }
 
         const itemTitle =
-          reqPage === 1
-            ? 'Hồ sơ trang 2 (server)'
-            : workflow === 'PROCUREMENT'
-              ? 'Hồ sơ mua sắm lọc server'
-              : 'Hồ sơ trang 1 (server)';
+          reqPage === 1 ? 'Hồ sơ trang 2 (server)' : workflow === 'PROCUREMENT' ? 'Hồ sơ mua sắm lọc server' : 'Hồ sơ trang 1 (server)';
 
         return route.fulfill({
           status: 200,
@@ -137,8 +133,8 @@ test.describe('@smoke Danh sách, chi tiết hồ sơ và lịch sử phiên b�
   test('Detail xử lý 403, refresh sau submit, không bind revision đã gửi vào working copy & hiển thị timeline placeholder', async ({ page }) => {
     let status: 'DRAFT' | 'PENDING' = 'DRAFT';
     let requestVersion = 0;
-    let detailGetCount = 0;
-    let revisionsGetCount = 0;
+    let detailGetCount = 0;     // Đếm số lần frontend gọi GET /api/v1/requests/401
+    let revisionsGetCount = 0;  // Đếm số lần frontend gọi GET /api/v1/requests/401/revisions
 
     await page.route('**/api/v1/**', async (route) => {
       const url = route.request().url();
@@ -192,7 +188,7 @@ test.describe('@smoke Danh sách, chi tiết hồ sơ và lịch sử phiên b�
               status === 'PENDING'
                 ? { item: 'Thiết bị chính thức Rev1', amount: '15000000' }
                 : {},
-            // Cố tình trả workingCopyData khác để kiểm chứng màn sau submit KHÔNG bind vào working copy
+            // trả workingCopyData khác để kiểm chứng màn sau submit KHÔNG gộp vào working copy
             workingCopyData:
               status === 'PENDING'
                 ? { item: 'WORKING_COPY_STALE_DO_NOT_SHOW', amount: '999' }

@@ -4,6 +4,7 @@ import { test, expect } from '@playwright/test';
  * Kiểm thử chức năng biểu mẫu động (Dynamic Form) theo schema đã pin và lộ trình duyệt trực tiếp khi tạo hồ sơ mới.
  */
 test.describe('@smoke Biểu mẫu động (Dynamic Form) và tạo hồ sơ mới', () => {
+  // mua sắm
   const procurementSchema = {
     fields: [
       { key: 'item', label: 'Thiết bị yêu cầu', type: 'text', required: true, maxLength: 50, affectsApproval: true },
@@ -26,6 +27,7 @@ test.describe('@smoke Biểu mẫu động (Dynamic Form) và tạo hồ sơ m�
     ],
   };
 
+  // hoàn trả chi phí
   const expenseSchema = {
     fields: [
       { key: 'expenseDate', label: 'Ngày chi', type: 'date', required: true, affectsApproval: true },
@@ -34,13 +36,13 @@ test.describe('@smoke Biểu mẫu động (Dynamic Form) và tạo hồ sơ m�
   };
 
   test('Đổi thẻ 01 cập nhật ngay 02 & 03, render đủ 7 kiểu OpenAPI, giữ VND lớn và map lỗi API', async ({ page }) => {
-    const savedPayloads: any[] = [];
-    let currentStatus: 'DRAFT' | 'PENDING' = 'DRAFT';
-    let currentWorkingCopy: Record<string, unknown> = {};
-    let currentFormData: Record<string, unknown> = {};
+    const savedPayloads: any[] = [];                          // Mảng lưu lại toàn bộ formData mà frontend gửi lên qua PATCH .../draft
+    let currentStatus: 'DRAFT' | 'PENDING' = 'DRAFT';         // Trạng thái hiện tại của hồ sơ
+    let currentWorkingCopy: Record<string, unknown> = {};     // Lưu dữ liệu bản nháp đang chỉnh sửa
+    let currentFormData: Record<string, unknown> = {};        // Lưu dữ liệu chính thức sau khi người dùng bấm "Gửi phê duyệt" thành công.
     let editVersion = 0;
-    let requestVersion = 0;
-    let failNextSubmitWithApi422 = true;
+    let requestVersion = 0;                                   // Số phiên bản của hồ sơ, tăng thêm 1 khi submit thành công.
+    let failNextSubmitWithApi422 = true;                      // Lần submit đầu tiên sẽ trả về lỗi HTTP 422 để test hiển thị lỗi từ backend, sau đó đổi thành false để lần submit thứ 2 thành công.
 
     await page.route('**/api/v1/**', async (route) => {
       const url = route.request().url();
@@ -60,7 +62,7 @@ test.describe('@smoke Biểu mẫu động (Dynamic Form) và tạo hồ sơ m�
         });
       }
 
-      if (url.endsWith('/api/v1/workflows/available') && method === 'GET') {
+      if (url.endsWith('/api/v1/workflows/available') && method === 'GET') {  // quy trình khả dụng
         return route.fulfill({
           status: 200,
           contentType: 'application/json',

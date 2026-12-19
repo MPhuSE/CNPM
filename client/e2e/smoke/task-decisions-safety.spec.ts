@@ -15,19 +15,14 @@ test.describe('@smoke Hộp thư duyệt — Phê duyệt, từ chối và yêu 
   };
 
   async function fulfillJson(route: Route, status: number, body: unknown) {
-    return route.fulfill({
-      status,
-      contentType: 'application/json',
-      body: JSON.stringify(body),
+    return route.fulfill({status, contentType: 'application/json', body: JSON.stringify(body),
     });
   }
 
-  test('[TC-01] Đúng revision/version, định dạng VND lớn và chặn REQUEST_CHANGES khi allowRequestChanges=false', async ({
-    page,
-  }) => {
-    let submittedDecisionBody: Record<string, unknown> | null = null;
-    let submittedIdempotencyKey = '';
-    let unreadCalls = 0;
+  test('[TC-01] Đúng revision/version, định dạng VND lớn và chặn REQUEST_CHANGES khi allowRequestChanges=false', async ({ page  }) => {
+    let submittedDecisionBody: Record<string, unknown> | null = null;  // lưu lại JSON payload mà frontend gửi lên POST /api/v1/tasks/t-101/decisions
+    let submittedIdempotencyKey = '';                                  // lưu giá trị header idempotency-key gửi kèm request quyết định
+    let unreadCalls = 0;                                               // đếm số lần gọi /api/v1/notifications/unread-count
 
     await page.route('**/api/v1/**', async (route) => {
       const url = route.request().url();
@@ -134,11 +129,11 @@ test.describe('@smoke Hộp thư duyệt — Phê duyệt, từ chối và yêu 
   test('[TC-02] Reason bắt buộc cho Return/Reject, double-click không trùng và retry sau timeout giữ nguyên Idempotency-Key + invalidate cache', async ({
     page,
   }) => {
-    const decisionKeys: string[] = [];
-    let decisionCalls = 0;
-    let inboxFetchesAfterDecision = 0;
-    let unreadFetchesAfterDecision = 0;
-    let decisionDone = false;
+    const decisionKeys: string[] = [];   // Mảng lưu lại header idempotency-key của mỗi lần frontend gọi POST /api/v1/tasks/t-102/decisions
+    let decisionCalls = 0;               // Đếm tổng số lần gọi POST .../decisions
+    let inboxFetchesAfterDecision = 0;   // Đếm số lần frontend gọi lại GET /api/v1/tasks?... sau khi decisionDone === true
+    let unreadFetchesAfterDecision = 0;  // Đếm số lần frontend gọi lại các API /api/v1/notifications... sau khi decisionDone === true
+    let decisionDone = false;            // đánh dấu mốc quyết định đã gửi thành công chưa
 
     await page.route('**/api/v1/**', async (route) => {
       const url = route.request().url();
@@ -254,9 +249,9 @@ test.describe('@smoke Hộp thư duyệt — Phê duyệt, từ chối và yêu 
   test('[TC-03] 409 Conflict không tự retry payload cũ, tải lại nhiệm vụ và giữ lý do để xác nhận lại', async ({
     page,
   }) => {
-    let taskDetailVersion: 3 | 4 = 3;
-    const sentPayloads: Array<Record<string, unknown>> = [];
-    const sentKeys: string[] = [];
+    let taskDetailVersion: 3 | 4 = 3;                         // Lưu phiên bản hiện tại của nhiệm vụ t-103 trên server giả lập
+    const sentPayloads: Array<Record<string, unknown>> = [];  // Mảng lưu lại toàn bộ JSON body của các lần frontend gọi POST /api/v1/tasks/t-103/decisions
+    const sentKeys: string[] = [];                            // Mảng lưu lại header idempotency-key của từng lần gọi POST .../decisions
 
     await page.route('**/api/v1/**', async (route) => {
       const url = route.request().url();

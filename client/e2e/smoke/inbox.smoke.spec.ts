@@ -71,18 +71,10 @@ test.describe('@smoke Hộp thư duyệt và chi tiết nhiệm vụ', () => {
         return json(200, {});
       }
       if (url.match(/\/api\/v1\/tasks\/[^/?]+$/) && method === 'GET') {
-        const isNeedsAssignment = url.endsWith('/2') || url.includes('needs') || url.includes('t-2');
-        const isGroupOpen = !claimed && (url.endsWith('/4') || url.includes('group') || url.includes('t-3'));
-        const assignmentState = isNeedsAssignment
-          ? 'NEEDS_ASSIGNMENT'
-          : isGroupOpen
-            ? 'GROUP_OPEN'
-            : 'ASSIGNED';
-        const allowedActions = isNeedsAssignment
-          ? ['VIEW']
-          : isGroupOpen
-            ? ['CLAIM']
-            : ['APPROVE', 'REJECT', 'REQUEST_CHANGES'];
+        const isNeedsAssignment = url.endsWith('/2') || url.includes('needs');
+        const isGroupOpen = !claimed && (url.endsWith('/4') || url.includes('group'));
+        const assignmentState = isNeedsAssignment ? 'NEEDS_ASSIGNMENT' : isGroupOpen ? 'GROUP_OPEN' : 'ASSIGNED';
+        const allowedActions = isNeedsAssignment ? ['VIEW'] : isGroupOpen ? ['CLAIM'] : ['APPROVE', 'REJECT', 'REQUEST_CHANGES'];
         return json(200, {
           id: isGroupOpen ? 't-group-1' : 't-mine-1',
           requestId: 'req-1',

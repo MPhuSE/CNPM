@@ -4,11 +4,13 @@ import { ApiErrorDetail } from '@/shared/api/types';
 import { formatVND } from '@/shared/utils/formatters';
 
 /**
- * Compare a non-negative integer digit string against a numeric bound without
- * coercing the digit string through IEEE-754 Number.
+ * So sánh chuỗi chữ số nguyên không âm (ví dụ tiền VND) với mốc giới hạn `bound`
+ * mà không ép sang kiểu Number để tránh sai số làm tròn khi số quá lớn.
+ * Trả về: -1 (nhỏ hơn), 0 (bằng nhau), 1 (lớn hơn).
  */
 export function comparePositiveIntToBound(digits: string, bound: number): number {
   const normA = digits.replace(/^0+/, '') || '0';
+  // chặn các giá trị không hữu hạn (Infinity, -Infinity, NaN) trước khi xử lý chuỗi
   if (!Number.isFinite(bound)) {
     return bound < 0 ? 1 : -1;
   }
@@ -16,11 +18,12 @@ export function comparePositiveIntToBound(digits: string, bound: number): number
     return 1;
   }
 
-  const boundStr = bound.toLocaleString('en-US', {
+  const boundStr = bound.toLocaleString('en-US', { // 1234.5 -> 1.234,5
     useGrouping: false,
     maximumFractionDigits: 20,
   });
   const [rawIntB, rawFracB = ''] = boundStr.split('.');
+  // xóa số 0 thừa ở đầu nhưng vẫn giữ lại '0' nếu phần nguyên bằng 0
   const intB = (rawIntB || '0').replace(/^0+/, '') || '0';
   const fracB = rawFracB.replace(/0+$/, '');
 
@@ -30,11 +33,13 @@ export function comparePositiveIntToBound(digits: string, bound: number): number
   if (normA !== intB) {
     return normA < intB ? -1 : 1;
   }
+  // nếu phần nguyên bằng nhau nhưng mốc giới hạn có phần thập phân > 0 thì số nguyên luôn nhỏ hơn
   return fracB.length > 0 ? -1 : 0;
 }
 
 /**
- * Validate YYYY-MM-DD and ensure it represents a real calendar date (matching java.time.LocalDate).
+ * kiểm tra chuỗi ngày có đúng định dạng YYYY-MM-DD và có phải ngày có thật trên lịch hay không
+ * (khớp với kiểm tra LocalDate ở phía Backend).
  */
 export function isValidIsoDate(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -44,6 +49,7 @@ export function isValidIsoDate(value: string): boolean {
   const day = Number(match[3]);
   if (month < 1 || month > 12 || day < 1 || day > 31) return false;
 
+  // trong JS, tháng của Date đánh số từ 0 đến 11 nên phải truyền month - 1; dùng UTC để tránh lệch múi giờ
   const date = new Date(Date.UTC(year, month - 1, day));
   return (
     date.getUTCFullYear() === year &&
@@ -53,7 +59,8 @@ export function isValidIsoDate(value: string): boolean {
 }
 
 /**
- * Validate HTTPS URL with host and without userinfo (matching backend WorkflowValidator.validUrl).
+ * kiểm tra đường dẫn URL hợp lệ: bắt buộc dùng giao thức https://, có tên miền
+ * và không chứa tên đăng nhập/mật khẩu nhúng trong link (khớp với Backend).
  */
 export function isValidHttpsUrl(value: string): boolean {
   try {
@@ -69,7 +76,12 @@ export function isValidHttpsUrl(value: string): boolean {
   }
 }
 
+/**
+ * Tạo bộ luật kiểm tra Zod cho một ô nhập liệu dựa theo loại trường
+ * (text, number, vnd, date, select, bool, url).
+ */
 function buildFieldZodSchema(field: FormFieldSchema, requireFields: boolean): z.ZodTypeAny {
+  // Lưu ý: chỉ bắt buộc nhập khi cả cờ requireFields (lúc gửi đơn) và field.required đều là true
   const isRequired = requireFields && Boolean(field.required);
 
   switch (field.type) {
@@ -170,6 +182,7 @@ function buildFieldZodSchema(field: FormFieldSchema, requireFields: boolean): z.
               });
               return;
             }
+            // dùng BigInt thay vì Number để kiểm tra số tiền lớn > 0 mà không bị sai số
             if (BigInt(val) <= 0n) {
               ctx.addIssue({
                 code: z.ZodIssueCode.custom,
@@ -215,6 +228,7 @@ function buildFieldZodSchema(field: FormFieldSchema, requireFields: boolean): z.
       );
 
     case 'select': {
+      // dùng Set để tra cứu giá trị thuộc danh sách cho phép nhanh hơn
       const allowedValues = new Set((field.options ?? []).map((opt) => opt.value));
       return z.preprocess(
         (v) => (v === null || v === undefined ? '' : v),
@@ -241,12 +255,12 @@ function buildFieldZodSchema(field: FormFieldSchema, requireFields: boolean): z.
     case 'bool':
       return z.preprocess(
         (v) => (v === '' || v === null ? undefined : v),
-        z
-          .union([
+        z.union([
             z.boolean({ invalid_type_error: `${field.label} phải là giá trị đúng/sai` }),
             z.undefined(),
           ])
           .superRefine((val, ctx) => {
+            // Lưu ý: giá trị false vẫn hợp lệ, chỉ báo lỗi khi chưa chọn (undefined)
             if (val === undefined && isRequired) {
               ctx.addIssue({
                 code: z.ZodIssueCode.custom,
@@ -284,10 +298,15 @@ function buildFieldZodSchema(field: FormFieldSchema, requireFields: boolean): z.
   }
 }
 
+/**
+ * Gom bộ luật kiểm tra của từng trường thành một Zod schema hoàn chỉnh cho cả biểu mẫu
+ * để gắn vào React Hook Form.
+ */
 export function buildFormZodSchema(
   schema: FormSchema | null | undefined,
   options: { requireFields?: boolean } = {}
 ): z.ZodObject<Record<string, z.ZodTypeAny>> {
+  // mặc định kiểm tra bắt buộc nhập; khi lưu nháp có thể truyền requireFields: false
   const requireFields = options.requireFields ?? true;
   const shape: Record<string, z.ZodTypeAny> = {};
 
@@ -299,7 +318,8 @@ export function buildFormZodSchema(
 }
 
 /**
- * Normalize persisted formData / workingCopyData into RHF defaultValues keyed strictly by pinned schema.
+ * Chuẩn hóa dữ liệu cũ (hoặc dữ liệu trống khi tạo mới) thành giá trị mặc định cho React Hook Form,
+ * chỉ giữ lại các trường có trong schema hiện tại.
  */
 export function buildInitialFormValues(
   schema: FormSchema | null | undefined,
@@ -315,6 +335,7 @@ export function buildInitialFormValues(
         defaults[field.key] = typeof raw === 'boolean' ? raw : undefined;
         break;
       case 'number':
+        // ô nhập số trên form làm việc với chuỗi nên chuyển số hữu hạn sang chuỗi
         if (typeof raw === 'number' && Number.isFinite(raw)) {
           defaults[field.key] = String(raw);
         } else if (typeof raw === 'string') {
@@ -340,11 +361,11 @@ export function buildInitialFormValues(
 }
 
 /**
- * Convert validated RHF values into the API payload format expected by RequestService & WorkflowValidator.
- * - Drops empty/unset fields and any keys not in the pinned schema.
- * - Preserves `vnd` strictly as a digit string (no Number conversion).
- * - Converts `number` to finite JSON number.
- * - Preserves `bool` false explicitly.
+ * Chuyển đổi dữ liệu từ form sang đúng định dạng JSON mà Backend yêu cầu trước khi gửi API.
+ * - Bỏ qua các ô trống và các trường không nằm trong schema.
+ * - Giữ nguyên tiền `vnd` ở dạng chuỗi chữ số.
+ * - Chuyển `number` sang kiểu số hữu hạn.
+ * - Giữ nguyên giá trị `bool` kể cả khi là `false`.
  */
 export function serializeFormDataForApi(
   schema: FormSchema | null | undefined,
@@ -406,8 +427,8 @@ export function serializeFormDataForApi(
 }
 
 /**
- * Map backend validation `details` (e.g. `{ field: "formData.amount", reason: "..." }`)
- * onto RHF field keys so the API remains the authoritative source of validation.
+ * Bóc tách danh sách lỗi validation từ phản hồi API của Backend (ví dụ `{ field: "formData.amount", reason: "..." }`)
+ * để gắn vào đúng từng ô trên form (`fieldErrors`) hoặc gom vào thông báo lỗi chung (`generalErrors`).
  */
 export function extractFieldErrorsFromApiError(
   error: unknown,
@@ -425,6 +446,7 @@ export function extractFieldErrorsFromApiError(
   for (const detail of details) {
     const rawField = detail.field?.trim() ?? '';
     const reason = detail.reason?.trim() || 'Giá trị không hợp lệ theo quy định máy chủ';
+    // cắt bỏ tiền tố "formData." do Backend trả về để khớp với tên trường trên form
     const key = rawField.startsWith('formData.') ? rawField.slice('formData.'.length) : rawField;
 
     if (key && knownKeys.has(key)) {
