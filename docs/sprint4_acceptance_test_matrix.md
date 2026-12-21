@@ -1,6 +1,6 @@
 # Sprint 4 — Ma trận kiểm thử nghiệm thu FlowOps
 
-- Baseline `0f6582d7a3c4b711ac0c4d76b84c77357fef8fa9`. Phiên QA kiểm working tree Phase B trên nhánh `chore/flowops-deployment-qa`.
+- **Lưu ý trạng thái hiện tại:** Repo HEAD hiện tại là `e6584a2` (nhánh `QAnh`, sau khi merge PR #10 `28fb443` và cập nhật `docs/FlowOps_FR_AT_Test_Matrix.md`). Các số liệu dưới đây là **snapshot QA gốc** được chạy ở commit `ae8232f` (trên baseline `0f6582d7a3c4b711ac0c4d76b84c77357fef8fa9`, nhánh `chore/flowops-deployment-qa`), chưa được chạy lại trên HEAD mới.
 - Maven chạy với Java 21 và PostgreSQL 16 Testcontainers. Real-API, API Smoke, restore và k6 dùng Docker Desktop trên macOS arm64, PostgreSQL 16 và API `prod` trong project `flowops-qa-86ddd17f`. DB nguồn `flowops_qa_source`, DB khôi phục `flowops_qa_restore_drill`.
 - Các số liệu của PR #5/#6 thuộc những lần chạy trước. Bảng dưới ghi nhận lần chạy trên baseline này.
 
